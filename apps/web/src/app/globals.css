@@ -1,0 +1,236 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Three-Curve Maximum Easing System (awwwards-motion-design) */
+  --spring-snappy: linear(
+    0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.931 38.2%, 0.978 45.4%, 0.997 53.5%, 1.002 62.4%, 1 100%
+  );
+  --spring-smooth: linear(
+    0, 0.004, 0.016 3.1%, 0.065 6.7%, 0.384 19.8%, 0.569 26.6%, 0.716 33.3%, 0.825 40.2%, 0.901 47.7%, 0.949 55.7%, 0.978 64.3%, 0.993 74%, 0.998 85.5%, 1 100%
+  );
+  --ease-snap: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Obsidian Carbon Color Reference Tokens */
+  --color-void: #070709;
+  --color-surface: #0E0E12;
+  --color-elevated: #14141A;
+  --color-chalk: #F4F4F6;
+  --color-titanium: #8E929F;
+  --color-crimson: #E10600;
+  --color-cyan: #00F5D4;
+  --color-amber: #FFB800;
+}
+
+@layer base {
+  * {
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    background-color: #060608;
+    color: #F4F4F6;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: #060608;
+    color: #F4F4F6;
+    min-height: 100dvh;
+    overflow-x: hidden;
+  }
+}
+
+/* Pit-Wall Background Grid Motif */
+.bg-telemetry-grid {
+  background-size: 32px 32px;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+}
+
+.bg-telemetry-radial {
+  background: radial-gradient(circle 800px at 50% -100px, rgba(225, 6, 0, 0.08), transparent 70%),
+              radial-gradient(circle 600px at 85% 30%, rgba(0, 245, 212, 0.03), transparent 60%);
+}
+
+/* Double-Bezel (Doppelrand) Hardware Enclosures */
+.double-bezel-shell {
+  background-color: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 1.5rem;
+  padding: 0.375rem;
+  transition: border-color 0.2s var(--ease-snap), transform 0.2s var(--ease-snap);
+}
+
+.double-bezel-shell:hover {
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.double-bezel-core {
+  background-color: #0B0B0F;
+  border-radius: calc(1.5rem - 0.375rem);
+  border: 1px solid rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.11), 0 20px 40px -15px rgba(0, 0, 0, 0.7);
+}
+
+/* Glassmorphic Pitwall Card */
+.pitwall-card {
+  background-color: rgba(14, 14, 18, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+}
+
+/* Button-in-Button Island Architecture */
+.button-island {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 9999px;
+  background-color: #E10600;
+  color: #FFFFFF;
+  font-weight: 600;
+  padding: 0.5rem 0.5rem 0.5rem 1.75rem;
+  transition: transform 180ms var(--ease-snap), box-shadow 180ms var(--ease-snap), background-color 180ms ease;
+  box-shadow: 0 4px 20px -2px rgba(225, 6, 0, 0.45);
+}
+
+.button-island:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 28px -2px rgba(225, 6, 0, 0.6);
+  background-color: #FF1E00;
+}
+
+.button-island:active {
+  transform: scale(0.97);
+}
+
+.button-island-icon {
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  background-color: rgba(0, 0, 0, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 0.875rem;
+  transition: transform 180ms var(--ease-snap);
+}
+
+.button-island:hover .button-island-icon {
+  transform: translate(2px, -2px);
+}
+
+/* Hero Stagger Choreography (awwwards-motion) */
+@keyframes heroFadeUp {
+  0% {
+    opacity: 0;
+    transform: translateY(22px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-hero-1 {
+  animation: heroFadeUp 580ms var(--spring-snappy) 60ms both;
+}
+
+.animate-hero-2 {
+  animation: heroFadeUp 620ms var(--spring-snappy) 150ms both;
+}
+
+.animate-hero-3 {
+  animation: heroFadeUp 640ms var(--spring-snappy) 250ms both;
+}
+
+.animate-hero-4 {
+  animation: heroFadeUp 660ms var(--spring-snappy) 350ms both;
+}
+
+.animate-hero-console {
+  animation: heroFadeUp 720ms var(--spring-smooth) 280ms both;
+}
+
+/* Continuous Marquee Ticker */
+@keyframes marqueeScroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.marquee-container {
+  overflow: hidden;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.marquee-track {
+  display: inline-flex;
+  animation: marqueeScroll 36s linear infinite;
+  will-change: transform;
+}
+
+.marquee-track:hover {
+  animation-play-state: paused;
+}
+
+/* Scroll Reveal Utility */
+.reveal-on-scroll {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity 600ms var(--spring-smooth), transform 600ms var(--spring-smooth);
+  will-change: opacity, transform;
+}
+
+.reveal-on-scroll.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* Telemetry Scanning Line Pulse */
+@keyframes scanline {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(1000%);
+  }
+}
+
+.telemetry-scanline {
+  animation: scanline 8s linear infinite;
+}
+
+/* Strict Reduced Motion Enclosure */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .reveal-on-scroll {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .marquee-track {
+    animation: none !important;
+    transform: none !important;
+  }
+}
