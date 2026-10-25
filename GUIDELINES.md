@@ -43,18 +43,27 @@ To avoid the architectural failure patterns observed during our ASYNC '26 hackat
   - Include the pre-trained LightGBM model weights (`apps/api/models/lgbm_pace_v1.joblib`).
   - Ensure that cloning the repository and running `uvicorn` and `npm run dev` yields an interactive working application in under 60 seconds without mandatory live network downloads.
 
-### Rule 4: Clear Scope Ownership (No "Paperware" Pages)
-- **Aditya's Domain (Analytics, Filtering, CRUD & Grounded AI):**
+### Rule 4: Clear Scope Ownership & Multi-Page UX Invariants (See [`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md))
+- **Multi-Page App Router & Contextual Drawers (No Single-Page Scroll Dump):**
+  - `/` — Visual Landing Page (collaborative visual design led by Arya).
+  - `/simulator` — Pit-Stop Strategy Simulator (Arya Lead).
+  - `/telemetry` — $\Delta d = 1.0\text{ m}$ Spatial Telemetry & 2D Circuit Map (Arya Lead).
+  - `/analytics` — Season, Standings & Multi-Filter Stint Explorer (Aditya Lead).
+  - **Global Slide-Over Drawers:** Both **`ApexAI` Race Engineer** and **Saved Strategies / Bookmarks CRUD** live as contextual slide-over drawers accessible from all feature pages.
+- **Visual-First, Beginner Tutorials & `"Under the Hood"` Toggle:**
+  - Every feature page (`/simulator`, `/telemetry`, `/analytics`) must include **(a) a 3-Step Visual Welcome Card** on first visit with a 1-click **"Load Demo Scenario"** button and **(b) an Interactive Spotlight Tour**.
+  - Default views must remain visual-first and free of raw equations/jargon; mathematical equations ($\tilde{T}_{i,l}$), `GroupKFold` validation proofs, and held-out `LightGBM` benchmark tables are revealed when the global **`Under the Hood: ON`** toggle is activated.
+  - All views must support **Dark Mode**, **Light Mode**, and **Follow System Preference (Default)**.
+- **Aditya's Domain (`/analytics`, Filtering, Slide-Over CRUD & Grounded `ApexAI`):**
   - Live season calendar and standings sync via Jolpica REST API + FastF1 schedules.
-  - Multi-dimensional session filtering UI (`Year`, `Grand Prix`, `Driver`, `Tyre Compound`, `Stint Number`) and summary Key Performance Indicator (KPI) tables.
-  - Strategy and Bookmark CRUD drawers (persisting user plans to SQLite/PostgreSQL).
-  - Data-Grounded AI Race Engineer (`ApexAI`) that analyses the currently filtered table and counterfactual output.
-  - *Guardrail:* Avoid building separate, disconnected encyclopaedia pages (e.g., driver biographies or team histories). All stats and filters live inside the central Race Engineering Workbench to satisfy the rubric efficiently.
-- **Arya's Domain (ML Core, Counterfactual Engine & Spatial Telemetry):**
+  - Multi-dimensional session filtering UI (`Year`, `Grand Prix`, `Driver`, `Tyre Compound`, `Stint Number`) and visual KPI cards on `/analytics`.
+  - Strategy and Bookmark CRUD slide-over drawer (persisting user plans to SQLite/PostgreSQL).
+  - Data-Grounded AI Race Engineer (`ApexAI`) slide-over drawer that analyses the active route's filtered table, counterfactual simulation, and telemetry output.
+- **Arya's Domain (ML Core, `/simulator`, `/telemetry`, Theme/Tutorial Engine & `/` Landing Page):**
   - FastF1 lap ingestion and fuel-corrected pace residual dataset pipeline.
   - LightGBM Quantile Regressor ($\text{P10}/\text{P50}/\text{P90}$) with monotonic tyre life constraints and out-of-sample backtesting against linear baselines.
-  - Counterfactual simulation API (`POST /api/v1/strategy/simulate`) with circuit pit loss and dirty-air traffic detection.
-  - High-frequency spatial telemetry resampling ($\Delta d = 1.0\text{ m}$) rendered via HTML5 Canvas (`uPlot`) at 60 fps.
+  - Counterfactual simulation API (`POST /api/v1/strategy/simulate`) and `/simulator` visual workbench with circuit pit loss and dirty-air traffic detection.
+  - High-frequency spatial telemetry resampling ($\Delta d = 1.0\text{ m}$) and `/telemetry` 5-channel HTML5 Canvas + 2D GPS Circuit Map at 60 fps.
 
 ### Rule 5: Zero "Black-Box" Code (The Viva Defense Invariant)
 - **The Requirement:** Course evaluators and technical interviewers will probe line-by-line mechanics.

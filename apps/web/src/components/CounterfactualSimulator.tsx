@@ -1,260 +1,137 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
 import {
   apexApi,
   BacktestMetricsResponse,
   CounterfactualSimPayload,
   CounterfactualSimResult,
-  StintConfig,
 } from "@/lib/api";
 import {
-  Sliders,
-  Play,
-  AlertTriangle,
-  CheckCircle2,
-  BarChart2,
-  ShieldCheck,
-  Clock,
-  Activity,
-  X,
-  TrendingDown,
-  Zap,
-} from "lucide-react";
+  buildLocalFallbackSimulation,
+  CIRCUIT_DEFAULTS,
+  COMPOUNDS,
+  Compound3,
+  DRIVER_LIST,
+  GRAND_PRIX_LIST,
+} from "@/lib/racing";
+import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
+import { FeatureTutorial } from "@/components/FeatureTutorial";
+import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
+import { TyreRing } from "@/components/visual/TyreRing";
+import { TyreTimeline } from "@/components/visual/TyreTimeline";
+import { TrafficStrip } from "@/components/visual/TrafficStrip";
 
-const CIRCUIT_DEFAULTS: Record<
-  string,
-  {
-    totalLaps: number;
-    pitLossS: number;
-    actualStints: StintConfig[];
-    defaultCfPitLap: number;
-  }
-> = {
-  Monza: {
-    totalLaps: 53,
-    pitLossS: 24.2,
-    actualStints: [
-      { stint_number: 1, compound: "MEDIUM", start_lap: 1, end_lap: 16 },
-      { stint_number: 2, compound: "HARD", start_lap: 17, end_lap: 38 },
-      { stint_number: 3, compound: "HARD", start_lap: 39, end_lap: 53 },
-    ],
-    defaultCfPitLap: 16,
-  },
-  Bahrain: {
-    totalLaps: 57,
-    pitLossS: 22.9,
-    actualStints: [
-      { stint_number: 1, compound: "SOFT", start_lap: 1, end_lap: 14 },
-      { stint_number: 2, compound: "HARD", start_lap: 15, end_lap: 35 },
-      { stint_number: 3, compound: "HARD", start_lap: 36, end_lap: 57 },
-    ],
-    defaultCfPitLap: 21,
-  },
-  Silverstone: {
-    totalLaps: 52,
-    pitLossS: 20.8,
-    actualStints: [
-      { stint_number: 1, compound: "MEDIUM", start_lap: 1, end_lap: 19 },
-      { stint_number: 2, compound: "HARD", start_lap: 20, end_lap: 52 },
-    ],
-    defaultCfPitLap: 17,
-  },
-};
+const SELECT =
+  "w-full rounded-xl border border-hairline-strong bg-well px-3 py-2 text-sm text-ink";
 
-function buildLocalFallbackSimulation(
-  payload: CounterfactualSimPayload
-): CounterfactualSimResult {
-  const gp = payload.grand_prix in CIRCUIT_DEFAULTS ? payload.grand_prix : "Monza";
-  const spec = CIRCUIT_DEFAULTS[gp];
-  const totalLaps = spec.totalLaps;
-  const cfStints = payload.counterfactual_stints;
-  const firstStint = cfStints[0] || {
-    stint_number: 1,
-    compound: "MEDIUM",
-    start_lap: 1,
-    end_lap: 16,
-  };
-  const secondStint = cfStints[1] || {
-    stint_number: 2,
-    compound: "HARD",
-    start_lap: 17,
-    end_lap: totalLaps,
-  };
+const REFERENCE_BACKTEST = { mae: 0.135, olsMae: 0.2834, reductionPct: 52.2, coverage: 79.6 };
 
-  const pitLap = firstStint.end_lap;
-  const secondLen = secondStint.end_lap - secondStint.start_lap + 1;
-  const isOod =
-    (secondStint.compound === "SOFT" && secondLen > 24) ||
-    (firstStint.compound === "SOFT" && pitLap > 24) ||
-    (secondStint.compound === "MEDIUM" && secondLen > 34) ||
-    secondLen > 44;
-
-  const trafficLaps: number[] = [];
-  if (pitLap >= 19 && pitLap <= 25) {
-    trafficLaps.push(pitLap + 1, pitLap + 2, pitLap + 3);
-  }
-
-  const lapsTrace = [];
-  let cumDeltaP50 = 0;
-  let cumDeltaP10 = 0;
-  let cumDeltaP90 = 0;
-
-  for (let l = 1; l <= totalLaps; l++) {
-    const inStint1 = l <= pitLap;
-    const comp = inStint1 ? firstStint.compound : secondStint.compound;
-    const tyreLife = inStint1 ? l : l - pitLap;
-    const fuelTerm = 0.033 * (totalLaps - l);
-
-    const degSlope = comp === "SOFT" ? 0.068 : comp === "MEDIUM" ? 0.038 : 0.022;
-    const oodPenalty =
-      isOod && tyreLife > 24 ? 0.095 * Math.pow(tyreLife - 24, 1.3) : 0;
-    const trafficHit = trafficLaps.includes(l) ? 0.45 : 0;
-
-    const p50Lap =
-      81.5 +
-      fuelTerm +
-      degSlope * tyreLife +
-      oodPenalty +
-      trafficHit +
-      (l === pitLap ? spec.pitLossS * 0.35 : l === pitLap + 1 ? spec.pitLossS * 0.65 : 0);
-    const actualLap =
-      81.5 +
-      fuelTerm +
-      0.031 * ((l % 19) + 1) +
-      (l === 16 || l === 38 ? spec.pitLossS * 0.5 : 0);
-
-    const lapDiff = p50Lap - actualLap;
-    cumDeltaP50 += lapDiff;
-    cumDeltaP10 += lapDiff - 0.035;
-    cumDeltaP90 += lapDiff + 0.04;
-
-    lapsTrace.push({
-      lap: l,
-      actual_lap_time: Number(actualLap.toFixed(3)),
-      p10_lap_time: Number((p50Lap - 0.24).toFixed(3)),
-      p50_lap_time: Number(p50Lap.toFixed(3)),
-      p90_lap_time: Number((p50Lap + 0.26).toFixed(3)),
-      cumulative_delta_p10_s: Number(cumDeltaP10.toFixed(3)),
-      cumulative_delta_p50_s: Number(cumDeltaP50.toFixed(3)),
-      cumulative_delta_p90_s: Number(cumDeltaP90.toFixed(3)),
-      compound: comp,
-      tyre_life: tyreLife,
-      traffic_risk: trafficHit > 0 ? 1 : 0,
-      out_of_support: isOod && tyreLife > 24,
-    });
-  }
-
+function buildPayload(
+  gp: string,
+  driver: string,
+  pit: number,
+  c1: Compound3,
+  c2: Compound3
+): CounterfactualSimPayload {
+  const spec = CIRCUIT_DEFAULTS[gp] ?? CIRCUIT_DEFAULTS.Monza;
   return {
-    year: payload.year,
+    year: 2024,
     grand_prix: gp,
-    driver: payload.driver,
-    actual_total_time_s: 4412.6,
-    counterfactual_total_time_s: Number((4412.6 + cumDeltaP50).toFixed(3)),
-    net_delta_s: Number(cumDeltaP50.toFixed(3)),
-    p10_delta_s: Number(cumDeltaP10.toFixed(3)),
-    p50_delta_s: Number(cumDeltaP50.toFixed(3)),
-    p90_delta_s: Number(cumDeltaP90.toFixed(3)),
-    pit_loss_s: spec.pitLossS,
-    traffic_penalty_s: Number((trafficLaps.length * 0.45).toFixed(2)),
-    dirty_air_laps: trafficLaps.length,
-    traffic_laps: trafficLaps,
-    out_of_distribution: isOod,
-    out_of_support_warning: isOod,
-    ood_warnings: isOod
-      ? [
-          `Stint 2 (${secondStint.compound}: ${secondLen} laps) exceeds historical support horizon. Linear tail penalty applied.`,
-        ]
-      : [],
-    laps_trace: lapsTrace,
+    driver,
+    actual_stints: spec.actualStints,
+    counterfactual_stints: [
+      { stint_number: 1, compound: c1, start_lap: 1, end_lap: pit },
+      { stint_number: 2, compound: c2, start_lap: pit + 1, end_lap: spec.totalLaps },
+    ],
   };
 }
 
 export function CounterfactualSimulator() {
+  const { openAi, openCrud } = useAppUi();
+
   const [grandPrix, setGrandPrix] = useState<string>("Monza");
   const [driver, setDriver] = useState<string>("PIA");
-  const [stint1Compound, setStint1Compound] = useState<"SOFT" | "MEDIUM" | "HARD">("MEDIUM");
-  const [stint2Compound, setStint2Compound] = useState<"SOFT" | "MEDIUM" | "HARD">("HARD");
   const [pitLap, setPitLap] = useState<number>(16);
+  const [stint1, setStint1] = useState<Compound3>("MEDIUM");
+  const [stint2, setStint2] = useState<Compound3>("HARD");
 
-  const [simResult, setSimResult] = useState<CounterfactualSimResult | null>(null);
-  const [backtestMetrics, setBacktestMetrics] = useState<BacktestMetricsResponse | null>(null);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [roundtripMs, setRoundtripMs] = useState<number>(0);
+  const [sim, setSim] = useState<CounterfactualSimResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [roundtripMs, setRoundtripMs] = useState(0);
+  const [httpStatus, setHttpStatus] = useState(0);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [showBacktestModal, setShowBacktestModal] = useState<boolean>(false);
+  const [retryTick, setRetryTick] = useState(0);
 
-  const spec = CIRCUIT_DEFAULTS[grandPrix] || CIRCUIT_DEFAULTS.Monza;
+  const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
+  const [backtestError, setBacktestError] = useState<string | null>(null);
 
-  const runSimulation = useCallback(
-    async (
-      gpOverride?: string,
-      driverOverride?: string,
-      pitOverride?: number,
-      c1Override?: "SOFT" | "MEDIUM" | "HARD",
-      c2Override?: "SOFT" | "MEDIUM" | "HARD"
-    ) => {
-      const activeGp = gpOverride ?? grandPrix;
-      const activeDriver = driverOverride ?? driver;
-      const activePit = pitOverride ?? pitLap;
-      const activeC1 = c1Override ?? stint1Compound;
-      const activeC2 = c2Override ?? stint2Compound;
-      const activeSpec = CIRCUIT_DEFAULTS[activeGp] || CIRCUIT_DEFAULTS.Monza;
+  const requestId = useRef(0);
+  const spec = CIRCUIT_DEFAULTS[grandPrix] ?? CIRCUIT_DEFAULTS.Monza;
 
-      const payload: CounterfactualSimPayload = {
-        year: 2024,
-        grand_prix: activeGp,
-        driver: activeDriver,
-        actual_stints: activeSpec.actualStints,
-        counterfactual_stints: [
-          {
-            stint_number: 1,
-            compound: activeC1,
-            start_lap: 1,
-            end_lap: activePit,
-          },
-          {
-            stint_number: 2,
-            compound: activeC2,
-            start_lap: activePit + 1,
-            end_lap: activeSpec.totalLaps,
-          },
-        ],
-      };
-
+  // Debounced simulation: one request per settled input, stale responses dropped.
+  useEffect(() => {
+    const id = ++requestId.current;
+    const timer = window.setTimeout(async () => {
+      const payload = buildPayload(grandPrix, driver, pitLap, stint1, stint2);
       setLoading(true);
       const res = await apexApi.simulateStrategy(payload);
+      if (id !== requestId.current) return;
       setLoading(false);
       setRoundtripMs(res.measured_roundtrip_ms);
-
+      setHttpStatus(res.status);
       if (res.ok && res.data) {
-        setSimResult(res.data);
+        setSim(res.data);
         setApiError(null);
       } else {
         setApiError(res.error || "FastAPI backend unreachable on :8000");
-        setSimResult(buildLocalFallbackSimulation(payload));
+        setSim(buildLocalFallbackSimulation(payload));
       }
-    },
-    [grandPrix, driver, pitLap, stint1Compound, stint2Compound]
-  );
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [grandPrix, driver, pitLap, stint1, stint2, retryTick]);
 
   useEffect(() => {
-    runSimulation();
+    let cancelled = false;
     apexApi.getBacktestMetrics().then((res) => {
+      if (cancelled) return;
       if (res.ok && res.data) {
-        setBacktestMetrics(res.data);
+        setBacktest(res.data);
+        setBacktestError(null);
+      } else {
+        setBacktestError(res.error ?? "Backtest metrics unavailable");
       }
     });
-  }, [runSimulation]);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
-  const traces = simResult?.laps_trace || [];
+  const traces = useMemo(() => sim?.laps_trace ?? [], [sim]);
   const totalLaps = traces.length || spec.totalLaps;
+  const net = sim?.net_delta_s ?? 0;
+  const dirtyLaps = sim?.dirty_air_laps ?? 0;
+  const trafficLaps = sim?.traffic_laps ?? [];
+  const compoundLabel = COMPOUNDS[stint2].label;
 
-  // Build SVG coordinates for cumulative time delta fan chart (0..640 x 0..190)
-  const svgPaths = React.useMemo(() => {
-    if (traces.length === 0) {
-      return { p50: "", fan: "", zeroY: 95 };
-    }
+  const verdict = (() => {
+    if (!sim) return "Running your plan…";
+    const traffic =
+      dirtyLaps > 0
+        ? `, with ${dirtyLaps} laps stuck in traffic`
+        : " and avoids traffic";
+    if (net < -0.005)
+      return `Winning Plan: Pitting on Lap ${pitLap} for ${compoundLabel} tyres saves ${Math.abs(net).toFixed(2)} seconds${traffic}.`;
+    if (net > 0.005)
+      return `Slower Plan: Pitting on Lap ${pitLap} for ${compoundLabel} tyres costs ${net.toFixed(2)} seconds${dirtyLaps > 0 ? `, with ${dirtyLaps} laps stuck in traffic` : ""}.`;
+    return `Even Plan: Pitting on Lap ${pitLap} for ${compoundLabel} tyres matches the real race.`;
+  })();
+  const verdictTone = !sim ? "neutral" : net < -0.005 ? "win" : net > 0.005 ? "loss" : "neutral";
+
+  // Fan chart geometry
+  const chart = useMemo(() => {
+    if (traces.length === 0) return null;
     const vals = traces.flatMap((t) => [
       t.cumulative_delta_p10_s ?? 0,
       t.cumulative_delta_p50_s ?? 0,
@@ -263,503 +140,487 @@ export function CounterfactualSimulator() {
     const minVal = Math.min(-6, ...vals);
     const maxVal = Math.max(6, ...vals);
     const span = Math.max(1, maxVal - minVal);
-
-    const toX = (lap: number) => ((lap - 1) / Math.max(1, totalLaps - 1)) * 640;
-    const toY = (v: number) => 175 - ((v - minVal) / span) * 150;
-
-    const p50Pts = traces.map(
-      (t) => `${toX(t.lap).toFixed(1)},${toY(t.cumulative_delta_p50_s ?? 0).toFixed(1)}`
-    );
-    const p10Pts = traces.map(
-      (t) => `${toX(t.lap).toFixed(1)},${toY(t.cumulative_delta_p10_s ?? 0).toFixed(1)}`
-    );
-    const p90Pts = [...traces]
-      .reverse()
-      .map(
-        (t) => `${toX(t.lap).toFixed(1)},${toY(t.cumulative_delta_p90_s ?? 0).toFixed(1)}`
-      );
-
+    const toX = (lap: number) => 16 + ((lap - 1) / Math.max(1, totalLaps - 1)) * 608;
+    const toY = (v: number) => 176 - ((v - minVal) / span) * 150;
+    const pts = (k: "cumulative_delta_p10_s" | "cumulative_delta_p50_s" | "cumulative_delta_p90_s") =>
+      traces.map((t) => `${toX(t.lap).toFixed(1)},${toY(t[k] ?? 0).toFixed(1)}`);
+    const p10 = pts("cumulative_delta_p10_s");
+    const p50 = pts("cumulative_delta_p50_s");
+    const p90 = pts("cumulative_delta_p90_s").reverse();
     return {
-      p50: `M ${p50Pts.join(" L ")}`,
-      fan: `M ${p10Pts.join(" L ")} L ${p90Pts.join(" L ")} Z`,
+      p50: `M ${p50.join(" L ")}`,
+      fan: `M ${p10.join(" L ")} L ${p90.join(" L ")} Z`,
       zeroY: toY(0),
+      pitX: toX(pitLap),
+      trafficX: trafficLaps.map(toX),
     };
-  }, [traces, totalLaps]);
+  }, [traces, totalLaps, pitLap, trafficLaps]);
+
+  useRegisterPageContext({
+    route: "/simulator",
+    label: `Pit-stop simulator: ${driver} at ${grandPrix}`,
+    summary: {
+      grand_prix: grandPrix,
+      driver,
+      pit_lap: pitLap,
+      stint_1_compound: stint1,
+      stint_2_compound: stint2,
+      net_delta_s: sim?.net_delta_s ?? null,
+      p10_delta_s: sim?.p10_delta_s ?? null,
+      p90_delta_s: sim?.p90_delta_s ?? null,
+      dirty_air_laps: dirtyLaps,
+      out_of_distribution: sim?.out_of_distribution ?? false,
+      source: apiError ? "local_fallback_buffer" : "fastapi",
+    },
+    chips: [
+      `Explain why pitting on lap ${pitLap} for ${compoundLabel} tyres ${net < 0 ? "wins" : "loses"} time`,
+      `What happens if ${driver} pits 5 laps later?`,
+      "Is this plan safe from traffic?",
+    ],
+  });
+
+  const loadDemo = () => {
+    setGrandPrix("Monza");
+    setDriver("PIA");
+    setPitLap(16);
+    setStint1("MEDIUM");
+    setStint2("HARD");
+  };
+
+  const onGpChange = (gp: string) => {
+    setGrandPrix(gp);
+    setPitLap(CIRCUIT_DEFAULTS[gp]?.defaultCfPitLap ?? 16);
+  };
+
+  const saveDraft = () =>
+    openCrud({
+      name: `${grandPrix} ${driver}: pit L${pitLap} to ${compoundLabel}`,
+      driver,
+      grand_prix: grandPrix,
+      year: 2024,
+      stints: buildPayload(grandPrix, driver, pitLap, stint1, stint2).counterfactual_stints,
+      projected_delta_s: sim?.net_delta_s,
+      notes: verdict,
+    });
+
+  const agg = backtest?.aggregate_held_out_metrics;
+  const mae = agg?.single_lap_mae_s ?? REFERENCE_BACKTEST.mae;
+  const olsMae = agg?.baseline_ols_mae_s ?? REFERENCE_BACKTEST.olsMae;
+  const reduction = agg?.mae_reduction_vs_ols_pct ?? REFERENCE_BACKTEST.reductionPct;
+  const races = backtest ? Object.values(backtest.held_out_races) : [];
 
   return (
-    <div className="double-bezel-shell">
-      <div className="double-bezel-core p-6 sm:p-8 flex flex-col gap-6">
-        {/* Top Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-telemetry-crimson animate-pulse" />
-              <span className="font-mono text-xs uppercase tracking-widest text-telemetry-crimson font-bold">
-                REQ-02 &amp; REQ-03 · LIGHTGBM COUNTERFACTUAL STRATEGY ENGINE
-              </span>
-            </div>
-            <h3 className="font-display text-2xl sm:text-3xl font-bold text-chalk">
-              Interactive Pit-Stop Strategy Simulator (P10 / P50 / P90)
-            </h3>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => setShowBacktestModal(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-emerald-300 hover:bg-emerald-900/40 text-xs font-mono font-semibold transition-all"
-            >
-              <ShieldCheck className="size-4 text-emerald-400" />
-              <span>Held-Out MAE: 0.135s (-52.2% vs OLS) · Proof Modal</span>
-            </button>
-
-            <span
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border tabular-nums ${
-                apiError
-                  ? "bg-amber-950/30 border-amber-500/30 text-amber-300"
-                  : "bg-white/[0.04] border-white/10 text-titanium"
-              }`}
-            >
-              {apiError
-                ? `CACHE MODE (${roundtripMs}ms)`
-                : `POST /strategy/simulate · ${roundtripMs}ms`}
-            </span>
-          </div>
+    <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-24 sm:px-6 lg:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-[11px] font-semibold uppercase text-accent">Pit-stop simulator</p>
+          <h1 className="font-display text-3xl font-extrabold text-balance text-ink sm:text-5xl">
+            What if we pitted on a different lap?
+          </h1>
+          <p className="max-w-xl text-base text-ink-2 text-pretty">
+            Move the stop, swap the tyres, and see instantly whether the new plan beats what really
+            happened.
+          </p>
         </div>
-
-        {/* Honest API Diagnostic Banner when Backend Offline (REQ-07) */}
-        {apiError && (
-          <div className="p-3 rounded-xl bg-amber-950/30 border border-amber-500/30 text-amber-300 text-xs font-mono flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="size-4 shrink-0 text-amber-400" />
-              <span>
-                FastAPI offline ({apiError}). Using physics-calibrated local rollout buffer.
-              </span>
-            </div>
-            <button
-              onClick={() => runSimulation()}
-              className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 font-semibold shrink-0"
-            >
-              Retry API
-            </button>
-          </div>
-        )}
-
-        {/* Controls Strip */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 bg-black/50 p-4 rounded-2xl border border-white/5">
-          {/* Circuit & Driver Selectors */}
-          <div className="lg:col-span-4 grid grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="cf-gp-select"
-                className="text-[11px] font-mono uppercase text-titanium"
-              >
-                Grand Prix Circuit
-              </label>
-              <select
-                id="cf-gp-select"
-                value={grandPrix}
-                onChange={(e) => {
-                  const nextGp = e.target.value;
-                  const nextPit = CIRCUIT_DEFAULTS[nextGp]?.defaultCfPitLap ?? 16;
-                  setGrandPrix(nextGp);
-                  setPitLap(nextPit);
-                  runSimulation(nextGp, driver, nextPit, stint1Compound, stint2Compound);
-                }}
-                className="bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-telemetry-crimson"
-              >
-                <option value="Monza">2024 Monza (53L)</option>
-                <option value="Bahrain">2024 Bahrain (57L)</option>
-                <option value="Silverstone">2024 Silverstone (52L)</option>
-              </select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label
-                htmlFor="cf-driver-select"
-                className="text-[11px] font-mono uppercase text-titanium"
-              >
-                Target Driver
-              </label>
-              <select
-                id="cf-driver-select"
-                value={driver}
-                onChange={(e) => {
-                  const nextD = e.target.value;
-                  setDriver(nextD);
-                  runSimulation(grandPrix, nextD, pitLap, stint1Compound, stint2Compound);
-                }}
-                className="bg-white/[0.05] border border-white/10 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-telemetry-crimson"
-              >
-                <option value="PIA">Oscar Piastri (PIA)</option>
-                <option value="LEC">Charles Leclerc (LEC)</option>
-                <option value="VER">Max Verstappen (VER)</option>
-                <option value="NOR">Lando Norris (NOR)</option>
-                <option value="HAM">Lewis Hamilton (HAM)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Pit Stop Lap Slider */}
-          <div className="lg:col-span-4 flex flex-col justify-center gap-1.5 px-2">
-            <div className="flex items-center justify-between text-xs font-mono">
-              <span className="text-titanium">Counterfactual Pit Stop Lap:</span>
-              <span className="text-telemetry-crimson font-bold tabular-nums">
-                Box Lap {pitLap} / {spec.totalLaps}
-              </span>
-            </div>
-            <input
-              id="cf-pit-slider"
-              type="range"
-              min={8}
-              max={spec.totalLaps - 4}
-              value={pitLap}
-              onChange={(e) => setPitLap(Number(e.target.value))}
-              onMouseUp={() => runSimulation()}
-              onTouchEnd={() => runSimulation()}
-              aria-label="Counterfactual pit stop lap"
-              className="w-full accent-telemetry-crimson cursor-pointer h-1.5 bg-white/10 rounded-lg"
-            />
-            <div className="flex justify-between text-[10px] font-mono text-titanium">
-              <span>Stint 1: {pitLap} Laps ({stint1Compound})</span>
-              <span>
-                Stint 2: {spec.totalLaps - pitLap} Laps ({stint2Compound})
-              </span>
-            </div>
-          </div>
-
-          {/* Stint 2 Compound + Quick Presets */}
-          <div className="lg:col-span-4 flex flex-col justify-between gap-2">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-mono uppercase text-titanium">
-                Stint 2 Compound:
-              </span>
-              <div className="flex items-center gap-1">
-                {(["SOFT", "MEDIUM", "HARD"] as const).map((comp) => (
-                  <button
-                    key={comp}
-                    onClick={() => {
-                      setStint2Compound(comp);
-                      runSimulation(grandPrix, driver, pitLap, stint1Compound, comp);
-                    }}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold transition-all ${
-                      stint2Compound === comp
-                        ? comp === "SOFT"
-                          ? "bg-red-600 text-white"
-                          : comp === "MEDIUM"
-                          ? "bg-amber-500 text-black"
-                          : "bg-white text-black"
-                        : "bg-white/[0.05] text-titanium hover:text-white"
-                    }`}
-                  >
-                    {comp}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                onClick={() => {
-                  setPitLap(16);
-                  setStint1Compound("MEDIUM");
-                  setStint2Compound("HARD");
-                  runSimulation(grandPrix, driver, 16, "MEDIUM", "HARD");
-                }}
-                className="flex-1 py-1.5 px-2 rounded-lg bg-white/[0.05] hover:bg-white/10 text-[11px] font-mono text-chalk border border-white/10 transition-all"
-              >
-                Preset: L16 1-Stop Hard
-              </button>
-              <button
-                onClick={() => {
-                  setPitLap(12);
-                  setStint1Compound("MEDIUM");
-                  setStint2Compound("SOFT");
-                  runSimulation(grandPrix, driver, 12, "MEDIUM", "SOFT");
-                }}
-                className="flex-1 py-1.5 px-2 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-[11px] font-mono text-amber-300 border border-amber-500/30 transition-all"
-              >
-                Test OOD Soft (41L)
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Out-of-Distribution Stint Length Warning Banner (SPEC.md §4.6.1) */}
-        {simResult?.out_of_distribution && (
-          <div className="p-3.5 rounded-xl bg-amber-950/40 border border-amber-500/40 text-amber-200 flex items-start gap-3 font-mono text-xs">
-            <AlertTriangle className="size-5 text-amber-400 shrink-0 mt-0.5" />
-            <div className="flex flex-col gap-1">
-              <span className="font-bold text-amber-300 uppercase">
-                OUT-OF-DISTRIBUTION STINT LENGTH WARNING (EXTRAPOLATION GUARDRAIL ACTIVE)
-              </span>
-              <span>
-                {simResult.ood_warnings?.[0] ||
-                  `Simulated stint exceeds maximum historical tyre_life observed in training for (${grandPrix}, ${stint2Compound}). Monotonic constraint (+1) and linear tail-degradation penalty applied.`}
-              </span>
-            </div>
-          </div>
-        )}
-
-        {/* KPI Readout Cards */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div className="bg-black/50 p-4 rounded-xl border border-white/5 flex flex-col">
-            <span className="text-[11px] font-mono uppercase text-titanium">
-              Projected Net Race Delta (P50)
-            </span>
-            <span
-              className={`text-2xl font-mono font-extrabold tabular-nums mt-1 ${
-                (simResult?.net_delta_s ?? 0) < 0
-                  ? "text-emerald-400"
-                  : "text-amber-400"
-              }`}
-            >
-              {(simResult?.net_delta_s ?? 0) > 0 ? "+" : ""}
-              {simResult?.net_delta_s?.toFixed(2) ?? "-2.64"} s
-            </span>
-            <span className="text-[11px] font-mono text-titanium/70 mt-0.5">
-              {(simResult?.net_delta_s ?? 0) < 0
-                ? "Counterfactual Faster than Actual"
-                : "Counterfactual Slower than Actual"}
-            </span>
-          </div>
-
-          <div className="bg-black/50 p-4 rounded-xl border border-white/5 flex flex-col">
-            <span className="text-[11px] font-mono uppercase text-titanium">
-              Calibrated 80% Band (P10 / P90)
-            </span>
-            <span className="text-lg font-mono font-bold text-chalk tabular-nums mt-1.5">
-              [{simResult?.p10_delta_s?.toFixed(2) ?? "-4.12"}s,{" "}
-              {simResult?.p90_delta_s?.toFixed(2) ?? "-1.08"}s]
-            </span>
-            <span className="text-[11px] font-mono text-cyan-400 mt-0.5">
-              Empirical Coverage: 79.6%
-            </span>
-          </div>
-
-          <div className="bg-black/50 p-4 rounded-xl border border-white/5 flex flex-col">
-            <span className="text-[11px] font-mono uppercase text-titanium">
-              Dirty-Air Traffic Re-Entry
-            </span>
-            <span
-              className={`text-xl font-mono font-bold tabular-nums mt-1 ${
-                (simResult?.dirty_air_laps ?? 0) > 0
-                  ? "text-amber-400"
-                  : "text-emerald-400"
-              }`}
-            >
-              {simResult?.dirty_air_laps ?? 0} Laps (+
-              {simResult?.traffic_penalty_s?.toFixed(2) ?? "0.00"}s)
-            </span>
-            <span className="text-[11px] font-mono text-titanium/70 mt-0.5">
-              Gap Ahead &lt; 1.5s Threshold
-            </span>
-          </div>
-
-          <div className="bg-black/50 p-4 rounded-xl border border-white/5 flex flex-col">
-            <span className="text-[11px] font-mono uppercase text-titanium">
-              Circuit Pit Loss &amp; Support
-            </span>
-            <span className="text-xl font-mono font-bold text-chalk tabular-nums mt-1">
-              {simResult?.pit_loss_s ?? spec.pitLossS} s
-            </span>
-            <span
-              className={`text-[11px] font-mono mt-0.5 ${
-                simResult?.out_of_distribution
-                  ? "text-amber-400 font-semibold"
-                  : "text-emerald-400"
-              }`}
-            >
-              {simResult?.out_of_distribution
-                ? "OOD Tail Penalty Active"
-                : "Within Historical Support"}
-            </span>
-          </div>
-        </div>
-
-        {/* Cumulative Time Delta Trajectory Chart (SVG with P10-P90 Fan + Traffic Markers) */}
-        <div className="bg-black/60 rounded-2xl border border-white/10 p-4 flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-            <span className="text-chalk font-semibold uppercase">
-              Cumulative Race-Time Delta Trajectory: Counterfactual vs Actual Baseline
-            </span>
-            <div className="flex items-center gap-4 text-[11px] text-titanium">
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-telemetry-crimson" />
-                P50 Median Trajectory
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded bg-telemetry-crimson/30" />
-                P10–P90 Quantile Fan
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-amber-400" />
-                Dirty-Air Traffic Lap (&lt; 1.5s)
-              </span>
-            </div>
-          </div>
-
-          <svg
-            viewBox="0 0 640 190"
-            className="w-full h-48 overflow-visible select-none"
-            preserveAspectRatio="none"
-          >
-            <defs>
-              <linearGradient id="cfSimFan" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#FF1E00" stopOpacity="0.32" />
-                <stop offset="100%" stopColor="#FF1E00" stopOpacity="0.04" />
-              </linearGradient>
-            </defs>
-
-            {/* Zero Delta Reference Line */}
-            <line
-              x1="0"
-              y1={svgPaths.zeroY}
-              x2="640"
-              y2={svgPaths.zeroY}
-              stroke="rgba(255,255,255,0.22)"
-              strokeDasharray="4 4"
-              strokeWidth="1"
-            />
-            <text
-              x="8"
-              y={Math.max(14, svgPaths.zeroY - 6)}
-              fill="#A1A1AA"
-              fontSize="10"
-              fontFamily="monospace"
-            >
-              Actual Strategy Baseline (0.00s) — Below line = Time Gained
-            </text>
-
-            {/* P10-P90 Quantile Uncertainty Band */}
-            {svgPaths.fan && <path d={svgPaths.fan} fill="url(#cfSimFan)" />}
-
-            {/* P50 Trajectory */}
-            {svgPaths.p50 && (
-              <path
-                d={svgPaths.p50}
-                fill="none"
-                stroke="#FF1E00"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              />
-            )}
-
-            {/* Pit Stop Vertical Line */}
-            <line
-              x1={((pitLap - 1) / Math.max(1, totalLaps - 1)) * 640}
-              y1="12"
-              x2={((pitLap - 1) / Math.max(1, totalLaps - 1)) * 640}
-              y2="178"
-              stroke="#10B981"
-              strokeWidth="1.5"
-              strokeDasharray="3 3"
-            />
-            <text
-              x={Math.min(540, ((pitLap - 1) / Math.max(1, totalLaps - 1)) * 640 + 6)}
-              y="24"
-              fill="#10B981"
-              fontSize="10"
-              fontFamily="monospace"
-              fontWeight="bold"
-            >
-              PIT L{pitLap} → {stint2Compound}
-            </text>
-          </svg>
-        </div>
-
-        {/* Held-Out Backtest Diagnostics Modal (SPEC.md §4.5) */}
-        {showBacktestModal && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Model Backtest and Diagnostics"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-md p-4"
-          >
-            <div className="double-bezel-shell max-w-2xl w-full">
-              <div className="double-bezel-core p-6 flex flex-col gap-4 text-white">
-                <div className="flex items-center justify-between border-b border-white/10 pb-3">
-                  <div>
-                    <span className="font-mono text-xs uppercase text-emerald-400 font-bold">
-                      REQ-02 · HELD-OUT BY-RACE GROUP HOLDOUT PROOF
-                    </span>
-                    <h4 className="font-display text-xl font-bold text-chalk">
-                      LightGBM Quantile vs Naive &amp; OLS Baselines
-                    </h4>
+        <div className="flex flex-wrap items-center gap-2">
+          <FeatureTutorial
+            routeKey="simulator"
+            heading="Test a pit stop in 3 moves"
+            onLoadDemo={loadDemo}
+            cards={[
+              {
+                title: "Pick a Driver",
+                text: "Choose a race and the driver whose strategy you want to challenge.",
+                visual: (
+                  <div className="flex items-center gap-2">
+                    {DRIVER_LIST.slice(0, 3).map((d) => (
+                      <span key={d.code} className="rounded-full border border-hairline-strong px-2 py-1 font-mono text-xs font-bold text-ink">
+                        {d.code}
+                      </span>
+                    ))}
                   </div>
-                  <button
-                    onClick={() => setShowBacktestModal(false)}
-                    className="p-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-titanium hover:text-white"
-                  >
-                    <X className="size-4" />
-                  </button>
-                </div>
-
-                <p className="text-xs font-mono text-titanium leading-relaxed">
-                  Validation Scheme:{" "}
-                  <span className="text-chalk">
-                    {backtestMetrics?.validation_scheme ||
-                      "Strict By-Race Group Holdout (100% of test race laps excluded from training)"}
-                  </span>{" "}
-                  · Corpus:{" "}
-                  <span className="text-emerald-400 font-bold">
-                    {backtestMetrics?.total_corpus_laps?.toLocaleString() || "12,276"}{" "}
-                    clean green-flag laps
+                ),
+              },
+              {
+                title: "Slide the Pit Lap",
+                text: "Drag the stop earlier or later, then choose soft, medium or hard tyres.",
+                visual: (
+                  <div className="flex items-center gap-2">
+                    <TyreRing compound="SOFT" size={30} />
+                    <TyreRing compound="MEDIUM" size={30} />
+                    <TyreRing compound="HARD" size={30} />
+                  </div>
+                ),
+              },
+              {
+                title: "See Time Saved",
+                text: "A green verdict means your plan wins time. Amber warns about traffic.",
+                visual: (
+                  <span className="rounded-full bg-gain/15 px-3 py-1.5 font-mono text-sm font-bold text-gain">
+                    −2.64 s
                   </span>
-                </p>
+                ),
+              },
+            ]}
+            tour={[
+              { step: 1, title: "Race & driver", text: "Choose the race and driver you want to test." },
+              {
+                step: 2,
+                title: "Pit lap & tyres",
+                text: "Drag the pit-stop lap left (pit earlier) or right (pit later) and pick Soft, Medium, or Hard tyres.",
+              },
+              {
+                step: 3,
+                title: "Verdict & chart",
+                text: "Instantly see if your new plan wins time (green) or gets stuck in traffic (amber).",
+              },
+            ]}
+          />
+          <button
+            type="button"
+            onClick={() =>
+              openAi(`Explain why pitting on lap ${pitLap} for ${compoundLabel} tyres ${net < 0 ? "wins" : "loses"} time`)
+            }
+            className="flex items-center gap-1.5 rounded-full border border-hairline-strong bg-well px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent/60"
+          >
+            <Bot className="size-4" aria-hidden="true" />
+            Ask ApexAI
+          </button>
+          <button
+            type="button"
+            onClick={saveDraft}
+            className="flex items-center gap-1.5 rounded-full border border-hairline-strong bg-well px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent/60"
+          >
+            <Bookmark className="size-4" aria-hidden="true" />
+            Save plan
+          </button>
+        </div>
+      </header>
 
-                <div className="grid grid-cols-3 gap-3 bg-black/50 p-3.5 rounded-xl border border-white/10 font-mono text-xs">
-                  <div>
-                    <div className="text-titanium text-[10px]">Held-Out Lap MAE</div>
-                    <div className="text-lg font-bold text-emerald-400 tabular-nums">
-                      {backtestMetrics?.aggregate_held_out_metrics.single_lap_mae_s ??
-                        0.1354}{" "}
-                      s
-                    </div>
-                    <div className="text-[10px] text-titanium">
-                      Target Gate: &lt; 0.45 s/lap
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-titanium text-[10px]">vs Linear OLS Slope</div>
-                    <div className="text-lg font-bold text-cyan-400 tabular-nums">
-                      -
-                      {backtestMetrics?.aggregate_held_out_metrics
-                        .mae_reduction_vs_ols_pct ?? 52.2}
-                      % Error
-                    </div>
-                    <div className="text-[10px] text-titanium">
-                      OLS MAE:{" "}
-                      {backtestMetrics?.aggregate_held_out_metrics.baseline_ols_mae_s ??
-                        0.2834}{" "}
-                      s
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-titanium text-[10px]">P10–P90 Coverage</div>
-                    <div className="text-lg font-bold text-chalk tabular-nums">
-                      {backtestMetrics?.aggregate_held_out_metrics
-                        .p10_p90_empirical_coverage_pct ?? 79.6}
-                      %
-                    </div>
-                    <div className="text-[10px] text-emerald-400">
-                      Calibrated (75%–85% Gate)
-                    </div>
-                  </div>
-                </div>
+      {apiError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            <span className="text-pretty">
+              FastAPI offline ({apiError}). Showing the local calibrated rollout instead.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setRetryTick((n) => n + 1)}
+            className="flex items-center gap-1.5 rounded-full border border-warn/50 px-3 py-1 text-xs font-semibold"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Retry API
+          </button>
+        </div>
+      )}
 
-                <div className="flex justify-end pt-2">
-                  <button
-                    onClick={() => setShowBacktestModal(false)}
-                    className="px-4 py-2 rounded-xl bg-telemetry-crimson text-white font-mono text-xs font-bold"
-                  >
-                    Close Diagnostics
-                  </button>
-                </div>
+      {/* Step 1 — race & driver */}
+      <div data-tour-step="1" className="double-bezel-shell">
+        <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
+          <label htmlFor="simulator-race" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+            Race
+            <select
+              id="simulator-race"
+              name="simulator_race"
+              value={grandPrix}
+              onChange={(e) => onGpChange(e.target.value)}
+              className={SELECT}
+            >
+              {GRAND_PRIX_LIST.map((gp) => (
+                <option key={gp} value={gp}>
+                  2024 {gp} ({CIRCUIT_DEFAULTS[gp].totalLaps} laps)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label htmlFor="simulator-driver" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+            Driver
+            <select
+              id="simulator-driver"
+              name="simulator_driver"
+              value={driver}
+              onChange={(e) => setDriver(e.target.value)}
+              className={SELECT}
+            >
+              {DRIVER_LIST.map((d) => (
+                <option key={d.code} value={d.code}>
+                  {d.name} ({d.code})
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
+
+      {/* Step 2 — timeline + controls */}
+      <div data-tour-step="2" className="double-bezel-shell">
+        <div className="double-bezel-core flex flex-col gap-6 p-4 sm:p-6">
+          <TyreTimeline
+            label="What actually happened"
+            stints={spec.actualStints.map((s) => ({ compound: s.compound, start: s.start_lap, end: s.end_lap }))}
+            totalLaps={spec.totalLaps}
+          />
+          <TyreTimeline
+            label="Your plan"
+            tone="plan"
+            stints={[
+              { compound: stint1, start: 1, end: pitLap },
+              { compound: stint2, start: pitLap + 1, end: spec.totalLaps },
+            ]}
+            totalLaps={spec.totalLaps}
+          />
+
+          <div className="grid grid-cols-1 gap-5 border-t border-hairline pt-5 lg:grid-cols-[1.4fr_1fr_1fr]">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-sm">
+                <label htmlFor="pit-lap" className="font-semibold text-ink">
+                  Pit on lap
+                </label>
+                <span className="font-mono font-bold tabular-nums text-accent">
+                  {pitLap} / {spec.totalLaps}
+                </span>
+              </div>
+              <input
+                id="pit-lap"
+                type="range"
+                min={8}
+                max={spec.totalLaps - 4}
+                value={pitLap}
+                onChange={(e) => setPitLap(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer accent-accent"
+              />
+              <div className="flex justify-between text-xs text-ink-2">
+                <span>← Pit earlier</span>
+                <span>Pit later →</span>
               </div>
             </div>
+
+            {([
+              ["First tyres", stint1, setStint1],
+              ["Second tyres", stint2, setStint2],
+            ] as const).map(([label, value, setter]) => (
+              <fieldset key={label} className="flex flex-col gap-2">
+                <legend className="mb-1 text-sm font-semibold text-ink">{label}</legend>
+                <div className="flex items-center gap-2" role="radiogroup" aria-label={label}>
+                  {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      role="radio"
+                      aria-checked={value === c}
+                      onClick={() => setter(c)}
+                      className={`flex flex-1 flex-col items-center gap-1 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                        value === c
+                          ? "border-ink bg-well text-ink"
+                          : "border-hairline text-ink-2 hover:border-hairline-strong"
+                      }`}
+                    >
+                      <TyreRing compound={c} size={28} />
+                      {COMPOUNDS[c].label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Step 3 — verdict + chart */}
+      <div data-tour-step="3" className="flex flex-col gap-6">
+        <div
+          role="status"
+          aria-live="polite"
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-3xl border-2 px-5 py-4 ${
+            verdictTone === "win"
+              ? "border-gain/60 bg-gain/10"
+              : verdictTone === "loss"
+                ? "border-warn/60 bg-warn/10"
+                : "border-hairline-strong bg-well"
+          }`}
+        >
+          <p
+            className={`font-display text-xl font-bold text-balance sm:text-2xl ${
+              verdictTone === "win" ? "text-gain" : verdictTone === "loss" ? "text-warn" : "text-ink"
+            }`}
+          >
+            {verdict}
+          </p>
+          <span className="font-mono text-[11px] tabular-nums text-ink-2">
+            {loading ? "Recalculating…" : apiError ? `Local buffer · ${roundtripMs}ms` : `Live model · ${roundtripMs}ms`}
+          </span>
+        </div>
+
+        {sim?.out_of_distribution && (
+          <div
+            role="alert"
+            className="flex items-start gap-3 rounded-2xl border border-warn/50 bg-warn/10 px-4 py-3 text-sm text-warn"
+          >
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p className="text-pretty">
+              <strong>Unusually long stint.</strong>{" "}
+              {sim.ood_warnings?.[0] ??
+                "This tyre has rarely run this long in past races, so treat the result as a rough guess."}
+            </p>
           </div>
         )}
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_1.4fr]">
+          <div className="double-bezel-shell">
+            <div className="double-bezel-core p-4 sm:p-5">
+              <TrafficStrip
+                totalLaps={totalLaps}
+                trafficLaps={trafficLaps}
+                pitLap={pitLap}
+                penaltyS={sim?.traffic_penalty_s ?? 0}
+              />
+            </div>
+          </div>
+
+          <div className="double-bezel-shell">
+            <div className="double-bezel-core flex flex-col gap-3 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-ink">Time won or lost, lap by lap</h2>
+                <ul className="flex items-center gap-3 text-[11px] text-ink-2">
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-0.5 w-4 bg-accent" /> Best guess
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span className="size-3 rounded-sm bg-accent/25" /> Likely range
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-warn" /> Traffic
+                  </li>
+                </ul>
+              </div>
+              {chart ? (
+                <svg
+                  viewBox="0 0 640 200"
+                  className="h-auto w-full select-none"
+                  role="img"
+                  aria-label={`Cumulative time delta versus the real race. Final best guess ${net.toFixed(2)} seconds.`}
+                >
+                  <line
+                    x1="16"
+                    x2="624"
+                    y1={chart.zeroY}
+                    y2={chart.zeroY}
+                    className="stroke-ink-2"
+                    strokeDasharray="4 4"
+                    strokeOpacity="0.6"
+                  />
+                  <text x="18" y={Math.max(12, chart.zeroY - 6)} className="fill-muted" fontSize="10">
+                    Real race (0.00s) · below the line = time gained
+                  </text>
+                  <path d={chart.fan} className="fill-accent/20" />
+                  <path d={chart.p50} fill="none" className="stroke-accent" strokeWidth="2.5" strokeLinejoin="round" />
+                  <line x1={chart.pitX} x2={chart.pitX} y1="12" y2="182" className="stroke-gain" strokeWidth="1.5" strokeDasharray="3 3" />
+                  <text x={Math.min(520, chart.pitX + 6)} y="24" className="fill-gain" fontSize="10" fontWeight="bold">
+                    PIT L{pitLap}
+                  </text>
+                  {chart.trafficX.map((x) => (
+                    <circle key={x} cx={x} cy="186" r="3" className="fill-warn" />
+                  ))}
+                </svg>
+              ) : (
+                <div className="h-48 rounded-2xl bg-well" aria-label="Loading chart" />
+              )}
+            </div>
+          </div>
+        </div>
       </div>
+
+      <UnderTheHoodPanel title="Pace model, constraints and held-out proof">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-well p-4">
+            <h4 className="text-sm font-semibold text-ink">Fuel-corrected pace residual</h4>
+            <p
+              className="overflow-x-auto font-mono text-sm text-ink"
+              aria-label="Residual pace equals lap time minus base pace minus fuel gamma times laps remaining"
+            >
+              T̃<sub>i,l</sub> = T<sub>i,l</sub> − T<sub>base</sub>(c,s) − γ<sub>fuel</sub>(c) · (L<sub>total</sub> − l)
+            </p>
+            <p className="text-xs text-ink-2 text-pretty">
+              γ<sub>fuel</sub> = 0.033 s/lap strips fuel burn so the trees cannot confuse a lighter car
+              with fresher tyres. Quantiles α ∈ {"{"}0.10, 0.50, 0.90{"}"}.
+            </p>
+          </div>
+          <div className="flex flex-col gap-3 rounded-2xl border border-hairline bg-well p-4">
+            <h4 className="text-sm font-semibold text-ink">Monotonic constraint proof</h4>
+            <ul className="flex flex-wrap gap-2 font-mono text-xs">
+              {["tyre_life", "driver_pace_offset", "traffic_flag"].map((f) => (
+                <li key={f} className="rounded-full bg-gain/15 px-2.5 py-1 font-semibold text-gain">
+                  +1 {f}
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-ink-2 text-pretty">
+              Predicted lap time can only rise as these features rise, all else equal. P10–P90
+              coverage on held-out races:{" "}
+              <span className="font-mono font-semibold text-ink tabular-nums">
+                {agg?.p10_p90_empirical_coverage_pct ?? REFERENCE_BACKTEST.coverage}%
+              </span>
+              .
+            </p>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-hairline">
+          <table className="w-full min-w-[34rem] text-left text-sm">
+            <caption className="sr-only">Held-out benchmark: LightGBM vs baselines</caption>
+            <thead className="bg-well font-mono text-[11px] uppercase text-muted">
+              <tr>
+                <th scope="col" className="px-3 py-2">Model</th>
+                <th scope="col" className="px-3 py-2">Held-out MAE</th>
+                <th scope="col" className="px-3 py-2">vs OLS</th>
+              </tr>
+            </thead>
+            <tbody className="font-mono tabular-nums text-ink">
+              <tr className="border-t border-hairline">
+                <td className="px-3 py-2">Baseline 0 · Naive median</td>
+                <td className="px-3 py-2">{agg ? `${agg.baseline_naive_mae_s.toFixed(3)}s` : "—"}</td>
+                <td className="px-3 py-2 text-muted">—</td>
+              </tr>
+              <tr className="border-t border-hairline">
+                <td className="px-3 py-2">Baseline 1 · OLS slope</td>
+                <td className="px-3 py-2">{olsMae.toFixed(3)}s</td>
+                <td className="px-3 py-2 text-muted">reference</td>
+              </tr>
+              <tr className="border-t border-hairline bg-gain/10 font-semibold">
+                <td className="px-3 py-2">ApexPulse LightGBM quantile</td>
+                <td className="px-3 py-2 text-gain">MAE: {mae.toFixed(3)}s</td>
+                <td className="px-3 py-2 text-gain">−{reduction}%</td>
+              </tr>
+              {races.map((r) => (
+                <tr key={r.session_key} className="border-t border-hairline text-ink-2">
+                  <td className="px-3 py-2">↳ {r.year} {r.grand_prix}</td>
+                  <td className="px-3 py-2">{r.apexpulse_lightgbm_quantile.single_lap_mae_s.toFixed(3)}s</td>
+                  <td className="px-3 py-2">−{r.apexpulse_lightgbm_quantile.mae_reduction_vs_ols_pct}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="font-mono text-[11px] tabular-nums text-muted">
+          {backtest
+            ? `GET /api/v1/strategy/backtest · live · ${backtest.total_corpus_laps.toLocaleString()} clean laps · ${backtest.validation_scheme}`
+            : `Backtest endpoint unavailable (${backtestError ?? "loading"}). Showing reference values from the recorded held-out run.`}
+        </p>
+        <p className="font-mono text-[11px] tabular-nums text-muted">
+          POST /api/v1/strategy/simulate · HTTP {httpStatus || "—"} · {roundtripMs}ms
+          {sim?.inference_latency_ms !== undefined ? ` · model ${sim.inference_latency_ms}ms` : ""}
+        </p>
+      </UnderTheHoodPanel>
+
+      <p className="flex items-center gap-1 text-xs text-muted">
+        <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        Turn on “Under the Hood” in the top bar to see the maths and benchmarks behind this verdict.
+      </p>
     </div>
   );
 }

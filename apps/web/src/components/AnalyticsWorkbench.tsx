@@ -1,0 +1,399 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot } from "lucide-react";
+import { apexApi, BacktestMetricsResponse, RaceStrategyRead } from "@/lib/api";
+import {
+  CIRCUIT_DEFAULTS,
+  COMPOUNDS,
+  Compound3,
+  DEG_SLOPE,
+  DRIVER_LIST,
+  GRAND_PRIX_LIST,
+} from "@/lib/racing";
+import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
+import { FeatureTutorial } from "@/components/FeatureTutorial";
+import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
+import { TyreRing } from "@/components/visual/TyreRing";
+
+type Gp = "All" | (typeof GRAND_PRIX_LIST)[number];
+type Drv = "All" | (typeof DRIVER_LIST)[number]["code"];
+type Cmp = "All" | Compound3;
+
+function Chip({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={active}
+      onClick={onClick}
+      className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+        active
+          ? "border-ink bg-ink text-canvas"
+          : "border-hairline-strong bg-well text-ink-2 hover:text-ink"
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function AnalyticsWorkbench() {
+  const { openAi, openCrud } = useAppUi();
+  const [gp, setGp] = useState<Gp>("All");
+  const [driver, setDriver] = useState<Drv>("All");
+  const [compound, setCompound] = useState<Cmp>("All");
+
+  const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
+  const [backtestErr, setBacktestErr] = useState<string | null>(null);
+  const [backtestMs, setBacktestMs] = useState(0);
+  const [strategies, setStrategies] = useState<RaceStrategyRead[]>([]);
+  const [strategiesErr, setStrategiesErr] = useState<string | null>(null);
+  const [strategiesLoaded, setStrategiesLoaded] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [bt, st] = await Promise.all([apexApi.getBacktestMetrics(), apexApi.listStrategies()]);
+      if (cancelled) return;
+      setBacktestMs(bt.measured_roundtrip_ms);
+      if (bt.ok && bt.data) setBacktest(bt.data);
+      else setBacktestErr(bt.error ?? "Backtest metrics unavailable");
+      if (st.ok && st.data) setStrategies(st.data);
+      else setStrategiesErr(st.error ?? "Saved strategies unavailable");
+      setStrategiesLoaded(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const circuits = gp === "All" ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]) : [CIRCUIT_DEFAULTS[gp]];
+  const pitLoss = circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length;
+  const lapsLabel =
+    gp === "All"
+      ? `${Math.min(...circuits.map((c) => c.totalLaps))}–${Math.max(...circuits.map((c) => c.totalLaps))}`
+      : String(circuits[0].totalLaps);
+
+  const compoundsShown: Compound3[] = compound === "All" ? ["SOFT", "MEDIUM", "HARD"] : [compound];
+  const avgSlope = compoundsShown.reduce((s, c) => s + DEG_SLOPE[c], 0) / compoundsShown.length;
+
+  const race = useMemo(() => {
+    if (!backtest || gp === "All") return null;
+    return Object.values(backtest.held_out_races).find((r) => r.grand_prix.includes(gp)) ?? null;
+  }, [backtest, gp]);
+  const mae = race
+    ? race.apexpulse_lightgbm_quantile.single_lap_mae_s
+    : backtest?.aggregate_held_out_metrics.single_lap_mae_s;
+
+  const matching = useMemo(
+    () =>
+      strategies.filter(
+        (s) =>
+          (gp === "All" || s.grand_prix === gp) &&
+          (driver === "All" || s.driver === driver) &&
+          (compound === "All" || s.stints?.some((st) => st.compound === compound))
+      ),
+    [strategies, gp, driver, compound]
+  );
+  const bestPlan = matching
+    .filter((s) => typeof s.projected_delta_s === "number")
+    .sort((a, b) => (a.projected_delta_s ?? 0) - (b.projected_delta_s ?? 0))[0];
+
+  const filterSummary = {
+    grand_prix: gp,
+    driver,
+    compound,
+    pit_loss_s: Number(pitLoss.toFixed(1)),
+    wear_slope_s_per_lap: Number(avgSlope.toFixed(3)),
+    held_out_mae_s: mae ?? null,
+    saved_plans_matching: matching.length,
+  };
+
+  const filterWords = [gp, driver, compound].filter((v) => v !== "All").join(", ") || "the whole season";
+  const question = `What stands out for ${filterWords}?`;
+
+  useRegisterPageContext({
+    route: "/analytics",
+    label: `Season analytics (${filterWords})`,
+    summary: filterSummary,
+    chips: [
+      question,
+      "Which tyre compound degrades fastest here?",
+      "Is pitting early or late better at this circuit?",
+    ],
+  });
+
+  const loadDemo = () => {
+    setGp("Monza");
+    setDriver("PIA");
+    setCompound("HARD");
+  };
+
+  const saveView = () =>
+    openCrud({
+      name: `Analytics view: ${filterWords}`,
+      driver: driver === "All" ? "PIA" : driver,
+      grand_prix: gp === "All" ? "Monza" : gp,
+      year: 2024,
+      stints: CIRCUIT_DEFAULTS[gp === "All" ? "Monza" : gp].actualStints,
+      notes: `Filters: ${JSON.stringify({ gp, driver, compound })}`,
+    });
+
+  const maxSlope = Math.max(...Object.values(DEG_SLOPE));
+
+  return (
+    <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-24 sm:px-6 lg:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-[11px] font-semibold uppercase text-accent">Season analytics</p>
+          <h1 className="font-display text-3xl font-extrabold text-balance text-ink sm:text-5xl">
+            How do tyres and pit stops shape a race?
+          </h1>
+          <p className="max-w-xl text-base text-ink-2 text-pretty">
+            Filter by race, driver or tyre and compare wear, pit-lane cost and model accuracy at a
+            glance.
+          </p>
+        </div>
+        <FeatureTutorial
+          routeKey="analytics"
+          heading="Explore the season in 3 steps"
+          onLoadDemo={loadDemo}
+          cards={[
+            {
+              title: "Filter the Season",
+              text: "Pick a circuit, a driver, or a tyre to narrow the picture.",
+              visual: (
+                <div className="flex gap-1.5">
+                  {["Monza", "PIA", "H"].map((t) => (
+                    <span key={t} className="rounded-full border border-hairline-strong px-2.5 py-1 text-xs font-bold text-ink">
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              ),
+            },
+            {
+              title: "Scan the Cards",
+              text: "Compare pit-lane cost, tyre wear and model accuracy in one glance.",
+              visual: (
+                <div className="flex items-end gap-1.5">
+                  {[18, 34, 52].map((h) => (
+                    <span key={h} className="w-6 rounded-t bg-accent" style={{ height: h }} />
+                  ))}
+                </div>
+              ),
+            },
+            {
+              title: "Save or Ask",
+              text: "Send what you found to ApexAI or save it as a strategy.",
+              visual: (
+                <div className="flex items-center gap-2 text-ink">
+                  <Bot className="size-7" />
+                  <Bookmark className="size-7" />
+                </div>
+              ),
+            },
+          ]}
+          tour={[
+            { step: 1, title: "Filter bar", text: "Filter by circuit, driver, or tyre type." },
+            { step: 2, title: "Visual cards", text: "Compare pit-lane time loss, tyre wear and model accuracy at a glance." },
+            { step: 3, title: "Save & ask", text: "Send your findings to ApexAI, or save them as a strategy from here or the top bar." },
+          ]}
+        />
+      </header>
+
+      {/* Step 1 — filter bar */}
+      <div data-tour-step="1" className="double-bezel-shell">
+        <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-3">
+          <div className="flex flex-col gap-2" role="radiogroup" aria-label="Grand Prix">
+            <span className="text-xs font-semibold text-muted">Grand Prix</span>
+            <div className="flex flex-wrap gap-2">
+              {(["All", ...GRAND_PRIX_LIST] as Gp[]).map((g) => (
+                <Chip key={g} active={gp === g} onClick={() => setGp(g)}>
+                  {g}
+                </Chip>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-col gap-2" role="radiogroup" aria-label="Driver">
+            <span className="text-xs font-semibold text-muted">Driver</span>
+            <div className="flex flex-wrap gap-2">
+              {(["All", ...DRIVER_LIST.map((d) => d.code)] as Drv[]).map((d) => (
+                <Chip key={d} active={driver === d} onClick={() => setDriver(d)}>
+                  {d}
+                </Chip>
+              ))}
+            </div>
+          </div>
+          <div className="flex flex-col gap-2" role="radiogroup" aria-label="Tyre compound">
+            <span className="text-xs font-semibold text-muted">Tyre compound</span>
+            <div className="flex flex-wrap gap-2">
+              <Chip active={compound === "All"} onClick={() => setCompound("All")}>
+                All
+              </Chip>
+              {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => (
+                <Chip key={c} active={compound === c} onClick={() => setCompound(c)}>
+                  <TyreRing compound={c} size={18} />
+                  {COMPOUNDS[c].label}
+                </Chip>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {(backtestErr || strategiesErr) && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn"
+        >
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p className="text-pretty">
+            {[backtestErr && `Model accuracy: ${backtestErr}`, strategiesErr && `Saved plans: ${strategiesErr}`]
+              .filter(Boolean)
+              .join(" · ")}
+            . Cards depending on the API show a dash.
+          </p>
+        </div>
+      )}
+
+      {/* Step 2 — KPI cards */}
+      <section data-tour-step="2" aria-label="Key numbers" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        {[
+          {
+            label: "Pit-lane time loss",
+            value: `${pitLoss.toFixed(1)}s`,
+            note: gp === "All" ? "Average of 3 circuits" : `${gp} stop cost`,
+            bar: Math.min(100, (pitLoss / 30) * 100),
+            tone: "bg-warn",
+          },
+          {
+            label: compound === "All" ? "Avg tyre wear" : `${COMPOUNDS[compound].label} wear`,
+            value: `${avgSlope.toFixed(3)}s/lap`,
+            note: `Race distance ${lapsLabel} laps`,
+            bar: Math.min(100, (avgSlope / maxSlope) * 100),
+            tone: "bg-accent",
+          },
+          {
+            label: "Model accuracy (MAE)",
+            value: mae !== undefined ? `${mae.toFixed(3)}s` : "—",
+            note: race ? `Held-out ${race.grand_prix}` : "Held-out races overall",
+            bar: mae !== undefined ? Math.max(4, 100 - (mae / 0.45) * 100) : 0,
+            tone: "bg-gain",
+          },
+          {
+            label: "Saved plans in view",
+            value: strategiesLoaded && !strategiesErr ? String(matching.length) : "—",
+            note: bestPlan
+              ? `Best: ${bestPlan.projected_delta_s!.toFixed(2)}s (${bestPlan.name})`
+              : "Save one from the simulator",
+            bar: Math.min(100, matching.length * 20),
+            tone: "bg-contender",
+          },
+        ].map((k) => (
+          <article key={k.label} className="double-bezel-shell">
+            <div className="double-bezel-core flex h-full flex-col gap-2 p-4">
+              <span className="text-xs font-semibold text-muted">{k.label}</span>
+              <span className="font-display text-3xl font-extrabold tabular-nums text-ink">{k.value}</span>
+              <div className="h-1.5 overflow-hidden rounded-full bg-well" aria-hidden="true">
+                <div className={`h-full rounded-full ${k.tone}`} style={{ width: `${k.bar}%` }} />
+              </div>
+              <span className="truncate text-xs text-ink-2">{k.note}</span>
+            </div>
+          </article>
+        ))}
+      </section>
+
+      {/* Step 3 — wear bars and actions */}
+      <div data-tour-step="3" className="grid grid-cols-1 gap-6 lg:grid-cols-[1.5fr_1fr]">
+        <section className="double-bezel-shell" aria-label="Tyre degradation comparison">
+          <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">How fast each tyre loses pace</h2>
+              <p className="text-xs text-ink-2">Seconds lost per lap of tyre age (model-calibrated). Shorter is better.</p>
+            </div>
+            <ul className="flex flex-col gap-3">
+              {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => {
+                const dim = compound !== "All" && compound !== c;
+                return (
+                  <li key={c} className={`flex items-center gap-3 ${dim ? "opacity-40" : ""}`}>
+                    <TyreRing compound={c} size={32} />
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex items-baseline justify-between text-sm">
+                        <span className="font-semibold text-ink">{COMPOUNDS[c].label}</span>
+                        <span className="font-mono text-xs font-bold tabular-nums text-ink">
+                          {DEG_SLOPE[c].toFixed(3)} s/lap
+                        </span>
+                      </div>
+                      <div className="h-3 overflow-hidden rounded-full bg-well">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${(DEG_SLOPE[c] / maxSlope) * 100}%`, backgroundColor: COMPOUNDS[c].color }}
+                        />
+                      </div>
+                      <span className="text-xs text-ink-2">
+                        {COMPOUNDS[c].note} · loses a full second every ~{Math.round(1 / DEG_SLOPE[c])} laps
+                      </span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        </section>
+
+        <section className="double-bezel-shell" aria-label="Next actions">
+          <div className="double-bezel-core flex h-full flex-col justify-between gap-4 p-4 sm:p-6">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Do something with this view</h2>
+              <p className="mt-1 text-sm text-ink-2 text-pretty">
+                Viewing: <span className="font-semibold text-ink">{filterWords}</span>.
+              </p>
+            </div>
+            <div className="flex flex-col gap-3">
+              <button type="button" onClick={() => openAi(question)} className="button-island group w-full">
+                <span className="text-sm font-semibold">Ask ApexAI about this</span>
+                <span className="button-island-icon">
+                  <Bot className="size-4" aria-hidden="true" />
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={saveView}
+                className="flex items-center justify-between rounded-full border border-hairline-strong px-5 py-2.5 text-sm font-semibold text-ink transition-colors hover:bg-well"
+              >
+                Save this view as a strategy
+                <Bookmark className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <UnderTheHoodPanel title="Filter payload and data sources">
+        <pre className="thin-scroll overflow-auto rounded-2xl border border-hairline bg-well p-3 font-mono text-xs text-ink-2">
+          {JSON.stringify(filterSummary, null, 2)}
+        </pre>
+        <p className="font-mono text-[11px] tabular-nums text-muted">
+          GET /api/v1/strategy/backtest · {backtest ? `live · ${backtestMs}ms` : "unavailable"} · GET
+          /api/v1/strategies/ · {strategiesLoaded && !strategiesErr ? "live" : "unavailable"}. Wear slopes are the calibrated
+          constants the simulator uses, not per-driver measurements.
+        </p>
+      </UnderTheHoodPanel>
+
+      <p className="flex items-center gap-1 text-xs text-muted">
+        <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        Turn on “Under the Hood” in the top bar for the raw filter payload and data sources.
+      </p>
+    </div>
+  );
+}

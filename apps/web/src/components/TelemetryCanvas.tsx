@@ -1,50 +1,68 @@
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
 import { apexApi, TelemetryCompareResponse, TelemetrySamplePoint } from "@/lib/api";
-import {
-  Activity,
-  Gauge,
-  AlertTriangle,
-  RefreshCw,
-  Crosshair,
-  Zap,
-  MapPin,
-} from "lucide-react";
+import { DRIVER_LIST, GRAND_PRIX_LIST, CIRCUIT_DEFAULTS } from "@/lib/racing";
+import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
+import { FeatureTutorial } from "@/components/FeatureTutorial";
+import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 
-const CIRCUIT_CORNERS: Record<
-  string,
-  Array<{ name: string; distM: number }>
-> = {
+const CIRCUIT_CORNERS: Record<string, Array<{ name: string; short: string; distM: number }>> = {
   Monza: [
-    { name: "T1 Rettifilo", distM: 920 },
-    { name: "T4 Roggia", distM: 1940 },
-    { name: "T7 Lesmo 2", distM: 2880 },
-    { name: "T8–10 Ascari", distM: 4120 },
-    { name: "T11 Parabolica", distM: 5280 },
+    { name: "T1 Rettifilo", short: "T1", distM: 920 },
+    { name: "T4 Roggia", short: "T4", distM: 1940 },
+    { name: "T7 Lesmo 2", short: "T7", distM: 2880 },
+    { name: "T8–10 Ascari", short: "T8", distM: 4120 },
+    { name: "T11 Parabolica", short: "T11", distM: 5280 },
   ],
   Bahrain: [
-    { name: "T1Michael", distM: 680 },
-    { name: "T4 Braking", distM: 1450 },
-    { name: "T9–10 Hairpin", distM: 2550 },
-    { name: "T12 Sweep", distM: 3780 },
-    { name: "T14–15 Final", distM: 4950 },
+    { name: "T1 Michael", short: "T1", distM: 680 },
+    { name: "T4 Braking", short: "T4", distM: 1450 },
+    { name: "T9–10 Hairpin", short: "T9", distM: 2550 },
+    { name: "T12 Sweep", short: "T12", distM: 3780 },
+    { name: "T14–15 Final", short: "T14", distM: 4950 },
   ],
   Silverstone: [
-    { name: "T3 Village", distM: 750 },
-    { name: "T6 Brooklands", distM: 1620 },
-    { name: "T9 Copse", distM: 2950 },
-    { name: "T10–14 Maggotts", distM: 4210 },
-    { name: "T16 Vale", distM: 5320 },
+    { name: "T3 Village", short: "T3", distM: 750 },
+    { name: "T6 Brooklands", short: "T6", distM: 1620 },
+    { name: "T9 Copse", short: "T9", distM: 2950 },
+    { name: "T10–14 Maggotts", short: "T10", distM: 4210 },
+    { name: "T16 Vale", short: "T16", distM: 5320 },
   ],
 };
 
-function generateClientFallbackTelemetry(
-  gp: string,
-  d1: string,
-  d2: string
-): TelemetryCompareResponse {
-  const lengthM = gp === "Bahrain" ? 5412 : gp === "Silverstone" ? 5891 : 5793;
+const CANVAS_PALETTE = {
+  dark: {
+    bg: "#08080C",
+    trackBg: "rgba(255,255,255,0.03)",
+    border: "rgba(255,255,255,0.14)",
+    label: "#B4B4BE",
+    d1: "#FF1E00",
+    d2: "#38BDF8",
+    delta: "#10B981",
+    zero: "rgba(255,255,255,0.3)",
+    crosshair: "#FFFFFF",
+  },
+  light: {
+    bg: "#F8FAFC",
+    trackBg: "rgba(15,23,42,0.04)",
+    border: "rgba(15,23,42,0.28)",
+    label: "#334155",
+    d1: "#E10600",
+    d2: "#0284C7",
+    delta: "#047857",
+    zero: "rgba(15,23,42,0.45)",
+    crosshair: "#0F172A",
+  },
+} as const;
+
+const CANVAS_H = 430;
+const PAD_L = 52;
+const PAD_R = 14;
+
+function generateClientFallbackTelemetry(gp: string, d1: string, d2: string): TelemetryCompareResponse {
+  const lengthM = CIRCUIT_DEFAULTS[gp]?.lengthM ?? 5793;
   const corners = (CIRCUIT_CORNERS[gp] || CIRCUIT_CORNERS.Monza).map((c) => c.distM);
   const d1List: TelemetrySamplePoint[] = [];
   const d2List: TelemetrySamplePoint[] = [];
@@ -91,26 +109,8 @@ function generateClientFallbackTelemetry(
     const x = Number((1200 * Math.cos(theta) + 320 * Math.sin(2 * theta)).toFixed(1));
     const y = Number((680 * Math.sin(theta) + 190 * Math.cos(3 * theta)).toFixed(1));
 
-    d1List.push({
-      Distance: d,
-      Speed: Number(v1.toFixed(1)),
-      Throttle: thr1,
-      Brake: brk1,
-      nGear: g1,
-      DeltaTime: 0,
-      X: x,
-      Y: y,
-    });
-    d2List.push({
-      Distance: d,
-      Speed: Number(v2.toFixed(1)),
-      Throttle: thr2,
-      Brake: brk2,
-      nGear: g2,
-      DeltaTime: deltaT,
-      X: x,
-      Y: y,
-    });
+    d1List.push({ Distance: d, Speed: Number(v1.toFixed(1)), Throttle: thr1, Brake: brk1, nGear: g1, DeltaTime: 0, X: x, Y: y });
+    d2List.push({ Distance: d, Speed: Number(v2.toFixed(1)), Throttle: thr2, Brake: brk2, nGear: g2, DeltaTime: deltaT, X: x, Y: y });
   }
 
   return {
@@ -118,97 +118,93 @@ function generateClientFallbackTelemetry(
     source: "local_1m_buffer",
     step_meters: 1.0,
     samples_count: lengthM,
-    driver1: {
-      code: d1,
-      lap_time: Number(t1.toFixed(3)),
-      compound: "HARD",
-      samples: lengthM,
-      telemetry: d1List,
-    },
-    driver2: {
-      code: d2,
-      lap_time: Number(t2.toFixed(3)),
-      compound: "HARD",
-      samples: lengthM,
-      telemetry: d2List,
-    },
+    driver1: { code: d1, lap_time: Number(t1.toFixed(3)), compound: "HARD", samples: lengthM, telemetry: d1List },
+    driver2: { code: d2, lap_time: Number(t2.toFixed(3)), compound: "HARD", samples: lengthM, telemetry: d2List },
     lap_time_delta_seconds: Number((t1 - t2).toFixed(3)),
   };
 }
 
+const SELECT = "rounded-xl border border-hairline-strong bg-well px-3 py-2 text-sm text-ink";
+
 export function TelemetryCanvas() {
+  const { openAi, openCrud } = useAppUi();
+  const { resolvedTheme } = useTheme();
+
   const [grandPrix, setGrandPrix] = useState<string>("Monza");
   const [driver1, setDriver1] = useState<string>("LEC");
   const [driver2, setDriver2] = useState<string>("PIA");
-  const [telemetryData, setTelemetryData] =
-    useState<TelemetryCompareResponse | null>(null);
+  const [telemetryData, setTelemetryData] = useState<TelemetryCompareResponse | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number>(2880);
-  const [loading, setLoading] = useState<boolean>(false);
-  const [roundtripMs, setRoundtripMs] = useState<number>(0);
+  const [loading, setLoading] = useState(false);
+  const [roundtripMs, setRoundtripMs] = useState(0);
+  const [httpStatus, setHttpStatus] = useState(0);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const [canvasWidth, setCanvasWidth] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const requestId = useRef(0);
 
-  const loadTelemetry = useCallback(
-    async (gpOverride?: string, d1Override?: string, d2Override?: string) => {
-      const gp = gpOverride ?? grandPrix;
-      const d1 = d1Override ?? driver1;
-      const d2 = d2Override ?? driver2;
-
+  useEffect(() => {
+    const id = ++requestId.current;
+    const timer = window.setTimeout(async () => {
       setLoading(true);
       const res = await apexApi.compareTelemetry({
         year: 2024,
-        grand_prix: gp,
+        grand_prix: grandPrix,
         session_type: "R",
-        driver1: d1,
-        driver2: d2,
+        driver1,
+        driver2,
       });
+      if (id !== requestId.current) return;
       setLoading(false);
       setRoundtripMs(res.measured_roundtrip_ms);
-
+      setHttpStatus(res.status);
       if (res.ok && res.data && res.data.driver1?.telemetry?.length) {
         setTelemetryData(res.data);
         setApiError(null);
       } else {
         setApiError(res.error || "FastAPI backend unreachable on :8000");
-        setTelemetryData(generateClientFallbackTelemetry(gp, d1, d2));
+        setTelemetryData(generateClientFallbackTelemetry(grandPrix, driver1, driver2));
       }
-    },
-    [grandPrix, driver1, driver2]
-  );
+    }, 150);
+    return () => window.clearTimeout(timer);
+  }, [grandPrix, driver1, driver2, retryTick]);
 
-  useEffect(() => {
-    loadTelemetry();
-  }, [loadTelemetry]);
-
-  const d1Samples = telemetryData?.driver1.telemetry || [];
-  const d2Samples = telemetryData?.driver2.telemetry || [];
+  const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
+  const d2Samples = useMemo(() => telemetryData?.driver2.telemetry ?? [], [telemetryData]);
   const totalSamples = d1Samples.length;
+  const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
+  const activeD1 = d1Samples[clampedHover];
+  const activeD2 = d2Samples[clampedHover];
+  const corners = CIRCUIT_CORNERS[grandPrix] || CIRCUIT_CORNERS.Monza;
 
-  const clampedHoverIdx = Math.min(
-    Math.max(0, hoverIndex),
-    Math.max(0, totalSamples - 1)
-  );
-  const activeD1 = d1Samples[clampedHoverIdx];
-  const activeD2 = d2Samples[clampedHoverIdx];
+  // Track the canvas wrapper width so the plot stays crisp on resize.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([entry]) => setCanvasWidth(Math.floor(entry.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
-  // 60fps HTML5 Canvas 5-Track Synchronized Renderer (Speed, Throttle, Brake, Gear, DeltaTime)
+  // 60fps 5-channel canvas, theme reactive.
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || d1Samples.length === 0 || d2Samples.length === 0) return;
-
+    if (!canvas || canvasWidth === 0 || d1Samples.length === 0 || d2Samples.length === 0) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const pal = CANVAS_PALETTE[resolvedTheme];
 
     const dpr = window.devicePixelRatio || 1;
-    const width = canvas.clientWidth || 860;
-    const height = 430;
+    const width = canvasWidth;
     canvas.width = width * dpr;
-    canvas.height = height * dpr;
+    canvas.height = CANVAS_H * dpr;
     ctx.scale(dpr, dpr);
 
-    ctx.fillStyle = "#08080C";
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = pal.bg;
+    ctx.fillRect(0, 0, width, CANVAS_H);
 
     const tracks = [
       { label: "SPEED (km/h)", top: 10, h: 95, min: 70, max: 360 },
@@ -218,25 +214,19 @@ export function TelemetryCanvas() {
       { label: "CUMULATIVE Δt(d) (s)", top: 335, h: 80, min: -0.6, max: 0.6 },
     ];
 
-    const padLeft = 52;
-    const padRight = 14;
-    const plotW = width - padLeft - padRight;
+    const plotW = width - PAD_L - PAD_R;
     const n = d1Samples.length;
-    // Downsample stride to 2px horizontal density for 60fps < 8ms frame time
     const step = Math.max(1, Math.floor(n / plotW));
 
     tracks.forEach((tr) => {
-      // Track background & border
-      ctx.fillStyle = "rgba(255,255,255,0.018)";
-      ctx.fillRect(padLeft, tr.top, plotW, tr.h);
-      ctx.strokeStyle = "rgba(255,255,255,0.07)";
+      ctx.fillStyle = pal.trackBg;
+      ctx.fillRect(PAD_L, tr.top, plotW, tr.h);
+      ctx.strokeStyle = pal.border;
       ctx.lineWidth = 1;
-      ctx.strokeRect(padLeft, tr.top, plotW, tr.h);
-
-      // Track label
-      ctx.fillStyle = "#A1A1AA";
+      ctx.strokeRect(PAD_L, tr.top, plotW, tr.h);
+      ctx.fillStyle = pal.label;
       ctx.font = "600 10px monospace";
-      ctx.fillText(tr.label, padLeft + 8, tr.top + 14);
+      ctx.fillText(tr.label, PAD_L + 8, tr.top + 14);
     });
 
     const drawSeries = (
@@ -244,18 +234,16 @@ export function TelemetryCanvas() {
       accessor: (p: TelemetrySamplePoint) => number,
       tr: { top: number; h: number; min: number; max: number },
       color: string,
-      dashed = false
+      lineWidth = 1.8
     ) => {
       ctx.save();
       ctx.beginPath();
       ctx.strokeStyle = color;
-      ctx.lineWidth = dashed ? 1.4 : 1.8;
-      if (dashed) ctx.setLineDash([3, 3]);
-
+      ctx.lineWidth = lineWidth;
+      ctx.lineJoin = "round";
       for (let i = 0; i < n; i += step) {
-        const x = padLeft + (i / (n - 1)) * plotW;
-        const val = accessor(samples[i]);
-        const norm = (val - tr.min) / (tr.max - tr.min || 1);
+        const x = PAD_L + (i / (n - 1)) * plotW;
+        const norm = (accessor(samples[i]) - tr.min) / (tr.max - tr.min || 1);
         const y = tr.top + tr.h - Math.max(0, Math.min(1, norm)) * (tr.h - 8) - 4;
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
@@ -264,271 +252,557 @@ export function TelemetryCanvas() {
       ctx.restore();
     };
 
-    // Track 0: Speed
-    drawSeries(d1Samples, (p) => p.Speed, tracks[0], "#FF1E00", false);
-    drawSeries(d2Samples, (p) => p.Speed, tracks[0], "#E4E4E7", true);
+    const channels: Array<(p: TelemetrySamplePoint) => number> = [
+      (p) => p.Speed,
+      (p) => p.Throttle,
+      (p) => p.Brake,
+      (p) => p.nGear,
+    ];
+    channels.forEach((acc, i) => {
+      drawSeries(d1Samples, acc, tracks[i], pal.d1);
+      drawSeries(d2Samples, acc, tracks[i], pal.d2, 1.5);
+    });
 
-    // Track 1: Throttle
-    drawSeries(d1Samples, (p) => p.Throttle, tracks[1], "#FF1E00", false);
-    drawSeries(d2Samples, (p) => p.Throttle, tracks[1], "#E4E4E7", true);
-
-    // Track 2: Brake
-    drawSeries(d1Samples, (p) => p.Brake, tracks[2], "#FF1E00", false);
-    drawSeries(d2Samples, (p) => p.Brake, tracks[2], "#E4E4E7", true);
-
-    // Track 3: nGear
-    drawSeries(d1Samples, (p) => p.nGear, tracks[3], "#FF1E00", false);
-    drawSeries(d2Samples, (p) => p.nGear, tracks[3], "#E4E4E7", true);
-
-    // Track 4: Cumulative DeltaTime(d)
-    const zeroDeltaY =
-      tracks[4].top +
-      tracks[4].h -
-      ((0 - tracks[4].min) / (tracks[4].max - tracks[4].min)) * (tracks[4].h - 8) -
-      4;
-    ctx.strokeStyle = "rgba(255,255,255,0.18)";
+    const t4 = tracks[4];
+    const zeroY = t4.top + t4.h - ((0 - t4.min) / (t4.max - t4.min)) * (t4.h - 8) - 4;
+    ctx.strokeStyle = pal.zero;
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(padLeft, zeroDeltaY);
-    ctx.lineTo(padLeft + plotW, zeroDeltaY);
+    ctx.moveTo(PAD_L, zeroY);
+    ctx.lineTo(PAD_L + plotW, zeroY);
     ctx.stroke();
-    drawSeries(d2Samples, (p) => p.DeltaTime, tracks[4], "#10B981", false);
+    drawSeries(d2Samples, (p) => p.DeltaTime, t4, pal.delta, 2);
 
-    // Synchronized Hover Crosshair across all 5 tracks
-    const hoverX = padLeft + (clampedHoverIdx / Math.max(1, n - 1)) * plotW;
+    const hoverX = PAD_L + (clampedHover / Math.max(1, n - 1)) * plotW;
     ctx.save();
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.75)";
+    ctx.strokeStyle = pal.crosshair;
+    ctx.globalAlpha = 0.8;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(hoverX, 10);
-    ctx.lineTo(hoverX, height - 12);
+    ctx.lineTo(hoverX, CANVAS_H - 12);
     ctx.stroke();
     ctx.restore();
-  }, [d1Samples, d2Samples, clampedHoverIdx]);
+  }, [d1Samples, d2Samples, clampedHover, resolvedTheme, canvasWidth]);
 
-  const handleCanvasPointerMove = (
-    e: React.MouseEvent<HTMLCanvasElement>
-  ) => {
+  const indexFromClientX = (clientX: number) => {
     const canvas = canvasRef.current;
-    if (!canvas || totalSamples === 0) return;
+    if (!canvas || totalSamples === 0) return null;
     const rect = canvas.getBoundingClientRect();
-    const padLeft = 52;
-    const padRight = 14;
-    const plotW = Math.max(1, rect.width - padLeft - padRight);
-    const relX = Math.max(0, Math.min(plotW, e.clientX - rect.left - padLeft));
-    const idx = Math.round((relX / plotW) * (totalSamples - 1));
-    setHoverIndex(idx);
+    const plotW = Math.max(1, rect.width - PAD_L - PAD_R);
+    const relX = Math.max(0, Math.min(plotW, clientX - rect.left - PAD_L));
+    return Math.round((relX / plotW) * (totalSamples - 1));
   };
 
-  // Compute 2D SVG GPS track path from (X, Y) coordinates
-  const gpsTrack = useMemo(() => {
-    if (d1Samples.length === 0) return { path: "", cx: 100, cy: 60 };
-    const xs = d1Samples.map((p) => p.X ?? 0);
-    const ys = d1Samples.map((p) => p.Y ?? 0);
-    const minX = Math.min(...xs);
-    const maxX = Math.max(...xs);
-    const minY = Math.min(...ys);
-    const maxY = Math.max(...ys);
-    const spanX = Math.max(1, maxX - minX);
-    const spanY = Math.max(1, maxY - minY);
+  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const idx = indexFromClientX(e.clientX);
+    if (idx !== null) setHoverIndex(idx);
+  };
 
-    const toSvg = (x: number, y: number) => [
-      16 + ((x - minX) / spanX) * 188,
-      14 + ((y - minY) / spanY) * 92,
-    ];
-
-    const pts: string[] = [];
-    for (let i = 0; i < d1Samples.length; i += 20) {
-      const [sx, sy] = toSvg(d1Samples[i].X ?? 0, d1Samples[i].Y ?? 0);
-      pts.push(`${sx.toFixed(1)},${sy.toFixed(1)}`);
+  const onKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
+    const stepM = e.shiftKey ? 100 : 10;
+    if (e.key === "ArrowRight") {
+      e.preventDefault();
+      setHoverIndex((i) => Math.min(totalSamples - 1, i + stepM));
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      setHoverIndex((i) => Math.max(0, i - stepM));
     }
-    const [bx, by] = toSvg(activeD1?.X ?? 0, activeD1?.Y ?? 0);
-    return {
-      path: `M ${pts.join(" L ")} Z`,
-      cx: bx,
-      cy: by,
-    };
-  }, [d1Samples, activeD1]);
+  };
 
-  const corners = CIRCUIT_CORNERS[grandPrix] || CIRCUIT_CORNERS.Monza;
+  // 2D GPS map: segments coloured by who is faster, with clickable corner markers.
+  const map = useMemo(() => {
+    const W = 640;
+    const H = 380;
+    const pad = 36;
+    const n = d1Samples.length;
+    if (n === 0) return null;
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
+    for (let i = 0; i < n; i += 4) {
+      const x = d1Samples[i].X ?? 0;
+      const y = d1Samples[i].Y ?? 0;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+    const spanX = maxX - minX;
+    const spanY = maxY - minY;
+    if (spanX < 1 && spanY < 1) return { W, H, hasGps: false as const };
+    const scale = Math.min((W - pad * 2) / Math.max(1, spanX), (H - pad * 2) / Math.max(1, spanY));
+    const offX = (W - spanX * scale) / 2;
+    const offY = (H - spanY * scale) / 2;
+    const proj = (i: number): [number, number] => {
+      const s = d1Samples[Math.min(n - 1, i)];
+      return [offX + ((s.X ?? 0) - minX) * scale, offY + (maxY - (s.Y ?? 0)) * scale];
+    };
+
+    const stride = 12;
+    const runs: Array<{ color: "d1" | "d2"; pts: string[] }> = [];
+    for (let i = 0; i < n; i += stride) {
+      const j = Math.min(n - 1, i + stride);
+      let s1 = 0;
+      let s2 = 0;
+      for (let k = i; k <= j; k++) {
+        s1 += d1Samples[k].Speed;
+        s2 += d2Samples[k].Speed;
+      }
+      const color = s1 >= s2 ? "d1" : "d2";
+      const [x0, y0] = proj(i);
+      const [x1, y1] = proj(j);
+      const last = runs[runs.length - 1];
+      if (last && last.color === color) last.pts.push(`${x1.toFixed(1)},${y1.toFixed(1)}`);
+      else runs.push({ color, pts: [`${x0.toFixed(1)},${y0.toFixed(1)}`, `${x1.toFixed(1)},${y1.toFixed(1)}`] });
+    }
+
+    const cornerMarks = corners.map((c) => {
+      const idx = Math.min(n - 1, c.distM);
+      const [x, y] = proj(idx);
+      let min1 = Infinity;
+      let min2 = Infinity;
+      for (let k = Math.max(0, idx - 60); k <= Math.min(n - 1, idx + 60); k++) {
+        min1 = Math.min(min1, d1Samples[k].Speed);
+        min2 = Math.min(min2, d2Samples[k].Speed);
+      }
+      const leader = min1 >= min2 ? "d1" : "d2";
+      return { ...c, x, y, leader: leader as "d1" | "d2", gap: Math.abs(min1 - min2), apex1: min1, apex2: min2 };
+    });
+
+    return { W, H, hasGps: true as const, runs, cornerMarks, proj };
+  }, [d1Samples, d2Samples, corners]);
+
+  const cursor = map && map.hasGps ? map.proj(clampedHover) : null;
+
+  const lap1 = telemetryData?.driver1.lap_time;
+  const lap2 = telemetryData?.driver2.lap_time;
+  const headline =
+    lap1 !== undefined && lap2 !== undefined && Math.abs(lap1 - lap2) > 0.0005
+      ? `${lap1 < lap2 ? driver1 : driver2} is ${Math.abs(lap1 - lap2).toFixed(3)} seconds quicker over the lap.`
+      : "The two laps are level.";
+
+  const nearestCorner = corners.reduce((best, c) =>
+    Math.abs(c.distM - clampedHover) < Math.abs(best.distM - clampedHover) ? c : best
+  );
+
+  useRegisterPageContext({
+    route: "/telemetry",
+    label: `Telemetry: ${driver1} vs ${driver2} at ${grandPrix}`,
+    summary: {
+      grand_prix: grandPrix,
+      driver_1: driver1,
+      driver_2: driver2,
+      lap_time_1_s: lap1 ?? null,
+      lap_time_2_s: lap2 ?? null,
+      cursor_distance_m: clampedHover,
+      nearest_corner: nearestCorner.name,
+      speed_at_cursor_kmh: { [driver1]: activeD1?.Speed ?? null, [driver2]: activeD2?.Speed ?? null },
+      source: apiError ? "local_1m_buffer" : (telemetryData?.source ?? "fastapi"),
+    },
+    chips: [
+      `Where is ${driver1} faster than ${driver2} on this lap?`,
+      `Who brakes later at ${nearestCorner.name}?`,
+      "Why does the time gap grow in this section?",
+    ],
+  });
+
+  const loadDemo = () => {
+    setGrandPrix("Monza");
+    setDriver1("LEC");
+    setDriver2("PIA");
+    setHoverIndex(2880);
+  };
+
+  const saveBookmark = () =>
+    openCrud({
+      name: `${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
+      driver: driver1,
+      grand_prix: grandPrix,
+      year: 2024,
+      stints: CIRCUIT_DEFAULTS[grandPrix]?.actualStints ?? [],
+      notes: `Telemetry bookmark: ${nearestCorner.name} (${clampedHover}m). ${headline}`,
+    });
+
+  const dominanceColor = (who: "d1" | "d2") => (who === "d1" ? "text-accent" : "text-contender");
 
   return (
-    <div className="double-bezel-shell">
-      <div className="double-bezel-core p-6 sm:p-8 flex flex-col gap-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <span className="size-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span className="font-mono text-xs uppercase tracking-widest text-emerald-400 font-bold">
-                REQ-04 · UNIFORM Δd = 1.0m HTML5 CANVAS TELEMETRY DISSECTOR
-              </span>
-            </div>
-            <h3 className="font-display text-2xl sm:text-3xl font-bold text-chalk">
-              5-Channel Synchronized Spatial Telemetry ({totalSamples.toLocaleString()} Samples @ 1.0m)
-            </h3>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <span className="px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/10 text-[11px] font-mono text-titanium tabular-nums">
-              Step: Δd = {telemetryData?.step_meters ?? 1.0}.0m ·{" "}
-              {apiError ? `CACHE (${roundtripMs}ms)` : `LIVE (${roundtripMs}ms)`}
-            </span>
-          </div>
+    <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-24 sm:px-6 lg:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-col gap-2">
+          <p className="font-mono text-[11px] font-semibold uppercase text-accent">1.0m telemetry</p>
+          <h1 className="font-display text-3xl font-extrabold text-balance text-ink sm:text-5xl">
+            Where is the lap won?
+          </h1>
+          <p className="max-w-xl text-base text-ink-2 text-pretty">
+            Compare two drivers metre by metre. Click a corner on the map to jump straight to it.
+          </p>
         </div>
-
-        {/* Circuit, Driver & Corner Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-black/50 p-3.5 rounded-2xl border border-white/5">
-          <div className="flex flex-wrap items-center gap-3">
-            <select
-              aria-label="Telemetry circuit selector"
-              value={grandPrix}
-              onChange={(e) => {
-                setGrandPrix(e.target.value);
-                loadTelemetry(e.target.value, driver1, driver2);
-              }}
-              className="bg-white/[0.05] border border-white/10 rounded-xl px-3 py-1.5 text-xs font-mono text-white"
-            >
-              <option value="Monza">2024 Monza (5,793m)</option>
-              <option value="Bahrain">2024 Bahrain (5,412m)</option>
-              <option value="Silverstone">2024 Silverstone (5,891m)</option>
-            </select>
-
-            <select
-              aria-label="Driver 1 reference selector"
-              value={driver1}
-              onChange={(e) => {
-                setDriver1(e.target.value);
-                loadTelemetry(grandPrix, e.target.value, driver2);
-              }}
-              className="bg-red-950/30 border border-telemetry-crimson/40 rounded-xl px-3 py-1.5 text-xs font-mono text-white"
-            >
-              <option value="LEC">Ref: LEC (#16)</option>
-              <option value="VER">Ref: VER (#1)</option>
-              <option value="NOR">Ref: NOR (#4)</option>
-            </select>
-
-            <select
-              aria-label="Driver 2 comparison selector"
-              value={driver2}
-              onChange={(e) => {
-                setDriver2(e.target.value);
-                loadTelemetry(grandPrix, driver1, e.target.value);
-              }}
-              className="bg-white/[0.06] border border-white/15 rounded-xl px-3 py-1.5 text-xs font-mono text-white"
-            >
-              <option value="PIA">Comp: PIA (#81)</option>
-              <option value="HAM">Comp: HAM (#44)</option>
-              <option value="SAI">Comp: SAI (#55)</option>
-            </select>
-          </div>
-
-          {/* Quick Corner Jump Pills */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {corners.map((c) => (
-              <button
-                key={c.name}
-                onClick={() => setHoverIndex(c.distM)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] font-mono border transition-all tabular-nums ${
-                  Math.abs(clampedHoverIdx - c.distM) < 120
-                    ? "bg-telemetry-crimson text-white border-telemetry-crimson font-semibold"
-                    : "bg-white/[0.03] text-titanium border-white/10 hover:text-white"
-                }`}
-              >
-                {c.name} ({c.distM}m)
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Live Synchronized Readout Strip + 2D GPS Track Map */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center bg-black/40 p-4 rounded-2xl border border-white/5 font-mono text-xs">
-          <div className="lg:col-span-9 grid grid-cols-2 sm:grid-cols-6 gap-3">
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">DISTANCE (Δd=1m)</span>
-              <span className="text-base font-bold text-chalk tabular-nums">
-                {activeD1?.Distance ?? clampedHoverIdx} m
-              </span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">SPEED ({driver1} / {driver2})</span>
-              <span className="text-base font-bold text-white tabular-nums">
-                <span className="text-telemetry-crimson">{activeD1?.Speed ?? 0}</span>
-                {" / "}
-                <span className="text-zinc-300">{activeD2?.Speed ?? 0}</span>{" "}
-                <span className="text-[10px] text-titanium">km/h</span>
-              </span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">THROTTLE (%)</span>
-              <span className="text-base font-bold text-white tabular-nums">
-                <span className="text-telemetry-crimson">{activeD1?.Throttle ?? 0}%</span>
-                {" / "}
-                <span className="text-zinc-300">{activeD2?.Throttle ?? 0}%</span>
-              </span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">BRAKE (bar)</span>
-              <span className="text-base font-bold text-white tabular-nums">
-                <span className="text-telemetry-crimson">{activeD1?.Brake ?? 0}</span>
-                {" / "}
-                <span className="text-zinc-300">{activeD2?.Brake ?? 0}</span>
-              </span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">GEAR (nGear)</span>
-              <span className="text-base font-bold text-white tabular-nums">
-                G{activeD1?.nGear ?? 7} / G{activeD2?.nGear ?? 7}
-              </span>
-            </div>
-            <div className="flex flex-col">
-              <span className="text-[10px] text-titanium">CUMULATIVE Δt(d)</span>
-              <span className="text-base font-bold text-emerald-400 tabular-nums">
-                {(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}
-                {(activeD2?.DeltaTime ?? 0).toFixed(3)} s
-              </span>
-            </div>
-          </div>
-
-          {/* Mini 2D GPS Circuit Map linked to Crosshair */}
-          <div className="lg:col-span-3 flex items-center justify-between bg-black/60 p-2.5 rounded-xl border border-white/10">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[10px] text-titanium uppercase">GPS Track Map</span>
-              <span className="text-[11px] text-chalk font-semibold">{grandPrix} Loop</span>
-              <span className="text-[10px] text-emerald-400 tabular-nums">
-                Lap Δ: {telemetryData?.lap_time_delta_seconds ?? -0.39}s
-              </span>
-            </div>
-            <svg viewBox="0 0 220 120" className="w-28 h-16 overflow-visible">
-              {gpsTrack.path && (
-                <path
-                  d={gpsTrack.path}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.28)"
-                  strokeWidth="3"
-                />
-              )}
-              <circle
-                cx={gpsTrack.cx}
-                cy={gpsTrack.cy}
-                r="5"
-                fill="#FF1E00"
-                stroke="#FFFFFF"
-                strokeWidth="1.5"
-              />
-            </svg>
-          </div>
-        </div>
-
-        {/* 5-Track Synchronized HTML5 Canvas */}
-        <div className="relative rounded-2xl overflow-hidden border border-white/10 bg-[#08080C]">
-          <canvas
-            ref={canvasRef}
-            onMouseMove={handleCanvasPointerMove}
-            className="w-full h-[430px] block cursor-crosshair"
-            aria-label="5-channel 1.0m spatial telemetry HTML5 canvas"
+        <div className="flex flex-wrap items-center gap-2">
+          <FeatureTutorial
+            routeKey="telemetry"
+            heading="Compare two drivers in 3 steps"
+            onLoadDemo={loadDemo}
+            cards={[
+              {
+                title: "Pick Two Drivers",
+                text: "Choose who to compare on the same track and race.",
+                visual: (
+                  <div className="flex items-center gap-2 font-mono text-sm font-bold">
+                    <span className="rounded-full bg-accent px-2.5 py-1 text-white">LEC</span>
+                    <span className="text-muted">vs</span>
+                    <span className="rounded-full bg-contender px-2.5 py-1 text-white">PIA</span>
+                  </div>
+                ),
+              },
+              {
+                title: "Tap a Corner",
+                text: "Click any corner on the map to jump straight to that turn.",
+                visual: (
+                  <svg viewBox="0 0 80 50" className="h-14 w-24">
+                    <path d="M8 38 C8 10 40 6 52 14 S74 36 60 42 S12 48 8 38Z" fill="none" className="stroke-ink-2" strokeWidth="5" strokeLinecap="round" />
+                    <circle cx="52" cy="14" r="6" className="fill-accent" />
+                  </svg>
+                ),
+              },
+              {
+                title: "Read the Traces",
+                text: "Hover the graphs to see who brakes later and gets on the gas first.",
+                visual: (
+                  <svg viewBox="0 0 80 40" className="h-12 w-24">
+                    <path d="M2 30 C20 4 30 34 46 14 S70 6 78 10" fill="none" className="stroke-accent" strokeWidth="2.5" />
+                    <path d="M2 32 C20 8 30 36 46 18 S70 10 78 14" fill="none" className="stroke-contender" strokeWidth="2.5" />
+                  </svg>
+                ),
+              },
+            ]}
+            tour={[
+              { step: 1, title: "Driver pair", text: "Pick two drivers to compare head-to-head on the same track." },
+              { step: 2, title: "Track map & corners", text: "Click any corner on the track map to jump straight to that turn." },
+              { step: 3, title: "Speed & pedal traces", text: "Hover across the graphs to see who brakes later, gets on the gas earlier, and gains time." },
+            ]}
           />
+          <button
+            type="button"
+            onClick={() => openAi(`Where is ${driver1} faster than ${driver2} on this lap?`)}
+            className="flex items-center gap-1.5 rounded-full border border-hairline-strong bg-well px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent/60"
+          >
+            <Bot className="size-4" aria-hidden="true" />
+            Ask ApexAI
+          </button>
+          <button
+            type="button"
+            onClick={saveBookmark}
+            className="flex items-center gap-1.5 rounded-full border border-hairline-strong bg-well px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent/60"
+          >
+            <Bookmark className="size-4" aria-hidden="true" />
+            Bookmark corner
+          </button>
+        </div>
+      </header>
+
+      {apiError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn"
+        >
+          <span className="flex items-center gap-2">
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            <span className="text-pretty">
+              FastAPI offline ({apiError}). Showing the local 1.0m buffer instead of real laps.
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setRetryTick((n) => n + 1)}
+            className="flex items-center gap-1.5 rounded-full border border-warn/50 px-3 py-1 text-xs font-semibold"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            Retry API
+          </button>
+        </div>
+      )}
+
+      {/* Step 1 — driver pair */}
+      <div data-tour-step="1" className="double-bezel-shell">
+        <div className="double-bezel-core flex flex-wrap items-end gap-4 p-4 sm:p-5">
+          <label htmlFor="telemetry-race" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+            Race
+            <select
+              id="telemetry-race"
+              name="telemetry_race"
+              value={grandPrix}
+              onChange={(e) => setGrandPrix(e.target.value)}
+              className={SELECT}
+            >
+              {GRAND_PRIX_LIST.map((gp) => (
+                <option key={gp} value={gp}>
+                  2024 {gp} ({CIRCUIT_DEFAULTS[gp].lengthM.toLocaleString()}m)
+                </option>
+              ))}
+            </select>
+          </label>
+          <label htmlFor="telemetry-driver-1" className="flex flex-col gap-1.5 text-xs font-semibold text-accent">
+            Driver 1 (red)
+            <select
+              id="telemetry-driver-1"
+              name="driver_1"
+              value={driver1}
+              onChange={(e) => setDriver1(e.target.value)}
+              className={`${SELECT} !border-accent/50`}
+            >
+              {DRIVER_LIST.map((d) => (
+                <option key={d.code} value={d.code} disabled={d.code === driver2}>
+                  {d.name} ({d.code})
+                </option>
+              ))}
+            </select>
+          </label>
+          <label htmlFor="telemetry-driver-2" className="flex flex-col gap-1.5 text-xs font-semibold text-contender">
+            Driver 2 (blue)
+            <select
+              id="telemetry-driver-2"
+              name="driver_2"
+              value={driver2}
+              onChange={(e) => setDriver2(e.target.value)}
+              className={`${SELECT} !border-contender/50`}
+            >
+              {DRIVER_LIST.map((d) => (
+                <option key={d.code} value={d.code} disabled={d.code === driver1}>
+                  {d.name} ({d.code})
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="ml-auto max-w-sm text-sm font-semibold text-ink text-pretty" role="status">
+            {loading ? "Loading laps…" : headline}
+          </p>
         </div>
       </div>
+
+      {/* Step 2 — map */}
+      <div data-tour-step="2" className="double-bezel-shell">
+        <div className="double-bezel-core grid grid-cols-1 gap-5 p-4 sm:p-6 lg:grid-cols-[1.6fr_1fr]">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-ink">{grandPrix} circuit map</h2>
+              <ul className="flex items-center gap-4 text-[11px] text-ink-2">
+                <li className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-5 rounded-full bg-accent" /> {driver1} faster here
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <span className="h-1.5 w-5 rounded-full bg-contender" /> {driver2} faster here
+                </li>
+              </ul>
+            </div>
+            <div className="rounded-2xl border border-hairline bg-well p-2">
+              {map && map.hasGps ? (
+                <svg
+                  viewBox={`0 0 ${map.W} ${map.H}`}
+                  className="h-auto w-full"
+                  role="group"
+                  aria-label={`${grandPrix} circuit map coloured by which driver is faster. Use the corner buttons to jump around the lap.`}
+                >
+                  <polyline
+                    points={map.runs.flatMap((r) => r.pts).join(" ")}
+                    fill="none"
+                    className="stroke-ink"
+                    strokeOpacity="0.12"
+                    strokeWidth="18"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  {map.runs.map((r, i) => (
+                    <polyline
+                      key={i}
+                      points={r.pts.join(" ")}
+                      fill="none"
+                      className={r.color === "d1" ? "stroke-accent" : "stroke-contender"}
+                      strokeWidth="7"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  ))}
+                  {map.cornerMarks.map((c) => {
+                    const active = Math.abs(clampedHover - c.distM) < 120;
+                    return (
+                      <g
+                        key={c.name}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Jump to ${c.name}`}
+                        onClick={() => setHoverIndex(c.distM)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            setHoverIndex(c.distM);
+                          }
+                        }}
+                        className="cursor-pointer outline-none [&:focus-visible>circle]:stroke-accent"
+                      >
+                        <circle
+                          cx={c.x}
+                          cy={c.y}
+                          r="15"
+                          className={active ? "fill-ink" : "fill-surface"}
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          style={{ color: "rgb(var(--c-ink))" }}
+                        />
+                        <text
+                          x={c.x}
+                          y={c.y + 4}
+                          textAnchor="middle"
+                          fontSize="11"
+                          fontWeight="700"
+                          className={active ? "fill-canvas" : "fill-ink"}
+                        >
+                          {c.short}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  {cursor && (
+                    <circle
+                      cx={cursor[0]}
+                      cy={cursor[1]}
+                      r="8"
+                      className="fill-canvas stroke-ink"
+                      strokeWidth="3"
+                      pointerEvents="none"
+                    />
+                  )}
+                </svg>
+              ) : (
+                <div className="flex h-56 items-center justify-center rounded-xl text-sm text-ink-2">
+                  {loading ? "Loading circuit…" : "No GPS channel in this session."}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <h2 className="text-sm font-semibold text-ink">Corner by corner</h2>
+            <ul className="flex flex-col gap-2">
+              {(map && map.hasGps ? map.cornerMarks : []).map((c) => {
+                const active = Math.abs(clampedHover - c.distM) < 120;
+                const leaderCode = c.leader === "d1" ? driver1 : driver2;
+                return (
+                  <li key={c.name}>
+                    <button
+                      type="button"
+                      onClick={() => setHoverIndex(c.distM)}
+                      aria-pressed={active}
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                        active ? "border-ink bg-well" : "border-hairline hover:border-hairline-strong"
+                      }`}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-semibold text-ink">{c.name}</span>
+                        <span className="font-mono text-[11px] tabular-nums text-muted">{c.distM}m</span>
+                      </span>
+                      <span
+                        className={`shrink-0 rounded-full bg-well px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${dominanceColor(c.leader)}`}
+                      >
+                        {leaderCode} +{c.gap.toFixed(0)} km/h
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <p className="text-xs text-ink-2 text-pretty">
+              The badge shows who carries more speed through the middle of each corner.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Step 3 — synchronized traces */}
+      <div data-tour-step="3" className="double-bezel-shell">
+        <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {[
+              { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
+              { label: "Speed", value: `${activeD1?.Speed ?? 0} / ${activeD2?.Speed ?? 0}`, tone: "pair" },
+              { label: "Throttle %", value: `${activeD1?.Throttle ?? 0} / ${activeD2?.Throttle ?? 0}`, tone: "pair" },
+              { label: "Brake", value: `${activeD1?.Brake ?? 0} / ${activeD2?.Brake ?? 0}`, tone: "pair" },
+              { label: "Gear", value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`, tone: "pair" },
+              {
+                label: "Gap Δt",
+                value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
+                tone: "gain",
+              },
+            ].map((s) => (
+              <div key={s.label} className="flex flex-col rounded-xl bg-well px-3 py-2">
+                <span className="text-[11px] font-semibold text-muted">{s.label}</span>
+                <span
+                  className={`font-mono text-base font-bold tabular-nums ${
+                    s.tone === "gain" ? "text-gain" : "text-ink"
+                  }`}
+                >
+                  {s.value}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-muted">
+            Readouts show <span className="font-semibold text-accent">{driver1}</span> /{" "}
+            <span className="font-semibold text-contender">{driver2}</span>. Hover the graph or use ← → keys (Shift = 100m).
+          </p>
+
+          <div ref={wrapRef} className="overflow-hidden rounded-2xl border border-hairline-strong">
+            <canvas
+              ref={canvasRef}
+              tabIndex={0}
+              onPointerMove={onPointerMove}
+              onPointerDown={onPointerMove}
+              onKeyDown={onKeyDown}
+              style={{ height: CANVAS_H }}
+              className="block w-full cursor-crosshair touch-pan-y"
+              aria-label={`Five-channel telemetry comparison of ${driver1} and ${driver2}: speed, throttle, brake, gear and cumulative time gap. Cursor at ${clampedHover} metres.`}
+            />
+          </div>
+        </div>
+      </div>
+
+      <UnderTheHoodPanel title="Spatial interpolation and cache latency">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-well p-4">
+            <h4 className="text-sm font-semibold text-ink">Uniform distance grid</h4>
+            <p className="overflow-x-auto font-mono text-sm text-ink">
+              Δd = 1.0 m &nbsp;·&nbsp; Δt(d) = ∫<sub>0</sub>
+              <sup>d</sup> (1/v<sub>2</sub>(s) − 1/v<sub>1</sub>(s)) ds
+            </p>
+            <p className="text-xs text-ink-2 text-pretty">
+              Both laps are resampled onto the same 1-metre grid, so the time gap is a running integral
+              of inverse speed and traces line up exactly.
+            </p>
+          </div>
+          <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-hairline bg-well p-4 font-mono text-xs">
+            {[
+              ["Source", telemetryData?.source ?? "—"],
+              ["Samples", `${(telemetryData?.samples_count ?? totalSamples).toLocaleString()} @ ${telemetryData?.step_meters ?? 1.0}m`],
+              ["Round trip", `${roundtripMs}ms (HTTP ${httpStatus || "—"})`],
+              ["Server latency", telemetryData?.latency_ms !== undefined ? `${telemetryData.latency_ms}ms` : "not reported"],
+            ].map(([k, v]) => (
+              <div key={k} className="flex flex-col">
+                <dt className="text-muted">{k}</dt>
+                <dd className="font-semibold tabular-nums text-ink">{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+        <p className="font-mono text-[11px] text-muted">
+          GET /api/v1/telemetry/compare · {apiError ? "offline, local buffer in use" : "live"} · Parquet cache latency is shown only when the API reports it.
+        </p>
+      </UnderTheHoodPanel>
+
+      <p className="flex items-center gap-1 text-xs text-muted">
+        <ArrowUpRight className="size-3.5" aria-hidden="true" />
+        Turn on “Under the Hood” in the top bar to see how the 1.0m grid is built.
+      </p>
     </div>
   );
 }

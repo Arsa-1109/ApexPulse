@@ -2,25 +2,103 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { apexApi, HealthResponse } from "@/lib/api";
-import { Activity, ShieldCheck, AlertTriangle, ArrowUpRight, Menu, X, Cpu } from "lucide-react";
+import { useAppUi, useTheme, useUnderTheHood, ThemeChoice } from "@/components/AppProviders";
+import { Bot, Bookmark, Menu, Monitor, Moon, Sun, Wrench, X } from "lucide-react";
+
+const NAV_LINKS = [
+  { href: "/", label: "Home" },
+  { href: "/simulator", label: "Simulator" },
+  { href: "/telemetry", label: "Telemetry" },
+  { href: "/analytics", label: "Analytics" },
+] as const;
+
+const THEME_OPTIONS: { value: ThemeChoice; label: string; Icon: typeof Sun }[] = [
+  { value: "system", label: "System", Icon: Monitor },
+  { value: "dark", label: "Dark", Icon: Moon },
+  { value: "light", label: "Light", Icon: Sun },
+];
+
+function ThemeSwitcher() {
+  const { theme, setTheme } = useTheme();
+  return (
+    <div
+      role="radiogroup"
+      aria-label="Colour theme"
+      className="flex items-center rounded-full border border-hairline bg-well p-0.5"
+    >
+      {THEME_OPTIONS.map(({ value, label, Icon }) => {
+        const active = theme === value;
+        return (
+          <button
+            key={value}
+            type="button"
+            role="radio"
+            aria-checked={active}
+            aria-label={`${label} theme`}
+            title={`${label} theme`}
+            onClick={() => setTheme(value)}
+            className={`flex size-7 items-center justify-center rounded-full transition-colors ${
+              active ? "bg-ink text-canvas" : "text-ink-2 hover:text-ink"
+            }`}
+          >
+            <Icon className="size-3.5" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function UnderTheHoodToggle() {
+  const { underTheHood, setUnderTheHood } = useUnderTheHood();
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={underTheHood}
+      onClick={() => setUnderTheHood(!underTheHood)}
+      title="OFF = clean visual mode. ON = evaluator math and benchmarks."
+      className={`flex items-center gap-2 rounded-full border py-1 pl-2.5 pr-1 font-mono text-[11px] font-semibold transition-colors ${
+        underTheHood
+          ? "border-accent/60 bg-accent/10 text-ink"
+          : "border-hairline bg-well text-ink-2 hover:text-ink"
+      }`}
+    >
+      <Wrench className="size-3.5" aria-hidden="true" />
+      <span className="whitespace-nowrap">Under the Hood</span>
+      <span className="flex items-center rounded-full bg-canvas/60 p-0.5" aria-hidden="true">
+        <span
+          className={`rounded-full px-2 py-0.5 ${
+            !underTheHood ? "bg-ink text-canvas" : "text-muted"
+          }`}
+        >
+          OFF
+        </span>
+        <span
+          className={`rounded-full px-2 py-0.5 ${
+            underTheHood ? "bg-accent text-white" : "text-muted"
+          }`}
+        >
+          ON
+        </span>
+      </span>
+    </button>
+  );
+}
 
 export function FluidIslandNav() {
+  const pathname = usePathname();
+  const { openAi, openCrud } = useAppUi();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [health, setHealth] = useState<{
     loading: boolean;
     ok: boolean;
     ms: number;
     data: HealthResponse | null;
     error: string | null;
-  }>({
-    loading: true,
-    ok: false,
-    ms: 0,
-    data: null,
-    error: null,
-  });
-
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  }>({ loading: true, ok: false, ms: 0, data: null, error: null });
 
   const probeBackend = useCallback(async () => {
     setHealth((prev) => ({ ...prev, loading: true }));
@@ -40,178 +118,150 @@ export function FluidIslandNav() {
     return () => clearInterval(interval);
   }, [probeBackend]);
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+
+  const healthPill = (
+    <button
+      type="button"
+      onClick={probeBackend}
+      title={
+        health.ok
+          ? `FastAPI online at 127.0.0.1:8000 (round trip ${health.ms}ms). Click to re-probe.`
+          : `FastAPI unreachable${health.error ? `: ${health.error}` : ""}. Click to re-probe.`
+      }
+      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+        health.ok
+          ? "border-gain/40 bg-gain/10 text-gain"
+          : "border-warn/40 bg-warn/10 text-warn"
+      }`}
+    >
+      <span
+        className={`size-1.5 rounded-full ${health.ok ? "bg-gain" : "bg-warn"}`}
+        aria-hidden="true"
+      />
+      <span className="tabular-nums">
+        {health.loading && !health.ok && health.ms === 0
+          ? "API checking"
+          : health.ok
+            ? `API LIVE ${health.ms}ms`
+            : "API OFFLINE"}
+      </span>
+    </button>
+  );
+
+  const aiButton = (
+    <button
+      type="button"
+      onClick={() => openAi()}
+      aria-label="Open ApexAI race engineer"
+      title="ApexAI race engineer"
+      className="flex h-9 items-center gap-1.5 rounded-full border border-hairline bg-well px-3 text-xs font-semibold text-ink transition-colors hover:border-hairline-strong"
+    >
+      <Bot className="size-4" aria-hidden="true" />
+      <span className="hidden 2xl:inline">ApexAI</span>
+    </button>
+  );
+
+  const crudButton = (
+    <button
+      type="button"
+      onClick={() => openCrud()}
+      aria-label="Open saved strategies"
+      title="Saved strategies"
+      className="flex h-9 items-center gap-1.5 rounded-full border border-hairline bg-well px-3 text-xs font-semibold text-ink transition-colors hover:border-hairline-strong"
+    >
+      <Bookmark className="size-4" aria-hidden="true" />
+      <span className="hidden 2xl:inline">Strategies</span>
+    </button>
+  );
+
   return (
-    <>
-      {/* 56px Fixed Pit-Wall Top Telemetry Bar */}
-      <header className="fixed top-0 inset-x-0 h-14 z-50 bg-[#070709]/90 backdrop-blur-xl border-b border-white/[0.08] transition-all">
-        <div className="max-w-7xl mx-auto h-full px-4 sm:px-6 lg:px-8 flex items-center justify-between">
-          {/* Brand Identity */}
-          <div className="flex items-center gap-3">
-            <Link
-              href="#top"
-              className="group flex items-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-telemetry-crimson rounded-md"
-            >
-              <div className="relative flex items-center justify-center size-8 rounded-lg bg-black border border-white/10 group-hover:border-telemetry-crimson/50 transition-colors">
-                <span className="size-2 rounded-full bg-telemetry-crimson animate-ping absolute" />
-                <span className="size-2 rounded-full bg-telemetry-crimson relative" />
-              </div>
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-display font-extrabold text-base tracking-tight text-white group-hover:text-telemetry-crimson transition-colors">
-                  APEXPULSE
-                </span>
-                <span className="hidden sm:inline-block font-mono text-[10px] tracking-widest uppercase text-titanium/80 bg-white/[0.04] px-1.5 py-0.5 rounded border border-white/[0.06]">
-                  24CIE554
-                </span>
-              </div>
-            </Link>
+    <header className="fixed inset-x-3 top-3 z-nav">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 rounded-3xl border border-hairline-strong bg-surface/85 px-3 backdrop-blur-xl sm:px-4">
+        <Link
+          href="/"
+          className="group flex shrink-0 items-center gap-2.5 rounded-full"
+          aria-label="ApexPulse home"
+        >
+          <span className="flex size-8 items-center justify-center rounded-full border border-hairline-strong bg-canvas">
+            <span className="size-2.5 rounded-full bg-accent" />
+          </span>
+          <span className="font-display text-base font-extrabold text-ink">APEXPULSE</span>
+        </Link>
 
-            <div className="hidden lg:flex items-center text-xs text-titanium pl-2 border-l border-white/10 font-mono">
-              <span className="text-white/40 mr-1.5">ENGINE:</span>
-              <span className="text-chalk font-medium">LIGHTGBM P10/50/90</span>
-            </div>
-          </div>
-
-          {/* Desktop Navigation Links */}
-          <nav
-            aria-label="Pit-wall telemetry navigation"
-            className="hidden md:flex items-center gap-1 text-xs font-medium text-titanium"
-          >
+        <nav
+          aria-label="Primary"
+          className="hidden items-center gap-0.5 whitespace-nowrap text-xs font-semibold xl:flex"
+        >
+          {NAV_LINKS.map((link) => (
             <Link
-              href="#workbench"
-              className="px-3 py-1.5 rounded-full hover:text-white hover:bg-white/[0.05] transition-colors"
-            >
-              01 Counterfactual Lab
-            </Link>
-            <Link
-              href="#telemetry-bento"
-              className="px-3 py-1.5 rounded-full hover:text-white hover:bg-white/[0.05] transition-colors"
-            >
-              02 Spatial Telemetry
-            </Link>
-            <Link
-              href="#ml-validation"
-              className="px-3 py-1.5 rounded-full hover:text-white hover:bg-white/[0.05] transition-colors"
-            >
-              03 Backtest Proof
-            </Link>
-            <Link
-              href="#strategy-crud"
-              className="px-3 py-1.5 rounded-full hover:text-white hover:bg-white/[0.05] transition-colors"
-            >
-              04 Strategy CRUD
-            </Link>
-          </nav>
-
-          {/* Right Column: Live FastAPI Probe + Launch CTA */}
-          <div className="flex items-center gap-2 sm:gap-3">
-            {/* Live Probe Pill (REQ-07 Anti-TARS Invariant: real performance.now() latency) */}
-            <button
-              onClick={probeBackend}
-              title={
-                health.ok
-                  ? `FastAPI Gateway Online at 127.0.0.1:8000 (Roundtrip: ${health.ms}ms). Click to re-probe.`
-                  : `FastAPI Disconnected. Running on offline cached Parquet corpus. Target: 127.0.0.1:8000. Click to re-probe.`
-              }
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono border transition-all ${
-                health.ok
-                  ? "bg-emerald-950/40 text-emerald-400 border-emerald-500/30 hover:bg-emerald-900/50"
-                  : "bg-amber-950/40 text-amber-400 border-amber-500/30 hover:bg-amber-900/50"
+              key={link.href}
+              href={link.href}
+              aria-current={isActive(link.href) ? "page" : undefined}
+              className={`rounded-full px-3 py-1.5 transition-colors ${
+                isActive(link.href)
+                  ? "bg-ink text-canvas"
+                  : "text-ink-2 hover:bg-well hover:text-ink"
               }`}
             >
-              <span
-                className={`size-1.5 rounded-full ${
-                  health.ok ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
-                }`}
-              />
-              <span className="font-semibold tabular-nums">
-                {health.ok ? `LIVE · ${health.ms}ms` : "OFFLINE — CACHED AUS GP"}
-              </span>
-            </button>
-
-            {/* Launch Workbench CTA */}
-            <Link
-              href="#workbench"
-              className="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white text-xs font-medium border border-white/10 hover:border-white/20 transition-all"
-            >
-              <span>Workbench</span>
-              <ArrowUpRight className="size-3.5 text-titanium" />
+              {link.label}
             </Link>
+          ))}
+        </nav>
 
-            {/* Mobile Hamburger Button */}
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="md:hidden size-9 flex items-center justify-center rounded-lg bg-white/[0.04] border border-white/10 text-chalk hover:text-white"
-              aria-label="Toggle mobile menu"
-              aria-expanded={mobileMenuOpen}
-            >
-              {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
-            </button>
-          </div>
+        <div className="hidden items-center gap-2 xl:flex"><UnderTheHoodToggle />
+          <ThemeSwitcher />
+          {aiButton}
+          {crudButton}
+          {healthPill}
         </div>
 
-        {/* Mobile Flyout Navigation */}
-        {mobileMenuOpen && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            className="md:hidden fixed inset-x-0 top-14 bg-obsidian-950/98 backdrop-blur-2xl border-b border-white/10 px-6 py-8 flex flex-col gap-4 shadow-2xl animate-hero-1"
+        <div className="flex items-center gap-2 xl:hidden">
+          {healthPill}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="mobile-menu"
+            className="flex size-9 items-center justify-center rounded-full border border-hairline bg-well text-ink"
           >
-            <div className="flex items-center justify-between pb-4 border-b border-white/10 text-xs font-mono text-titanium">
-              <span>APEXPULSE TELEMETRY CONSOLE</span>
-              <span className="text-white/40">v0.1.0</span>
-            </div>
-            <Link
-              href="#workbench"
-              onClick={() => setMobileMenuOpen(false)}
-              className="text-lg font-display font-semibold text-chalk hover:text-telemetry-crimson transition-colors"
-            >
-              01 Counterfactual Strategy Lab
-            </Link>
-            <Link
-              href="#telemetry-bento"
-              onClick={() => setMobileMenuOpen(false)}
-              className="text-lg font-display font-semibold text-chalk hover:text-telemetry-crimson transition-colors"
-            >
-              02 Spatial Telemetry Dissector (Δd = 1.0m)
-            </Link>
-            <Link
-              href="#ml-validation"
-              onClick={() => setMobileMenuOpen(false)}
-              className="text-lg font-display font-semibold text-chalk hover:text-telemetry-crimson transition-colors"
-            >
-              03 Held-Out Backtest Proof (LightGBM)
-            </Link>
-            <Link
-              href="#strategy-crud"
-              onClick={() => setMobileMenuOpen(false)}
-              className="text-lg font-display font-semibold text-chalk hover:text-telemetry-crimson transition-colors"
-            >
-              04 Strategy CRUD & Analytics
-            </Link>
+            {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
+          </button>
+        </div>
+      </div>
 
-            <div className="pt-4 mt-2 border-t border-white/10 flex flex-col gap-3">
-              <div className="flex items-center justify-between text-xs font-mono">
-                <span className="text-titanium">FastAPI Status:</span>
-                <span
-                  className={
-                    health.ok ? "text-emerald-400 font-medium" : "text-amber-400 font-medium"
-                  }
-                >
-                  {health.ok ? `ONLINE (${health.ms}ms)` : "OFFLINE — CACHED AUS GP"}
-                </span>
-              </div>
+      {mobileMenuOpen && (
+        <div
+          id="mobile-menu"
+          className="animate-reveal mx-auto mt-2 flex max-w-7xl flex-col gap-4 rounded-3xl border border-hairline-strong bg-surface/95 p-4 backdrop-blur-xl xl:hidden"
+        >
+          <nav aria-label="Primary mobile" className="flex flex-col gap-1">
+            {NAV_LINKS.map((link) => (
               <Link
-                href="#workbench"
-                onClick={() => setMobileMenuOpen(false)}
-                className="w-full text-center py-2.5 rounded-xl bg-telemetry-crimson text-white font-medium text-sm shadow-lg shadow-telemetry-crimson/20"
+                key={link.href}
+                href={link.href}
+                aria-current={isActive(link.href) ? "page" : undefined}
+                className={`rounded-2xl px-4 py-3 font-display text-lg font-semibold ${
+                  isActive(link.href) ? "bg-ink text-canvas" : "text-ink hover:bg-well"
+                }`}
               >
-                Launch Workbench ↗
+                {link.label}
               </Link>
-            </div>
+            ))}
+          </nav>
+          <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-4">
+            <UnderTheHoodToggle />
+            <ThemeSwitcher />
+            {aiButton}
+            {crudButton}
           </div>
-        )}
-      </header>
-    </>
+        </div>
+      )}
+    </header>
   );
 }

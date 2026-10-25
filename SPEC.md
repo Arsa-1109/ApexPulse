@@ -5,7 +5,7 @@
 **Team:** Arya Salimatt (`1MS24CI024`), Aditya Jibrael (`1MS24CI008`)  
 **Faculty Guide:** Ms. Shrilaxmi Gidd  
 **Ambiguity Score (`gsd-spec-phase`):** $0.080$ (Gate: $\le 0.20$ — **PASSED**)  
-**Locked Requirements:** 7 Falsifiable Core Requirements  
+**Locked Requirements:** 11 Falsifiable Core Requirements (`REQ-01` to `REQ-11`) — See [`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md)  
 **Milestones:** Milestone 3 Complete Submission: `10-Nov-2026` (48h Freeze: `08-Nov-2026 23:59 IST`) | Report Review: `17-Nov-2026` | Final Viva: `30-Nov-2026` (48h Freeze: `28-Nov-2026 23:59 IST`)
 
 ---
@@ -155,6 +155,22 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
    - **Current:** `apps/web` has no unified API gateway client yet.
    - **Target:** All frontend network calls route exclusively through `apps/web/src/lib/api.ts`; `.catch(() => [])`, `alert()`, and fabricated latency fallbacks are banned.
    - **Acceptance:** `grep` audit confirms exactly 1 API client file in `apps/web/src/lib/`, 0 occurrences of `alert(`, and simulated backend 500s render a visible styled error banner with a retry button.
+8. **REQ-08 — Multi-Page App Router Architecture & Contextual Slide-Over Drawers**:
+   - **Current:** All features are stacked onto a single scrolling landing page (`apps/web/src/app/page.tsx`).
+   - **Target:** Decouple into dedicated routes: `/` (Visual Landing Page), `/simulator` (Pit-Stop Strategy Simulator), `/telemetry` ($\Delta d = 1.0\text{ m}$ Spatial Telemetry & 2D Track Map), and `/analytics` (Season, Standings & Multi-Filter Stint Explorer), with **`ApexAI` Race Engineer** and **Saved Strategies / Bookmarks CRUD** mounted as global slide-over drawers accessible from all feature pages (see [`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md)).
+   - **Acceptance:** Navigating directly to `/simulator`, `/telemetry`, and `/analytics` renders each focused workspace without vertical scroll bloat, and clicking the header drawer triggers opens the `ApexAI` and `CRUD` slide-over drawers from any route.
+9. **REQ-09 — Dual Theme System (`Dark` / `Light` / `Follow System Preference`)**:
+   - **Current:** Frontend is hardcoded to a dark-only `#060608` palette.
+   - **Target:** Implement a semantic CSS variable theme system supporting **Dark Mode (`Pit-Wall Carbon`)**, **Light Mode (`Daylight Paddock Alabaster`)**, and **Follow System Preference (`prefers-color-scheme`)** as the initial default, with a persistent header theme switcher (`System` / `Dark` / `Light`) and theme-aware HTML5 Canvas rendering.
+   - **Acceptance:** Toggling between `Light`, `Dark`, and `System` in the top navigation bar updates all page backgrounds, cards, text contrast, and the `<canvas>` telemetry plot background without page reload.
+10. **REQ-10 — Dual-Layer Layman-Friendly Interactive Tutorial System**:
+    - **Current:** Feature views lack onboarding guidance and assume prior Formula 1 and ML domain expertise.
+    - **Target:** Every feature page (`/simulator`, `/telemetry`, `/analytics`) includes **(a) a 3-Step Visual Welcome Card** on first visit with zero-jargon illustrations and a 1-click **"Load Demo Scenario"** button, and **(b) an Interactive Step-by-Step Spotlight Tour** (`Step 1 -> Step 2 -> Step 3`) triggerable anytime via a **"How It Works"** header button.
+    - **Acceptance:** Visiting `/simulator`, `/telemetry`, or `/analytics` presents the 3-step visual welcome card, clicking **"Load Demo Scenario"** populates an interactive preset, and clicking **"Start Guided Tour"** steps through the 3 highlighted controls in plain English.
+11. **REQ-11 — Visual-First Density & `"Under the Hood"` Evaluator Toggle**:
+    - **Current:** Mathematical formulas ($\tilde{T}_{i,l}$), ML validation terminology (`GroupKFold`), and dense text paragraphs are always visible on primary screens, creating visual clutter for general users.
+    - **Target:** Default views (`Under the Hood: OFF`) use visual tyre icons, car track-position graphics, colour-coded corner zones, and 1-sentence plain-English verdicts. Switching the global **`Under the Hood: ON`** toggle in the top bar reveals the fuel-corrected residual equation, `LightGBM` monotonic constraint proof, and held-out race benchmark tables for faculty/viva evaluation.
+    - **Acceptance:** With `Under the Hood: OFF`, zero raw equations or benchmark tables clutter the primary workspace; toggling `Under the Hood: ON` immediately reveals the mathematical formulation and held-out `MAE` comparison table.
 
 ---
 
@@ -204,9 +220,9 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
 ### 9.1 Team Ownership Split
 | Teammate | Primary Ownership | Owned Files / Modules |
 | :--- | :--- | :--- |
-| **Arya Salimatt (`1MS24CI024`)** | ML Pipeline & Backtesting, Counterfactual Simulator Engine, $\Delta d = 1.0\text{ m}$ Spatial Telemetry Resampler, `uPlot` Canvas Component | `apps/api/scripts/build_dataset.py`, `apps/api/app/ml/*`, `apps/api/app/services/telemetry.py`, `apps/api/app/api/v1/strategy.py`, `apps/web/src/components/TelemetryCanvas.tsx`, `apps/web/src/components/CounterfactualSimulator.tsx` |
-| **Aditya Jibrael (`1MS24CI008`)** | Dynamic Season/Standings Sync (Jolpica), Multi-Filter Analytics Endpoint & Table UI, Strategy & Bookmark CRUD UI, Grounded `ApexAI` Service & Drawer | `apps/api/app/services/jolpica_sync.py`, `apps/api/app/api/v1/analytics.py`, `apps/api/app/api/v1/bookmarks.py`, `apps/api/app/api/v1/ai.py`, `apps/web/src/components/AnalyticsFilterBar.tsx`, `apps/web/src/components/StrategyCrudDrawer.tsx`, `apps/web/src/components/ApexAiDrawer.tsx` |
-| **Shared Contract (Locked Day 1)** | Canonical API Client & Root Workbench Shell | `apps/web/src/lib/api.ts`, `apps/web/src/app/page.tsx`, `apps/api/tests/test_api.py` |
+| **Arya Salimatt (`1MS24CI024`)** | ML Pipeline & Backtesting, Counterfactual Simulator Page (`/simulator`), $\Delta d = 1.0\text{ m}$ Spatial Telemetry Page (`/telemetry`), Theme & `"Under the Hood"` Providers, Beginner Tutorial Engine, Visual Landing Page (`/`) | `apps/api/scripts/build_dataset.py`, `apps/api/app/ml/*`, `apps/api/app/services/telemetry.py`, `apps/api/app/api/v1/strategy.py`, `apps/web/src/app/simulator/page.tsx`, `apps/web/src/app/telemetry/page.tsx`, `apps/web/src/components/CounterfactualSimulator.tsx`, `apps/web/src/components/TelemetryCanvas.tsx`, `apps/web/src/components/FeatureTutorial.tsx` |
+| **Aditya Jibrael (`1MS24CI008`)** | Dynamic Season/Standings Sync (Jolpica), Multi-Filter Analytics Page (`/analytics`), Strategy & Bookmark CRUD Slide-Over Drawer, Grounded `ApexAI` Service & Slide-Over Drawer | `apps/api/app/services/jolpica_sync.py`, `apps/api/app/api/v1/analytics.py`, `apps/api/app/api/v1/bookmarks.py`, `apps/api/app/api/v1/ai.py`, `apps/web/src/app/analytics/page.tsx`, `apps/web/src/components/AnalyticsFilterBar.tsx`, `apps/web/src/components/StrategyCrudDrawer.tsx`, `apps/web/src/components/ApexAiDrawer.tsx` |
+| **Shared Contract (Locked Day 1)** | Canonical API Client, Root App Shell (`TopNav` + Theme/Mode Context) & Test Suite | `apps/web/src/lib/api.ts`, `apps/web/src/app/layout.tsx`, `apps/web/src/app/page.tsx`, `apps/api/tests/test_api.py` |
 
 ### 9.2 Dated 3-Week Execution Schedule (`20-Oct-2026` to `30-Nov-2026`)
 | Dates | Phase / Milestone | Concrete Deliverables & Verification Gate |
@@ -242,6 +258,10 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
 - [ ] **AC-06:** Full CRUD lifecycle (`POST`, `GET`, `PUT`, `DELETE`) passes in `pytest` and UI for both `RaceStrategy` and `TelemetryBookmark`.
 - [ ] **AC-07:** `POST /api/v1/ai/diagnose` generates strategic insights explicitly referencing the currently filtered stint KPIs, counterfactual simulation delta, and telemetry corner deficits.
 - [x] **AC-08:** `apps/web/src/lib/api.ts` is the sole frontend API client, with zero `alert()` calls and zero silent `.catch(() => [])` masks.
+- [ ] **AC-09:** Dedicated multi-page routes (`/`, `/simulator`, `/telemetry`, `/analytics`) and global slide-over drawers (`ApexAI` and `Saved Strategies CRUD`) render cleanly without single-page scroll clutter.
+- [ ] **AC-10:** Theme switcher supports `System` (default via `prefers-color-scheme`), `Dark`, and `Light` modes across all pages and the HTML5 telemetry canvas.
+- [ ] **AC-11:** Every feature page (`/simulator`, `/telemetry`, `/analytics`) provides both a 3-Step Visual Welcome Card (with **"Load Demo Scenario"**) and an Interactive Step-by-Step Spotlight Tour.
+- [ ] **AC-12:** Default views are visual-first and free of raw LaTeX/jargon clutter, while toggling **`Under the Hood: ON`** reveals the physics-normalized residual equation ($\tilde{T}_{i,l}$) and held-out `LightGBM` benchmark tables.
 
 ---
 
@@ -268,3 +288,4 @@ Once all acceptance criteria pass, Arya and Aditya will use these exact, verifia
 | **4** | **Phase 3B: Model Evaluation & Limits** *(Failure Analyst)* | How to prove `LightGBM` beats naive heuristics and prevent tree extrapolation / dirty-air confounding in counterfactuals. | Locked **Option A**: Benchmark against Naive Median and OLS Linear Compound Slope across Lap $\text{MAE}$, $\text{RMSE}$, and Cumulative Stint Error; output $\text{P10}/\text{P50}/\text{P90}$ quantile bands; enforce positive monotonicity on `tyre_life`; flag traffic re-entry ($< 1.5\text{ s}$) and out-of-distribution stint lengths. |
 | **5** | **Phase 4: Feature Triage** *(Boundary Keeper)* | Which candidate features pass the 4 tests (Wedge, $<60\text{ s}$ demo, 3-week build, Honesty). | Locked **5 MUSTs** (Dynamic Filtered Analytics, LightGBM Counterfactual Simulator, $\Delta d=1.0\text{ m}$ Telemetry, Strategy/Bookmark CRUD, Grounded `ApexAI`), **2 gated SHOULDs** (2D GPS Track Map, DuckDB Parquet SQL), and **4 permanent CUTs** (WebSocket 20-car replay, fake Monte Carlo, ChromaDB FIA PDF RAG, 3D landing pages). |
 | **6** | **Phase 5–7: Architecture, 48h Slice & Schedule** *(Seed Closer)* | How to prevent SVG lag, cold `FastF1` hangs, and TARS-style team merge collisions while protecting Nov 2–7 academic deadlines. | Locked `uPlot` Canvas + `Recharts`, Two-Tier `SQLModel` + `Parquet` storage, the **48-Hour First Vertical Slice** (`Parquet -> LightGBM -> FastAPI -> Next.js + Save CRUD`), the **Arya/Aditya domain split**, the `02–05 Nov` academic buffer, and the **`08-Nov 23:59 IST` 48-hour freeze**. |
+| **7** | **Phase 8: Multi-Page Visual UX, Dual Theme & Layman Onboarding Pivot** *(UX Architect / `impeccable`)* | Single-page scrolling workbench felt text-heavy and overwhelming ("rocket science") to non-F1 users, lacked Light Mode, and mixed landing content with deep tools. | Locked **Multi-Page App Router** (`/`, `/simulator`, `/telemetry`, `/analytics`), **Slide-Over Drawers** for `ApexAI` & `CRUD`, **System/Dark/Light Theme Toggle**, **Dual-Layer Beginner Tutorials** (3-Step Visual Welcome Card + Interactive Spotlight Tour), and the **`"Under the Hood"` Evaluator Toggle** (see [`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md)). |
