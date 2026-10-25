@@ -1,0 +1,144 @@
+{
+  "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
+  "model_version": "lgbm_pace_v1",
+  "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
+  "total_corpus_laps": 12276,
+  "gamma_fuel_sec_per_lap": 0.033,
+  "feature_columns": [
+    "circuit_idx",
+    "compound_id",
+    "tyre_life",
+    "stint_number",
+    "lap_fraction",
+    "track_temp",
+    "driver_pace_offset",
+    "traffic_flag"
+  ],
+  "monotone_constraints": {
+    "circuit_idx": 0,
+    "compound_id": 0,
+    "tyre_life": 1,
+    "stint_number": 0,
+    "lap_fraction": 0,
+    "track_temp": 0,
+    "driver_pace_offset": 1,
+    "traffic_flag": 1
+  },
+  "aggregate_held_out_metrics": {
+    "single_lap_mae_s": 0.1354,
+    "baseline_ols_mae_s": 0.2834,
+    "baseline_naive_mae_s": 0.2692,
+    "mae_reduction_vs_ols_pct": 52.21,
+    "p10_p90_empirical_coverage_pct": 79.55,
+    "beats_ols_baseline": true,
+    "meets_mae_gate_lt_050s": true,
+    "meets_coverage_gate_70_to_90pct": true
+  },
+  "held_out_races": {
+    "monza": {
+      "session_key": "2024_Monza_R",
+      "grand_prix": "Monza",
+      "year": 2024,
+      "evaluated_laps": 492,
+      "baseline_0_naive_median": {
+        "single_lap_mae_s": 0.2654,
+        "cumulative_stint_error_s": 4.273
+      },
+      "baseline_1_ols_linear_slope": {
+        "single_lap_mae_s": 0.288,
+        "cumulative_stint_error_s": 4.433
+      },
+      "apexpulse_lightgbm_quantile": {
+        "single_lap_mae_s": 0.1319,
+        "single_lap_rmse_s": 0.1644,
+        "cumulative_stint_error_s": 0.69,
+        "p10_p90_coverage_pct": 81.71,
+        "mae_reduction_vs_ols_pct": 54.2
+      }
+    },
+    "bahrain": {
+      "session_key": "2024_Bahrain_R",
+      "grand_prix": "Bahrain",
+      "year": 2024,
+      "evaluated_laps": 520,
+      "baseline_0_naive_median": {
+        "single_lap_mae_s": 0.2717,
+        "cumulative_stint_error_s": 3.685
+      },
+      "baseline_1_ols_linear_slope": {
+        "single_lap_mae_s": 0.2742,
+        "cumulative_stint_error_s": 3.61
+      },
+      "apexpulse_lightgbm_quantile": {
+        "single_lap_mae_s": 0.1315,
+        "single_lap_rmse_s": 0.1687,
+        "cumulative_stint_error_s": 0.653,
+        "p10_p90_coverage_pct": 79.81,
+        "mae_reduction_vs_ols_pct": 52.04
+      }
+    },
+    "silverstone": {
+      "session_key": "2024_Silverstone_R",
+      "grand_prix": "Silverstone",
+      "year": 2024,
+      "evaluated_laps": 490,
+      "baseline_0_naive_median": {
+        "single_lap_mae_s": 0.2704,
+        "cumulative_stint_error_s": 5.29
+      },
+      "baseline_1_ols_linear_slope": {
+        "single_lap_mae_s": 0.2878,
+        "cumulative_stint_error_s": 5.734
+      },
+      "apexpulse_lightgbm_quantile": {
+        "single_lap_mae_s": 0.1428,
+        "single_lap_rmse_s": 0.181,
+        "cumulative_stint_error_s": 0.968,
+        "p10_p90_coverage_pct": 77.14,
+        "mae_reduction_vs_ols_pct": 50.38
+      }
+    }
+  },
+  "support_horizon_max_laps": {
+    "Austin": {
+      "HARD": 44,
+      "MEDIUM": 24,
+      "SOFT": 14
+    },
+    "Bahrain": {
+      "HARD": 25,
+      "SOFT": 23,
+      "MEDIUM": 34
+    },
+    "Barcelona": {
+      "HARD": 44,
+      "MEDIUM": 28,
+      "SOFT": 17
+    },
+    "Melbourne": {
+      "HARD": 44,
+      "MEDIUM": 21,
+      "SOFT": 16
+    },
+    "Monza": {
+      "HARD": 39,
+      "MEDIUM": 19,
+      "SOFT": 24
+    },
+    "Silverstone": {
+      "HARD": 36,
+      "MEDIUM": 21,
+      "SOFT": 24
+    },
+    "Spa": {
+      "HARD": 35,
+      "MEDIUM": 18,
+      "SOFT": 11
+    },
+    "Suzuka": {
+      "HARD": 43,
+      "MEDIUM": 20,
+      "SOFT": 14
+    }
+  }
+}
