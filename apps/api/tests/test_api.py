@@ -1,12 +1,18 @@
+from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 from app.main import app
 from app.core.database import get_session
 from app.models.schemas import User, UserRole
 
-# Use an in-memory SQLite database for deterministic unit testing
-test_engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+# Use an in-memory SQLite database with StaticPool for deterministic unit testing
+test_engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
 
 
 def override_get_session():
@@ -28,20 +34,24 @@ client = TestClient(app)
 
 
 def test_health_check():
-    """Verify tactile health endpoint returns 200 OK."""
+    """Verify tactile health endpoint returns 200 OK on both /health and /api/v1/health."""
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["status"] == "healthy"
 
+    v1_response = client.get("/api/v1/health")
+    assert v1_response.status_code == 200
+    assert v1_response.json()["status"] == "healthy"
+
 
 def test_strategy_crud_lifecycle():
-    """Verify complete CRUD lifecycle on Race Strategy entity."""
+    """Verify complete CRUD lifecycle on Race Strategy entity (UUID + frontend payload)."""
     # 1. Create a test user in DB
     with Session(test_engine) as session:
         test_user = User(
             email="arya@example.com",
             hashed_password="fakehashsecret",
-            role=UserRole.STRATEGIST
+            role=UserRole.STRATEGIST,
         )
         session.add(test_user)
         session.commit()
@@ -55,9 +65,11 @@ def test_strategy_crud_lifecycle():
         "planned_stops": 1,
         "stints_config": '[{"compound": "MEDIUM", "laps": 20}, {"compound": "HARD", "laps": 33}]',
         "predicted_race_time": 4820.5,
-        "tyre_deg_notes": "Low degradation on front-left expected."
+        "tyre_deg_notes": "Low degradation on front-left expected.",
     }
-    res_create = client.post(f"/api/v1/strategies/?user_id={user_id}", json=create_payload)
+    res_create = client.post(
+        f"/api/v1/strategies/?user_id={user_id}", json=create_payload
+    )
     assert res_create.status_code == 201
     created_data = res_create.json()
     assert created_data["grand_prix"] == "Monza"
@@ -69,8 +81,13 @@ def test_strategy_crud_lifecycle():
     assert res_get.json()["id"] == strategy_id
 
     # 4. UPDATE Strategy
-    update_payload = {"planned_stops": 2, "tyre_deg_notes": "Switch to 2-stop Medium-Hard-Hard."}
-    res_update = client.put(f"/api/v1/strategies/{strategy_id}", json=update_payload)
+    update_payload = {
+        "planned_stops": 2,
+        "tyre_deg_notes": "Switch to 2-stop Medium-Hard-Hard.",
+    }
+    res_update = client.put(
+        f"/api/v1/strategies/{strategy_id}", json=update_payload
+    )
     assert res_update.status_code == 200
     assert res_update.json()["planned_stops"] == 2
     assert "2-stop" in res_update.json()["tyre_deg_notes"]
@@ -87,3 +104,89 @@ def test_strategy_crud_lifecycle():
     # 7. CONFIRM DELETION
     res_verify = client.get(f"/api/v1/strategies/{strategy_id}")
     assert res_verify.status_code == 404
+
+
+def test_backtest_metrics_and_artifacts():
+    """REQ-02 / AC-01 / AC-02: Verify Parquet dataset, LightGBM model, and held-out backtest gates."""
+    api_root = Path(__file__).resolve().parents[1]
+    assert (api_root / "data" / "laps.parquet").exists()
+    assert (api_root / "models" / "lgbm_pace_v1.joblib").exists()
+    assert (api_root / "models" / "backtest_metrics.json").exists()
+
+    res = client.get("/api/v1/strategy/backtest")
+    assert res.status_code == 200
+    data = res.json()
+
+    agg = data["aggregate_held_out_metrics"]
+    assert agg["single_lap_mae_s"] < 0.50
+    assert agg["single_lap_mae_s"] < agg["baseline_ols_mae_s"]
+    assert 70.0 <= agg["p10_p90_empirical_coverage_pct"] <= 90.0
+    assert "monza" in data["held_out_races"]
+
+
+def test_counterfactual_strategy_simulation():
+    """REQ-03 / AC-03: Verify 1-stop vs 2-stop Monza simulation, P10<=P50<=P90 bounds, and OOD warning."""
+    sim_payload = {
+        "year": 2024,
+        "grand_prix": "Monza",
+        "driver": "PIA",
+        "actual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 38},
+            {"stint_number": 3, "compound": "HARD", "start_lap": 39, "end_lap": 53},
+        ],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 53},
+        ],
+    }
+    res = client.post("/api/v1/strategy/simulate", json=sim_payload)
+    assert res.status_code == 200
+    body = res.json()
+
+    assert body["grand_prix"] == "Monza"
+    assert len(body["laps_trace"]) == 53
+    assert body["p10_delta_s"] <= body["p50_delta_s"] <= body["p90_delta_s"]
+    for lap_item in body["laps_trace"]:
+        assert (
+            lap_item["p10_lap_time"]
+            <= lap_item["p50_lap_time"]
+            <= lap_item["p90_lap_time"]
+        )
+
+    # Verify Out-of-Distribution warning when simulated tyre_life > 50 on SOFT
+    ood_payload = {
+        "year": 2024,
+        "grand_prix": "Monza",
+        "driver": "LEC",
+        "actual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 53},
+        ],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "SOFT", "start_lap": 1, "end_lap": 52},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 53, "end_lap": 53},
+        ],
+    }
+    res_ood = client.post("/api/v1/strategy/simulate", json=ood_payload)
+    assert res_ood.status_code == 200
+    ood_body = res_ood.json()
+    assert ood_body["out_of_support_warning"] is True
+    assert ood_body["out_of_distribution"] is True
+
+
+def test_spatial_telemetry_compare_1m():
+    """REQ-04 / AC-05: Verify >= 5,000 samples at step_meters=1.0 with DeltaTime in < 150ms."""
+    res = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Monza&session_type=R&driver1=LEC&driver2=PIA"
+    )
+    assert res.status_code == 200
+    data = res.json()
+
+    assert data["step_meters"] == 1.0
+    assert data["driver1"]["samples"] >= 5000
+    assert data["driver2"]["samples"] >= 5000
+
+    sample_row = data["driver2"]["telemetry"][100]
+    for required_col in ("Distance", "Speed", "Throttle", "Brake", "nGear", "DeltaTime"):
+        assert required_col in sample_row

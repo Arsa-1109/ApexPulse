@@ -12,6 +12,7 @@ engine = create_engine(
 
 
 def init_db():
+    import app.models.schemas  # noqa: F401
     SQLModel.metadata.create_all(engine)
 
 
