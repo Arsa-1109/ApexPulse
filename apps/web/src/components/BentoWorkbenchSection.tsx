@@ -6,6 +6,8 @@ import {
   RaceStrategyRead,
   RaceStrategyCreatePayload,
 } from "@/lib/api";
+import { CounterfactualSimulator } from "@/components/CounterfactualSimulator";
+import { TelemetryCanvas } from "@/components/TelemetryCanvas";
 import {
   Database,
   Sliders,
@@ -110,38 +112,38 @@ export function BentoWorkbenchSection() {
     monza: {
       name: "2024 Italian GP (Monza)",
       laps: 53,
-      naive_mae: "0.842 s",
-      naive_cum: "14.62 s",
-      ols_mae: "0.564 s",
-      ols_cum: "7.91 s",
-      lgbm_mae: "0.372 s",
-      lgbm_cum: "3.14 s",
-      improvement: "34.0%",
-      coverage: "81.4%",
+      naive_mae: "0.265 s",
+      naive_cum: "4.27 s",
+      ols_mae: "0.288 s",
+      ols_cum: "4.43 s",
+      lgbm_mae: "0.132 s",
+      lgbm_cum: "0.69 s",
+      improvement: "54.2%",
+      coverage: "81.7%",
     },
     bahrain: {
       name: "2024 Bahrain GP (Sakhir)",
       laps: 57,
-      naive_mae: "0.915 s",
-      naive_cum: "16.80 s",
-      ols_mae: "0.628 s",
-      ols_cum: "9.45 s",
-      lgbm_mae: "0.395 s",
-      lgbm_cum: "3.82 s",
-      improvement: "37.1%",
-      coverage: "83.6%",
+      naive_mae: "0.272 s",
+      naive_cum: "3.69 s",
+      ols_mae: "0.274 s",
+      ols_cum: "3.61 s",
+      lgbm_mae: "0.132 s",
+      lgbm_cum: "0.65 s",
+      improvement: "52.0%",
+      coverage: "79.8%",
     },
     silverstone: {
       name: "2024 British GP (Silverstone)",
       laps: 52,
-      naive_mae: "0.876 s",
-      naive_cum: "15.30 s",
-      ols_mae: "0.589 s",
-      ols_cum: "8.12 s",
-      lgbm_mae: "0.381 s",
-      lgbm_cum: "3.45 s",
-      improvement: "35.3%",
-      coverage: "82.0%",
+      naive_mae: "0.270 s",
+      naive_cum: "5.29 s",
+      ols_mae: "0.288 s",
+      ols_cum: "5.73 s",
+      lgbm_mae: "0.143 s",
+      lgbm_cum: "0.97 s",
+      improvement: "50.4%",
+      coverage: "77.1%",
     },
   };
 
@@ -707,6 +709,14 @@ export function BentoWorkbenchSection() {
             </div>
           </div>
         </div>
+      </section>
+
+      {/* ===================================================================== */}
+      {/* ARYA SALIMATT MODULES: LIVE COUNTERFACTUAL SIMULATOR & 1.0M CANVAS */}
+      {/* ===================================================================== */}
+      <section className="py-16 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col gap-12">
+        <CounterfactualSimulator />
+        <TelemetryCanvas />
       </section>
 
       {/* ===================================================================== */}

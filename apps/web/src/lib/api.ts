@@ -4,7 +4,7 @@
  * - Exactly one typed API client across the entire web application
  * - Zero silent .catch(() => []) error swallowing
  * - Live performance.now() round-trip latency measurement on every request
- * - Explicit offline fallback state ("OFFLINE — CACHED AUS GP")
+ * - Explicit offline fallback state ("OFFLINE — CACHED PARQUET")
  * - Zero native alert() calls
  */
 
@@ -59,7 +59,23 @@ export interface CounterfactualSimPayload {
   counterfactual_stints: StintConfig[];
 }
 
+export interface CounterfactualLapTrace {
+  lap: number;
+  actual_lap_time: number;
+  p50_lap_time: number;
+  p10_lap_time: number;
+  p90_lap_time: number;
+  cumulative_delta_p10_s?: number;
+  cumulative_delta_p50_s?: number;
+  cumulative_delta_p90_s?: number;
+  compound?: string;
+  tyre_life?: number;
+  traffic_risk: number;
+  out_of_support?: boolean;
+}
+
 export interface CounterfactualSimResult {
+  year?: number;
   driver: string;
   grand_prix: string;
   actual_total_time_s: number;
@@ -68,17 +84,104 @@ export interface CounterfactualSimResult {
   p10_delta_s: number;
   p50_delta_s: number;
   p90_delta_s: number;
+  pit_loss_s?: number;
   traffic_penalty_s: number;
   dirty_air_laps: number;
+  traffic_laps?: number[];
   out_of_distribution: boolean;
-  laps_trace: Array<{
-    lap: number;
-    actual_lap_time: number;
-    p50_lap_time: number;
-    p10_lap_time: number;
-    p90_lap_time: number;
-    traffic_risk: number;
-  }>;
+  out_of_support_warning?: boolean;
+  ood_warnings?: string[];
+  inference_latency_ms?: number;
+  laps_trace: CounterfactualLapTrace[];
+}
+
+export interface BacktestRaceEntry {
+  session_key: string;
+  grand_prix: string;
+  year: number;
+  evaluated_laps: number;
+  baseline_0_naive_median: {
+    single_lap_mae_s: number;
+    cumulative_stint_error_s: number;
+  };
+  baseline_1_ols_linear_slope: {
+    single_lap_mae_s: number;
+    cumulative_stint_error_s: number;
+  };
+  apexpulse_lightgbm_quantile: {
+    single_lap_mae_s: number;
+    single_lap_rmse_s: number;
+    cumulative_stint_error_s: number;
+    p10_p90_coverage_pct: number;
+    mae_reduction_vs_ols_pct: number;
+  };
+}
+
+export interface BacktestMetricsResponse {
+  model_name: string;
+  model_version: string;
+  validation_scheme: string;
+  total_corpus_laps: number;
+  gamma_fuel_sec_per_lap: number;
+  aggregate_held_out_metrics: {
+    single_lap_mae_s: number;
+    baseline_ols_mae_s: number;
+    baseline_naive_mae_s: number;
+    mae_reduction_vs_ols_pct: number;
+    p10_p90_empirical_coverage_pct: number;
+    beats_ols_baseline: boolean;
+  };
+  held_out_races: Record<string, BacktestRaceEntry>;
+  support_horizon_max_laps: Record<string, Record<string, number>>;
+}
+
+export interface TelemetrySamplePoint {
+  Distance: number;
+  Speed: number;
+  Throttle: number;
+  Brake: number;
+  RPM?: number;
+  nGear: number;
+  DeltaTime: number;
+  X?: number;
+  Y?: number;
+}
+
+export interface TelemetryCompareResponse {
+  session: string;
+  source?: string;
+  step_meters: number;
+  latency_ms?: number;
+  samples_count?: number;
+  driver1: {
+    code: string;
+    lap_time: number;
+    compound: string;
+    samples: number;
+    telemetry: TelemetrySamplePoint[];
+  };
+  driver2: {
+    code: string;
+    lap_time: number;
+    compound: string;
+    samples: number;
+    telemetry: TelemetrySamplePoint[];
+  };
+  channels?: {
+    distance_m: number[];
+    driver1_speed: number[];
+    driver2_speed: number[];
+    driver1_throttle: number[];
+    driver2_throttle: number[];
+    driver1_brake: number[];
+    driver2_brake: number[];
+    driver1_gear: number[];
+    driver2_gear: number[];
+    delta_time_s: number[];
+    track_x: number[];
+    track_y: number[];
+  };
+  lap_time_delta_seconds: number;
 }
 
 const API_BASE_URL =
@@ -99,7 +202,6 @@ async function requestJson<T>(
         Accept: "application/json",
         ...options.headers,
       },
-      // Short timeout to prevent demo hanging
       signal: options.signal || AbortSignal.timeout(4000),
     });
 
@@ -196,7 +298,7 @@ export const apexApi = {
   },
 
   /**
-   * Simulate counterfactual stint scenario
+   * Simulate counterfactual stint scenario via LightGBM Quantile Regressor (REQ-03)
    */
   async simulateStrategy(
     payload: CounterfactualSimPayload
@@ -208,7 +310,34 @@ export const apexApi = {
   },
 
   /**
-   * Request context-grounded strategic diagnosis from ApexAI
+   * Fetch held-out race backtest metrics & model calibration proof (REQ-02)
+   */
+  async getBacktestMetrics(): Promise<ApiResult<BacktestMetricsResponse>> {
+    return requestJson<BacktestMetricsResponse>("/api/v1/strategy/backtest");
+  },
+
+  /**
+   * Fetch uniform 1.0m spatial telemetry comparison (REQ-04)
+   */
+  async compareTelemetry(params: {
+    year?: number;
+    grand_prix: string;
+    session_type?: string;
+    driver1: string;
+    driver2: string;
+  }): Promise<ApiResult<TelemetryCompareResponse>> {
+    const query = new URLSearchParams({
+      year: String(params.year ?? 2024),
+      grand_prix: params.grand_prix,
+      session_type: params.session_type ?? "R",
+      driver1: params.driver1,
+      driver2: params.driver2,
+    }).toString();
+    return requestJson<TelemetryCompareResponse>(`/api/v1/telemetry/compare?${query}`);
+  },
+
+  /**
+   * Request context-grounded strategic diagnosis from ApexAI (REQ-06)
    */
   async diagnoseAI(payload: {
     query: string;
@@ -224,7 +353,7 @@ export const apexApi = {
   },
 
   /**
-   * Explicit Offline Fallback Australian GP / Monza GP Telemetry Cache
+   * Explicit Offline Fallback Telemetry Cache
    * Used when FastAPI backend is disconnected to guarantee zero demo crashes
    */
   getCachedFallbackTelemetry() {
