@@ -12,10 +12,11 @@ app = FastAPI(
     description="Formula 1 Telemetry Intelligence & AI-Powered Race Strategy Platform (24CIE554 Academic Project)",
 )
 
-# CORS configuration for Next.js frontend
+# CORS configuration for Next.js frontend (permits localhost, preview, and production domains)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
+    allow_origin_regex=settings.BACKEND_CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
