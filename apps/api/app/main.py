@@ -5,6 +5,9 @@ from app.core.database import init_db
 from app.api.v1.strategies import router as strategies_router
 from app.api.v1.strategy import router as strategy_sim_router
 from app.api.v1.telemetry import router as telemetry_router
+from app.api.v1.bookmarks import router as bookmarks_router
+from app.api.v1.analytics import router as analytics_router
+from app.api.v1.ai import router as ai_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -42,3 +45,6 @@ def health_check():
 app.include_router(strategies_router, prefix=settings.API_V1_STR)
 app.include_router(strategy_sim_router, prefix=settings.API_V1_STR)
 app.include_router(telemetry_router, prefix=settings.API_V1_STR)
+app.include_router(bookmarks_router, prefix=settings.API_V1_STR)
+app.include_router(analytics_router, prefix=settings.API_V1_STR)
+app.include_router(ai_router, prefix=settings.API_V1_STR)
