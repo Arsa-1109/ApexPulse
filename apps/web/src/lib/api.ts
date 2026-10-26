@@ -184,6 +184,78 @@ export interface TelemetryCompareResponse {
   lap_time_delta_seconds: number;
 }
 
+
+export interface DriverStanding {
+  position: number;
+  code: string;
+  name: string;
+  nationality: string;
+  team: string;
+  points: number;
+  wins: number;
+}
+
+export interface ConstructorStanding {
+  position: number;
+  name: string;
+  points: number;
+  wins: number;
+}
+
+export interface StandingsResponse {
+  year: number;
+  source: string;
+  drivers: DriverStanding[];
+  constructors: ConstructorStanding[];
+}
+
+export interface FilteredStintItem {
+  session_key: string;
+  grand_prix: string;
+  year: number;
+  driver: string;
+  stint_number: number;
+  compound: string;
+  lap_count: number;
+  start_lap: number;
+  end_lap: number;
+  mean_lap_time: number;
+  fastest_lap: number;
+  deg_slope_sec_per_lap: number;
+}
+
+export interface StintsResponse {
+  filters: {
+    year?: number | null;
+    grand_prix?: string | null;
+    driver?: string | null;
+    compound?: string | null;
+    stint_number?: number | null;
+  };
+  kpis: {
+    lap_count: number;
+    mean_lap_time: number;
+    fastest_lap: number;
+    deg_slope_sec_per_lap: number;
+    pit_loss_sec: number;
+  };
+  stints: FilteredStintItem[];
+}
+
+export interface TelemetryBookmarkCreatePayload {
+  session_id: string;
+  driver1: string;
+  driver2: string;
+  corner_or_sector: string;
+  notes?: string;
+}
+
+export interface TelemetryBookmarkRead extends TelemetryBookmarkCreatePayload {
+  id: string;
+  user_id: string;
+  created_at: string;
+}
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
 
@@ -356,6 +428,64 @@ export const apexApi = {
    * Explicit Offline Fallback Telemetry Cache
    * Used when FastAPI backend is disconnected to guarantee zero demo crashes
    */
+
+  /**
+   * Fetch live driver & constructor standings (REQ-01)
+   */
+  async getStandings(year = 2024): Promise<ApiResult<StandingsResponse>> {
+    return requestJson<StandingsResponse>(/api/v1/analytics/standings?year=);
+  },
+
+  /**
+   * Multi-dimensional session stint filter & KPIs (REQ-01)
+   */
+  async getStints(params: {
+    year?: number;
+    grand_prix?: string;
+    driver?: string;
+    compound?: string;
+    stint_number?: number;
+  }): Promise<ApiResult<StintsResponse>> {
+    const query = new URLSearchParams();
+    if (params.year) query.set('year', String(params.year));
+    if (params.grand_prix && params.grand_prix !== 'All') query.set('gp', params.grand_prix);
+    if (params.driver && params.driver !== 'All') query.set('driver', params.driver);
+    if (params.compound && params.compound !== 'All') query.set('compound', params.compound);
+    if (params.stint_number) query.set('stint', String(params.stint_number));
+    return requestJson<StintsResponse>(/api/v1/analytics/stints?);
+  },
+
+  /**
+   * List saved telemetry corner bookmarks (REQ-05)
+   */
+  async listBookmarks(sessionId?: string): Promise<ApiResult<TelemetryBookmarkRead[]>> {
+    const query = sessionId ? ?session_id= : '';
+    return requestJson<TelemetryBookmarkRead[]>(/api/v1/bookmarks/);
+  },
+
+  /**
+   * Create a new telemetry corner bookmark (REQ-05)
+   */
+  async createBookmark(
+    userId: string,
+    payload: TelemetryBookmarkCreatePayload
+  ): Promise<ApiResult<TelemetryBookmarkRead>> {
+    const query = new URLSearchParams({ user_id: userId }).toString();
+    return requestJson<TelemetryBookmarkRead>(/api/v1/bookmarks/?, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /**
+   * Delete a saved telemetry corner bookmark (REQ-05)
+   */
+  async deleteBookmark(bookmarkId: string): Promise<ApiResult<null>> {
+    return requestJson<null>(/api/v1/bookmarks/, {
+      method: 'DELETE',
+    });
+  },
+
   getCachedFallbackTelemetry() {
     return {
       status: "OFFLINE — CACHED AUS GP",
