@@ -433,7 +433,7 @@ export const apexApi = {
    * Fetch live driver & constructor standings (REQ-01)
    */
   async getStandings(year = 2024): Promise<ApiResult<StandingsResponse>> {
-    return requestJson<StandingsResponse>(/api/v1/analytics/standings?year=);
+    return requestJson<StandingsResponse>(`/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`);
   },
 
   /**
@@ -452,15 +452,15 @@ export const apexApi = {
     if (params.driver && params.driver !== 'All') query.set('driver', params.driver);
     if (params.compound && params.compound !== 'All') query.set('compound', params.compound);
     if (params.stint_number) query.set('stint', String(params.stint_number));
-    return requestJson<StintsResponse>(/api/v1/analytics/stints?);
+    return requestJson<StintsResponse>(`/api/v1/analytics/stints?${query.toString()}`);
   },
 
   /**
    * List saved telemetry corner bookmarks (REQ-05)
    */
   async listBookmarks(sessionId?: string): Promise<ApiResult<TelemetryBookmarkRead[]>> {
-    const query = sessionId ? ?session_id= : '';
-    return requestJson<TelemetryBookmarkRead[]>(/api/v1/bookmarks/);
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    return requestJson<TelemetryBookmarkRead[]>(`/api/v1/bookmarks/${query}`);
   },
 
   /**
@@ -471,7 +471,7 @@ export const apexApi = {
     payload: TelemetryBookmarkCreatePayload
   ): Promise<ApiResult<TelemetryBookmarkRead>> {
     const query = new URLSearchParams({ user_id: userId }).toString();
-    return requestJson<TelemetryBookmarkRead>(/api/v1/bookmarks/?, {
+    return requestJson<TelemetryBookmarkRead>(`/api/v1/bookmarks/?${query}`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -481,7 +481,7 @@ export const apexApi = {
    * Delete a saved telemetry corner bookmark (REQ-05)
    */
   async deleteBookmark(bookmarkId: string): Promise<ApiResult<null>> {
-    return requestJson<null>(/api/v1/bookmarks/, {
+    return requestJson<null>(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, {
       method: 'DELETE',
     });
   },
