@@ -190,3 +190,85 @@ def test_spatial_telemetry_compare_1m():
     sample_row = data["driver2"]["telemetry"][100]
     for required_col in ("Distance", "Speed", "Throttle", "Brake", "nGear", "DeltaTime"):
         assert required_col in sample_row
+
+
+def test_analytics_standings_sync():
+    """REQ-01 / AC-04: Verify Jolpica standings endpoint returns drivers and constructors."""
+    res = client.get("/api/v1/analytics/standings?year=2024")
+    assert res.status_code == 200
+    data = res.json()
+    assert data["year"] == 2024
+    assert len(data["drivers"]) >= 10
+    assert len(data["constructors"]) >= 5
+    assert data["drivers"][0]["position"] == 1
+
+
+def test_analytics_stints_filtering():
+    """REQ-01 / AC-04: Verify filtering by year=2024, gp=Monza, compound=HARD returns non-empty rows and KPIs."""
+    res = client.get("/api/v1/analytics/stints?year=2024&gp=Monza&compound=HARD")
+    assert res.status_code == 200
+    data = res.json()
+    kpis = data["kpis"]
+    assert kpis["lap_count"] > 0
+    assert kpis["mean_lap_time"] > 60.0
+    assert kpis["pit_loss_sec"] > 0
+    assert len(data["stints"]) > 0
+
+
+def test_telemetry_bookmark_crud_lifecycle():
+    """REQ-05 / AC-06: Verify full CRUD lifecycle for TelemetryBookmark entity."""
+    create_payload = {
+        "session_id": "2024-Monza-R",
+        "driver1": "LEC",
+        "driver2": "PIA",
+        "corner_or_sector": "Variante del Rettifilo - Turn 1",
+        "notes": "Leclerc brakes 12m later than Piastri on Lap 37.",
+    }
+    # 1. CREATE Bookmark
+    res_create = client.post("/api/v1/bookmarks/?user_id=student_1ms24ci008", json=create_payload)
+    assert res_create.status_code == 201
+    created = res_create.json()
+    bookmark_id = created["id"]
+    assert created["driver1"] == "LEC"
+
+    # 2. READ Bookmark
+    res_get = client.get(f"/api/v1/bookmarks/{bookmark_id}")
+    assert res_get.status_code == 200
+    assert res_get.json()["id"] == bookmark_id
+
+    # 3. LIST Bookmarks
+    res_list = client.get("/api/v1/bookmarks/")
+    assert res_list.status_code == 200
+    assert any(b["id"] == bookmark_id for b in res_list.json())
+
+    # 4. DELETE Bookmark
+    res_del = client.delete(f"/api/v1/bookmarks/{bookmark_id}")
+    assert res_del.status_code == 204
+
+    # 5. CONFIRM DELETED
+    res_verify = client.get(f"/api/v1/bookmarks/{bookmark_id}")
+    assert res_verify.status_code == 404
+
+
+def test_apex_ai_grounded_diagnosis():
+    """REQ-06 / AC-07: Verify ApexAI diagnose endpoint returns cited race engineer strategic output."""
+    payload = {
+        "query": "Why did Leclerc beat Piastri at Monza?",
+        "context": {
+            "route": "/simulator",
+            "grand_prix": "Monza",
+            "driver": "LEC",
+            "net_delta_s": -2.64,
+            "pit_loss_s": 24.2,
+            "dirty_air_laps": 0,
+            "out_of_distribution": False,
+        },
+    }
+    res = client.post("/api/v1/ai/diagnose", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert "response" in data
+    assert "cited_metrics" in data
+    assert "LEC" in data["response"]
+    assert "Monza" in data["response"]
+    assert "24.2" in data["response"]

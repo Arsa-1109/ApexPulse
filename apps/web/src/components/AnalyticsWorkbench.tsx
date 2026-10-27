@@ -1,8 +1,14 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot } from "lucide-react";
-import { apexApi, BacktestMetricsResponse, RaceStrategyRead } from "@/lib/api";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw, Trophy } from "lucide-react";
+import {
+  apexApi,
+  BacktestMetricsResponse,
+  RaceStrategyRead,
+  StandingsResponse,
+  StintsResponse,
+} from "@/lib/api";
 import {
   CIRCUIT_DEFAULTS,
   COMPOUNDS,
@@ -55,36 +61,81 @@ export function AnalyticsWorkbench() {
   const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
   const [backtestErr, setBacktestErr] = useState<string | null>(null);
   const [backtestMs, setBacktestMs] = useState(0);
+
   const [strategies, setStrategies] = useState<RaceStrategyRead[]>([]);
   const [strategiesErr, setStrategiesErr] = useState<string | null>(null);
   const [strategiesLoaded, setStrategiesLoaded] = useState(false);
 
+  // Dynamic Standings & Filtered Stints
+  const [standings, setStandings] = useState<StandingsResponse | null>(null);
+  const [standingsErr, setStandingsErr] = useState<string | null>(null);
+
+  const [stintsData, setStintsData] = useState<StintsResponse | null>(null);
+  const [stintsErr, setStintsErr] = useState<string | null>(null);
+  const [stintsLoading, setStintsLoading] = useState(false);
+  const [stintsMs, setStintsMs] = useState(0);
+
+  // Load standings & strategies & backtest on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [bt, st] = await Promise.all([apexApi.getBacktestMetrics(), apexApi.listStrategies()]);
+      const [bt, st, sd] = await Promise.all([
+        apexApi.getBacktestMetrics(),
+        apexApi.listStrategies(),
+        apexApi.getStandings(2024),
+      ]);
       if (cancelled) return;
       setBacktestMs(bt.measured_roundtrip_ms);
       if (bt.ok && bt.data) setBacktest(bt.data);
       else setBacktestErr(bt.error ?? "Backtest metrics unavailable");
+
       if (st.ok && st.data) setStrategies(st.data);
       else setStrategiesErr(st.error ?? "Saved strategies unavailable");
       setStrategiesLoaded(true);
+
+      if (sd.ok && sd.data) setStandings(sd.data);
+      else setStandingsErr(sd.error ?? "Championship standings unavailable");
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
+  // Filter stints from backend when filters change
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      setStintsLoading(true);
+      const res = await apexApi.getStints({
+        year: 2024,
+        grand_prix: gp,
+        driver,
+        compound,
+      });
+      if (cancelled) return;
+      setStintsLoading(false);
+      setStintsMs(res.measured_roundtrip_ms);
+      if (res.ok && res.data) {
+        setStintsData(res.data);
+        setStintsErr(null);
+      } else {
+        setStintsErr(res.error ?? "Filtered stints query failed");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [gp, driver, compound]);
+
   const circuits = gp === "All" ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]) : [CIRCUIT_DEFAULTS[gp]];
-  const pitLoss = circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length;
+  const pitLoss = stintsData?.kpis?.pit_loss_sec ?? (circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length);
   const lapsLabel =
     gp === "All"
       ? `${Math.min(...circuits.map((c) => c.totalLaps))}–${Math.max(...circuits.map((c) => c.totalLaps))}`
       : String(circuits[0].totalLaps);
 
   const compoundsShown: Compound3[] = compound === "All" ? ["SOFT", "MEDIUM", "HARD"] : [compound];
-  const avgSlope = compoundsShown.reduce((s, c) => s + DEG_SLOPE[c], 0) / compoundsShown.length;
+  const avgSlope = stintsData?.kpis?.deg_slope_sec_per_lap ?? (compoundsShown.reduce((s, c) => s + DEG_SLOPE[c], 0) / compoundsShown.length);
 
   const race = useMemo(() => {
     if (!backtest || gp === "All") return null;
@@ -114,6 +165,8 @@ export function AnalyticsWorkbench() {
     compound,
     pit_loss_s: Number(pitLoss.toFixed(1)),
     wear_slope_s_per_lap: Number(avgSlope.toFixed(3)),
+    lap_count: stintsData?.kpis?.lap_count ?? 0,
+    mean_lap_time_s: stintsData?.kpis?.mean_lap_time ?? 0,
     held_out_mae_s: mae ?? null,
     saved_plans_matching: matching.length,
   };
@@ -159,8 +212,7 @@ export function AnalyticsWorkbench() {
             How do tyres and pit stops shape a race?
           </h1>
           <p className="max-w-xl text-base text-ink-2 text-pretty">
-            Filter by race, driver or tyre and compare wear, pit-lane cost and model accuracy at a
-            glance.
+            Live-synced Jolpica standings and multi-filter stint telemetry from green-flag racing laps.
           </p>
         </div>
         <FeatureTutorial
@@ -211,6 +263,34 @@ export function AnalyticsWorkbench() {
         />
       </header>
 
+      {/* Championship Standings Ribbon */}
+      {standings && standings.drivers.length > 0 && (
+        <section aria-label="Live championship standings" className="double-bezel-shell">
+          <div className="double-bezel-core flex flex-col gap-2 p-3 sm:p-4">
+            <div className="flex items-center justify-between text-xs font-semibold text-muted">
+              <span className="flex items-center gap-1.5">
+                <Trophy className="size-3.5 text-accent" />
+                2024 Formula 1 Championship Standings ({standings.source === "jolpica_live" ? "Jolpica Live" : "Offline Cache"})
+              </span>
+              <span className="font-mono text-[11px] text-ink-2">Top Drivers</span>
+            </div>
+            <div className="thin-scroll flex gap-2.5 overflow-x-auto pb-1">
+              {standings.drivers.slice(0, 8).map((d) => (
+                <div
+                  key={d.code}
+                  className="flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-well px-3 py-1.5 text-xs"
+                >
+                  <span className="font-mono font-bold text-accent">P{d.position}</span>
+                  <span className="font-semibold text-ink">{d.code}</span>
+                  <span className="text-[11px] text-muted">{d.team}</span>
+                  <span className="font-mono font-semibold tabular-nums text-ink">{d.points} pts</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
       {/* Step 1 — filter bar */}
       <div data-tour-step="1" className="double-bezel-shell">
         <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-3">
@@ -251,17 +331,21 @@ export function AnalyticsWorkbench() {
         </div>
       </div>
 
-      {(backtestErr || strategiesErr) && (
+      {(backtestErr || strategiesErr || stintsErr || standingsErr) && (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn"
         >
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <p className="text-pretty">
-            {[backtestErr && `Model accuracy: ${backtestErr}`, strategiesErr && `Saved plans: ${strategiesErr}`]
+            {[
+              backtestErr && `Model accuracy: ${backtestErr}`,
+              strategiesErr && `Saved plans: ${strategiesErr}`,
+              stintsErr && `Stint analytics: ${stintsErr}`,
+              standingsErr && `Standings: ${standingsErr}`,
+            ]
               .filter(Boolean)
               .join(" · ")}
-            . Cards depending on the API show a dash.
           </p>
         </div>
       )}
@@ -272,7 +356,7 @@ export function AnalyticsWorkbench() {
           {
             label: "Pit-lane time loss",
             value: `${pitLoss.toFixed(1)}s`,
-            note: gp === "All" ? "Average of 3 circuits" : `${gp} stop cost`,
+            note: gp === "All" ? "Average across season" : `${gp} turnaround loss`,
             bar: Math.min(100, (pitLoss / 30) * 100),
             tone: "bg-warn",
           },
@@ -284,10 +368,12 @@ export function AnalyticsWorkbench() {
             tone: "bg-accent",
           },
           {
-            label: "Model accuracy (MAE)",
-            value: mae !== undefined ? `${mae.toFixed(3)}s` : "—",
-            note: race ? `Held-out ${race.grand_prix}` : "Held-out races overall",
-            bar: mae !== undefined ? Math.max(4, 100 - (mae / 0.45) * 100) : 0,
+            label: "Filtered Laps In View",
+            value: stintsLoading ? "…" : String(stintsData?.kpis?.lap_count ?? "—"),
+            note: stintsData?.kpis?.mean_lap_time
+              ? `Mean lap: ${stintsData.kpis.mean_lap_time.toFixed(2)}s`
+              : "Clean green-flag racing laps",
+            bar: Math.min(100, ((stintsData?.kpis?.lap_count ?? 0) / 350) * 100),
             tone: "bg-gain",
           },
           {
@@ -379,14 +465,68 @@ export function AnalyticsWorkbench() {
         </section>
       </div>
 
+      {/* Filtered Stint Telemetry Table */}
+      {stintsData && stintsData.stints.length > 0 && (
+        <section aria-label="Filtered stint runs table" className="double-bezel-shell">
+          <div className="double-bezel-core flex flex-col gap-3 p-4 sm:p-6">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">Historical Stint Telemetry Data</h2>
+                <p className="text-xs text-ink-2">
+                  Matching green-flag stints ({stintsData.stints.length} stints, {stintsData.kpis.lap_count} laps queried in {stintsMs}ms)
+                </p>
+              </div>
+            </div>
+            <div className="thin-scroll overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-hairline text-muted">
+                    <th className="py-2 pr-3 font-semibold">Driver</th>
+                    <th className="py-2 pr-3 font-semibold">Grand Prix</th>
+                    <th className="py-2 pr-3 font-semibold">Stint #</th>
+                    <th className="py-2 pr-3 font-semibold">Tyre</th>
+                    <th className="py-2 pr-3 font-semibold">Laps Window</th>
+                    <th className="py-2 pr-3 font-semibold">Lap Count</th>
+                    <th className="py-2 pr-3 font-semibold">Mean Pace</th>
+                    <th className="py-2 pr-3 font-semibold">Fastest Lap</th>
+                    <th className="py-2 font-semibold">Degradation Slope</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-hairline">
+                  {stintsData.stints.slice(0, 15).map((s, idx) => (
+                    <tr key={`${s.session_key}-${s.driver}-${s.stint_number}-${idx}`} className="hover:bg-well/50">
+                      <td className="py-2.5 pr-3 font-bold text-ink">{s.driver}</td>
+                      <td className="py-2.5 pr-3 text-ink-2">{s.grand_prix} {s.year}</td>
+                      <td className="py-2.5 pr-3 font-mono">Stint {s.stint_number}</td>
+                      <td className="py-2.5 pr-3">
+                        <span className="flex items-center gap-1.5 font-semibold">
+                          <TyreRing compound={s.compound as Compound3} size={16} />
+                          {s.compound}
+                        </span>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-muted">L{s.start_lap} – L{s.end_lap}</td>
+                      <td className="py-2.5 pr-3 font-mono">{s.lap_count} laps</td>
+                      <td className="py-2.5 pr-3 font-mono font-semibold text-ink">{s.mean_lap_time.toFixed(3)}s</td>
+                      <td className="py-2.5 pr-3 font-mono text-gain">{s.fastest_lap.toFixed(3)}s</td>
+                      <td className="py-2.5 font-mono text-warn">+{s.deg_slope_sec_per_lap.toFixed(3)}s/lap</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      )}
+
       <UnderTheHoodPanel title="Filter payload and data sources">
         <pre className="thin-scroll overflow-auto rounded-2xl border border-hairline bg-well p-3 font-mono text-xs text-ink-2">
           {JSON.stringify(filterSummary, null, 2)}
         </pre>
         <p className="font-mono text-[11px] tabular-nums text-muted">
-          GET /api/v1/strategy/backtest · {backtest ? `live · ${backtestMs}ms` : "unavailable"} · GET
-          /api/v1/strategies/ · {strategiesLoaded && !strategiesErr ? "live" : "unavailable"}. Wear slopes are the calibrated
-          constants the simulator uses, not per-driver measurements.
+          GET /api/v1/analytics/standings · {standings ? `live (${standings.source})` : "unavailable"} · GET
+          /api/v1/analytics/stints · {stintsData ? `live · ${stintsMs}ms` : "unavailable"} · GET
+          /api/v1/strategy/backtest · {backtest ? `live · ${backtestMs}ms` : "unavailable"} · GET
+          /api/v1/strategies/ · {strategiesLoaded && !strategiesErr ? "live" : "unavailable"}.
         </p>
       </UnderTheHoodPanel>
 
