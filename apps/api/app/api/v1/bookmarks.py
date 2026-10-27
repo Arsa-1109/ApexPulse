@@ -15,6 +15,7 @@ from app.models.schemas import (
     TelemetryBookmark,
     TelemetryBookmarkCreate,
     TelemetryBookmarkRead,
+    TelemetryBookmarkUpdate,
     User,
     UserRole,
 )
@@ -97,7 +98,30 @@ def get_bookmark(
     return bookmark
 
 
-@router.delete("/{bookmark_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.put("/{bookmark_id}", response_model=TelemetryBookmarkRead)
+def update_bookmark(
+    bookmark_id: UUID,
+    bookmark_update: TelemetryBookmarkUpdate,
+    session: Session = Depends(get_session),
+):
+    """Update an existing telemetry bookmark by UUID."""
+    db_bookmark = session.get(TelemetryBookmark, bookmark_id)
+    if not db_bookmark:
+        raise HTTPException(status_code=404, detail="Telemetry bookmark not found")
+
+    update_data = bookmark_update.model_dump(exclude_unset=True)
+    for key, value in update_data.items():
+        if key in ("driver1", "driver2") and isinstance(value, str):
+            value = value.upper()
+        setattr(db_bookmark, key, value)
+
+    session.add(db_bookmark)
+    session.commit()
+    session.refresh(db_bookmark)
+    return db_bookmark
+
+
+@router.delete("/{bookmark_id}", response_model=None, status_code=status.HTTP_204_NO_CONTENT)
 def delete_bookmark(
     bookmark_id: UUID,
     session: Session = Depends(get_session),

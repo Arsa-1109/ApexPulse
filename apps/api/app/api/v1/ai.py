@@ -15,23 +15,19 @@ import os
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
-from pydantic import BaseModel, Field
+
+from app.models.schemas import AiDiagnoseRequest, AiDiagnoseResponse
 
 logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
 
 
-class AiDiagnoseRequest(BaseModel):
-    query: str = Field(description="User question or prompt chip")
-    context: Dict[str, Any] = Field(default_factory=dict, description="Active route grounding state")
-
-
 def _generate_grounded_diagnosis(
     query: str,
     ctx: Dict[str, Any],
     fallback_reason: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> AiDiagnoseResponse:
     """
     Deterministic rule-based analytical race engineer engine that directly extracts
     and cites exact metrics from the user's active page state without fabricating
@@ -207,16 +203,16 @@ def _generate_grounded_diagnosis(
         )
 
     response_text = "\n\n".join(paragraphs)
-    return {
-        "response": response_text,
-        "cited_metrics": cited_metrics,
-        "source": "deterministic_fallback",
-        "fallback_reason": fallback_reason,
-    }
+    return AiDiagnoseResponse(
+        response=response_text,
+        cited_metrics=cited_metrics,
+        source="deterministic_fallback",
+        fallback_reason=fallback_reason,
+    )
 
 
-@router.post("/diagnose")
-def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> Dict[str, Any]:
+@router.post("/diagnose", response_model=AiDiagnoseResponse)
+def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     """
     Context-grounded strategic diagnosis engine (REQ-06).
     Evaluates current user filters, counterfactual pit rollout, and telemetry deltas.
@@ -244,12 +240,12 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> Dict[str, Any]:
             )
             response = model.generate_content(prompt)
             if response and response.text:
-                return {
-                    "response": response.text.strip(),
-                    "cited_metrics": payload.context,
-                    "source": "gemini_llm",
-                    "fallback_reason": None,
-                }
+                return AiDiagnoseResponse(
+                    response=response.text.strip(),
+                    cited_metrics=payload.context,
+                    source="gemini_llm",
+                    fallback_reason=None,
+                )
             fallback_reason = "empty_gemini_response"
         except Exception as exc:
             logger.warning("Gemini API call failed; falling back to deterministic engine: %s", exc)

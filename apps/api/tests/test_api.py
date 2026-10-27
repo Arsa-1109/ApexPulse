@@ -241,11 +241,20 @@ def test_telemetry_bookmark_crud_lifecycle():
     assert res_list.status_code == 200
     assert any(b["id"] == bookmark_id for b in res_list.json())
 
-    # 4. DELETE Bookmark
+    # 4. UPDATE Bookmark
+    res_put = client.put(
+        f"/api/v1/bookmarks/{bookmark_id}",
+        json={"corner_or_sector": "Variante Ascari - Turn 8", "notes": "Updated apex speed note."},
+    )
+    assert res_put.status_code == 200
+    assert res_put.json()["corner_or_sector"] == "Variante Ascari - Turn 8"
+    assert res_put.json()["notes"] == "Updated apex speed note."
+
+    # 5. DELETE Bookmark
     res_del = client.delete(f"/api/v1/bookmarks/{bookmark_id}")
     assert res_del.status_code == 204
 
-    # 5. CONFIRM DELETED
+    # 6. CONFIRM DELETED
     res_verify = client.get(f"/api/v1/bookmarks/{bookmark_id}")
     assert res_verify.status_code == 404
 
