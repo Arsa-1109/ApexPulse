@@ -193,14 +193,24 @@ def test_spatial_telemetry_compare_1m():
 
 
 def test_analytics_standings_sync():
-    """REQ-01 / AC-04: Verify Jolpica standings endpoint returns drivers and constructors."""
+    """REQ-01 / AC-04: Verify Jolpica standings endpoint returns drivers and constructors and caches in memory."""
+    from app.services.jolpica_sync import clear_jolpica_cache, _STANDINGS_CACHE
+
+    clear_jolpica_cache()
     res = client.get("/api/v1/analytics/standings?year=2024")
     assert res.status_code == 200
     data = res.json()
     assert data["year"] == 2024
+    assert data["source"] in ("jolpica_live", "offline_cache")
     assert len(data["drivers"]) >= 10
     assert len(data["constructors"]) >= 5
     assert data["drivers"][0]["position"] == 1
+    assert 2024 in _STANDINGS_CACHE
+
+    # Second call hits in-memory TTL cache instantaneously
+    res_cached = client.get("/api/v1/analytics/standings?year=2024")
+    assert res_cached.status_code == 200
+    assert res_cached.json()["source"] == data["source"]
 
 
 def test_analytics_stints_filtering():

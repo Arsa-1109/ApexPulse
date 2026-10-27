@@ -44,14 +44,14 @@ def _get_laps_df() -> pd.DataFrame:
 
 
 @router.get("/standings", response_model=StandingsResponse)
-def get_season_standings(
+async def get_season_standings(
     year: int = Query(default=2024, ge=2018, le=2026, description="Championship season year")
 ) -> StandingsResponse:
     """
     Fetch driver & constructor championship standings synced with Jolpica F1 API
     (with guaranteed offline fallback cache for reliable viva evaluation).
     """
-    return StandingsResponse(**fetch_jolpica_standings(year=year))
+    return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
 
 
 @router.get("/stints", response_model=StintsResponse)

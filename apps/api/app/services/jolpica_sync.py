@@ -3,16 +3,23 @@ ApexPulse Jolpica F1 Season & Standings Sync Service (REQ-01, AC-04)
 Owner: Aditya Jibrael (1MS24CI008)
 
 Provides live-synced driver and constructor standings from Jolpica F1 REST API
-with high-fidelity offline fallback cache for zero-crash viva evaluation.
+with concurrent non-blocking requests, in-memory TTL caching, and high-fidelity
+offline fallback cache for zero-crash viva evaluation.
 """
 
 from __future__ import annotations
 
+import asyncio
+import copy
 import logging
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Tuple
 import httpx
 
 logger = logging.getLogger("apexpulse.jolpica")
+
+STANDINGS_TTL_SECONDS = 300.0
+_STANDINGS_CACHE: Dict[int, Tuple[float, Dict[str, Any]]] = {}
 
 # High-fidelity offline fallback cache for 2024 Formula 1 Championship
 FALLBACK_STANDINGS_2024: Dict[str, Any] = {
@@ -47,18 +54,36 @@ FALLBACK_STANDINGS_2024: Dict[str, Any] = {
 }
 
 
-def fetch_jolpica_standings(year: int = 2024) -> Dict[str, Any]:
+def clear_jolpica_cache() -> None:
+    """Clear the in-memory standings TTL cache (used in tests)."""
+    _STANDINGS_CACHE.clear()
+
+
+async def fetch_jolpica_standings(
+    year: int = 2024,
+    ttl_seconds: float = STANDINGS_TTL_SECONDS,
+) -> Dict[str, Any]:
     """
-    Fetch live driver and constructor standings from Jolpica-F1 REST API.
+    Asynchronously fetch live driver and constructor standings concurrently from
+    Jolpica-F1 REST API with in-memory TTL caching.
     Falls back gracefully to pre-cached data on timeout or connection error.
     """
+    now = time.monotonic()
+    cached_entry = _STANDINGS_CACHE.get(year)
+    if cached_entry is not None:
+        expires_at, cached_payload = cached_entry
+        if now < expires_at:
+            return copy.deepcopy(cached_payload)
+
     driver_url = f"https://api.jolpica.com/ergast/f1/{year}/driverStandings.json"
     constructor_url = f"https://api.jolpica.com/ergast/f1/{year}/constructorStandings.json"
 
     try:
-        with httpx.Client(timeout=2.5) as client:
-            d_resp = client.get(driver_url)
-            c_resp = client.get(constructor_url)
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            d_resp, c_resp = await asyncio.gather(
+                client.get(driver_url),
+                client.get(constructor_url),
+            )
 
             if d_resp.status_code == 200 and c_resp.status_code == 200:
                 d_data = d_resp.json()
@@ -103,16 +128,20 @@ def fetch_jolpica_standings(year: int = 2024) -> Dict[str, Any]:
                         })
 
                 if drivers:
-                    return {
+                    live_payload: Dict[str, Any] = {
                         "year": year,
                         "source": "jolpica_live",
                         "drivers": drivers,
                         "constructors": constructors_list,
                     }
+                    _STANDINGS_CACHE[year] = (time.monotonic() + ttl_seconds, live_payload)
+                    return copy.deepcopy(live_payload)
     except Exception as exc:
-        logger.warning(f"Jolpica sync failed or timed out: {exc}. Using offline fallback cache.")
+        logger.warning("Jolpica sync failed or timed out: %s. Using offline fallback cache.", exc)
 
-    # Return cached fallback
-    fallback = dict(FALLBACK_STANDINGS_2024)
+    # Return cached fallback (keep source="offline_cache" accurate and cache briefly to avoid repeated slow timeouts)
+    fallback = copy.deepcopy(FALLBACK_STANDINGS_2024)
     fallback["year"] = year
-    return fallback
+    fallback["source"] = "offline_cache"
+    _STANDINGS_CACHE[year] = (time.monotonic() + min(60.0, ttl_seconds), fallback)
+    return copy.deepcopy(fallback)
