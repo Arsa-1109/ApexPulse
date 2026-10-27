@@ -10,11 +10,14 @@ Includes guaranteed offline deterministic fallback for high-stakes viva defense.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
 
@@ -24,7 +27,11 @@ class AiDiagnoseRequest(BaseModel):
     context: Dict[str, Any] = Field(default_factory=dict, description="Active route grounding state")
 
 
-def _generate_grounded_diagnosis(query: str, ctx: Dict[str, Any]) -> Dict[str, Any]:
+def _generate_grounded_diagnosis(
+    query: str,
+    ctx: Dict[str, Any],
+    fallback_reason: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Deterministic rule-based analytical race engineer engine that directly extracts
     and cites exact metrics from the user's active page state.
@@ -145,7 +152,8 @@ def _generate_grounded_diagnosis(query: str, ctx: Dict[str, Any]) -> Dict[str, A
     return {
         "response": response_text,
         "cited_metrics": cited_metrics,
-        "source": "deterministic_grounded_engine",
+        "source": "deterministic_fallback",
+        "fallback_reason": fallback_reason,
     }
 
 
@@ -157,6 +165,7 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> Dict[str, Any]:
     """
     # 1. Check if external Gemini API key is available
     api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    fallback_reason = "missing_api_key"
 
     if api_key:
         try:
@@ -181,10 +190,16 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> Dict[str, Any]:
                     "response": response.text.strip(),
                     "cited_metrics": payload.context,
                     "source": "gemini_llm",
+                    "fallback_reason": None,
                 }
-        except Exception:
-            # Seamless fallback to deterministic engine
-            pass
+            fallback_reason = "empty_gemini_response"
+        except Exception as exc:
+            logger.warning("Gemini API call failed; falling back to deterministic engine: %s", exc)
+            fallback_reason = f"{type(exc).__name__}: {exc}"
 
     # 2. High-performance deterministic grounded race engineering engine
-    return _generate_grounded_diagnosis(query=payload.query, ctx=payload.context)
+    return _generate_grounded_diagnosis(
+        query=payload.query,
+        ctx=payload.context,
+        fallback_reason=fallback_reason,
+    )
