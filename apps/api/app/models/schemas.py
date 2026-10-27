@@ -3,6 +3,7 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID, uuid4
 from enum import Enum
 import json
+from pydantic import BaseModel, Field as PydanticField
 from sqlmodel import SQLModel, Field, Relationship
 
 
@@ -131,7 +132,94 @@ class TelemetryBookmarkCreate(TelemetryBookmarkBase):
     pass
 
 
+class TelemetryBookmarkUpdate(SQLModel):
+    session_id: Optional[str] = None
+    driver1: Optional[str] = None
+    driver2: Optional[str] = None
+    corner_or_sector: Optional[str] = None
+    notes: Optional[str] = None
+
+
 class TelemetryBookmarkRead(TelemetryBookmarkBase):
     id: UUID
     user_id: UUID
     created_at: datetime
+
+
+# ==========================================
+# Analytics Standings & Stints Models (Pydantic V2)
+# ==========================================
+class DriverStanding(BaseModel):
+    position: int
+    code: str
+    name: str
+    nationality: str
+    team: str
+    points: float
+    wins: int
+
+
+class ConstructorStanding(BaseModel):
+    position: int
+    name: str
+    points: float
+    wins: int
+
+
+class StandingsResponse(BaseModel):
+    year: int
+    source: str
+    drivers: List[DriverStanding]
+    constructors: List[ConstructorStanding]
+
+
+class StintsFilterState(BaseModel):
+    year: Optional[int] = None
+    grand_prix: Optional[str] = None
+    driver: Optional[str] = None
+    compound: Optional[str] = None
+    stint_number: Optional[int] = None
+
+
+class StintsKpiSummary(BaseModel):
+    lap_count: int
+    mean_lap_time: float
+    fastest_lap: float
+    deg_slope_sec_per_lap: float
+    pit_loss_sec: float
+
+
+class FilteredStintItem(BaseModel):
+    session_key: str
+    grand_prix: str
+    year: int
+    driver: str
+    stint_number: int
+    compound: str
+    lap_count: int
+    start_lap: int
+    end_lap: int
+    mean_lap_time: float
+    fastest_lap: float
+    deg_slope_sec_per_lap: float
+
+
+class StintsResponse(BaseModel):
+    filters: StintsFilterState
+    kpis: StintsKpiSummary
+    stints: List[FilteredStintItem]
+
+
+# ==========================================
+# ApexAI Grounded Diagnose Models (Pydantic V2)
+# ==========================================
+class AiDiagnoseRequest(BaseModel):
+    query: str = PydanticField(description="User question or prompt chip")
+    context: Dict[str, Any] = PydanticField(default_factory=dict, description="Active route grounding state")
+
+
+class AiDiagnoseResponse(BaseModel):
+    response: str
+    cited_metrics: Dict[str, Any]
+    source: str
+    fallback_reason: Optional[str] = None

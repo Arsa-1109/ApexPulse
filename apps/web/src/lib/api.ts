@@ -44,6 +44,18 @@ export interface RaceStrategyCreatePayload {
   notes?: string;
 }
 
+export interface RaceStrategyUpdatePayload {
+  name?: string;
+  driver?: string;
+  grand_prix?: string;
+  year?: number;
+  planned_stops?: number;
+  stints_config?: string;
+  predicted_race_time?: number;
+  projected_delta_s?: number;
+  tyre_deg_notes?: string;
+}
+
 export interface RaceStrategyRead extends RaceStrategyCreatePayload {
   id: string;
   user_id: string;
@@ -209,6 +221,22 @@ export interface StandingsResponse {
   constructors: ConstructorStanding[];
 }
 
+export interface StintsFilterState {
+  year?: number | null;
+  grand_prix?: string | null;
+  driver?: string | null;
+  compound?: string | null;
+  stint_number?: number | null;
+}
+
+export interface StintsKpiSummary {
+  lap_count: number;
+  mean_lap_time: number;
+  fastest_lap: number;
+  deg_slope_sec_per_lap: number;
+  pit_loss_sec: number;
+}
+
 export interface FilteredStintItem {
   session_key: string;
   grand_prix: string;
@@ -225,20 +253,8 @@ export interface FilteredStintItem {
 }
 
 export interface StintsResponse {
-  filters: {
-    year?: number | null;
-    grand_prix?: string | null;
-    driver?: string | null;
-    compound?: string | null;
-    stint_number?: number | null;
-  };
-  kpis: {
-    lap_count: number;
-    mean_lap_time: number;
-    fastest_lap: number;
-    deg_slope_sec_per_lap: number;
-    pit_loss_sec: number;
-  };
+  filters: StintsFilterState;
+  kpis: StintsKpiSummary;
   stints: FilteredStintItem[];
 }
 
@@ -247,13 +263,33 @@ export interface TelemetryBookmarkCreatePayload {
   driver1: string;
   driver2: string;
   corner_or_sector: string;
-  notes?: string;
+  notes?: string | null;
+}
+
+export interface TelemetryBookmarkUpdatePayload {
+  session_id?: string | null;
+  driver1?: string | null;
+  driver2?: string | null;
+  corner_or_sector?: string | null;
+  notes?: string | null;
 }
 
 export interface TelemetryBookmarkRead extends TelemetryBookmarkCreatePayload {
   id: string;
   user_id: string;
   created_at: string;
+}
+
+export interface AiDiagnoseRequest {
+  query: string;
+  context: Record<string, unknown>;
+}
+
+export interface AiDiagnoseResponse {
+  response: string;
+  cited_metrics: Record<string, unknown>;
+  source: string;
+  fallback_reason?: string | null;
 }
 
 const API_BASE_URL =
@@ -294,6 +330,16 @@ async function requestJson<T>(
         status: res.status,
         data: null,
         error: errorDetail,
+        measured_roundtrip_ms: elapsed,
+      };
+    }
+
+    if (res.status === 204) {
+      return {
+        ok: true,
+        status: res.status,
+        data: null,
+        error: null,
         measured_roundtrip_ms: elapsed,
       };
     }
@@ -361,10 +407,23 @@ export const apexApi = {
   },
 
   /**
+   * Update an existing counterfactual race strategy record
+   */
+  async updateStrategy(
+    strategyId: string,
+    payload: RaceStrategyUpdatePayload
+  ): Promise<ApiResult<RaceStrategyRead>> {
+    return requestJson<RaceStrategyRead>(`/api/v1/strategies/${encodeURIComponent(strategyId)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /**
    * Delete a saved strategy record
    */
   async deleteStrategy(strategyId: string): Promise<ApiResult<null>> {
-    return requestJson<null>(`/api/v1/strategies/${strategyId}`, {
+    return requestJson<null>(`/api/v1/strategies/${encodeURIComponent(strategyId)}`, {
       method: "DELETE",
     });
   },
@@ -411,11 +470,8 @@ export const apexApi = {
   /**
    * Request context-grounded strategic diagnosis from ApexAI (REQ-06)
    */
-  async diagnoseAI(payload: {
-    query: string;
-    context: Record<string, unknown>;
-  }): Promise<ApiResult<{ response: string; cited_metrics: Record<string, unknown> }>> {
-    return requestJson<{ response: string; cited_metrics: Record<string, unknown> }>(
+  async diagnoseAI(payload: AiDiagnoseRequest): Promise<ApiResult<AiDiagnoseResponse>> {
+    return requestJson<AiDiagnoseResponse>(
       "/api/v1/ai/diagnose",
       {
         method: "POST",
@@ -425,15 +481,10 @@ export const apexApi = {
   },
 
   /**
-   * Explicit Offline Fallback Telemetry Cache
-   * Used when FastAPI backend is disconnected to guarantee zero demo crashes
-   */
-
-  /**
    * Fetch live driver & constructor standings (REQ-01)
    */
   async getStandings(year = 2024): Promise<ApiResult<StandingsResponse>> {
-    return requestJson<StandingsResponse>(/api/v1/analytics/standings?year=);
+    return requestJson<StandingsResponse>(`/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`);
   },
 
   /**
@@ -452,15 +503,15 @@ export const apexApi = {
     if (params.driver && params.driver !== 'All') query.set('driver', params.driver);
     if (params.compound && params.compound !== 'All') query.set('compound', params.compound);
     if (params.stint_number) query.set('stint', String(params.stint_number));
-    return requestJson<StintsResponse>(/api/v1/analytics/stints?);
+    return requestJson<StintsResponse>(`/api/v1/analytics/stints?${query.toString()}`);
   },
 
   /**
    * List saved telemetry corner bookmarks (REQ-05)
    */
   async listBookmarks(sessionId?: string): Promise<ApiResult<TelemetryBookmarkRead[]>> {
-    const query = sessionId ? ?session_id= : '';
-    return requestJson<TelemetryBookmarkRead[]>(/api/v1/bookmarks/);
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    return requestJson<TelemetryBookmarkRead[]>(`/api/v1/bookmarks/${query}`);
   },
 
   /**
@@ -471,8 +522,21 @@ export const apexApi = {
     payload: TelemetryBookmarkCreatePayload
   ): Promise<ApiResult<TelemetryBookmarkRead>> {
     const query = new URLSearchParams({ user_id: userId }).toString();
-    return requestJson<TelemetryBookmarkRead>(/api/v1/bookmarks/?, {
+    return requestJson<TelemetryBookmarkRead>(`/api/v1/bookmarks/?${query}`, {
       method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  /**
+   * Update a saved telemetry corner bookmark (REQ-05)
+   */
+  async updateBookmark(
+    bookmarkId: string,
+    payload: TelemetryBookmarkUpdatePayload
+  ): Promise<ApiResult<TelemetryBookmarkRead>> {
+    return requestJson<TelemetryBookmarkRead>(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, {
+      method: 'PUT',
       body: JSON.stringify(payload),
     });
   },
@@ -481,11 +545,15 @@ export const apexApi = {
    * Delete a saved telemetry corner bookmark (REQ-05)
    */
   async deleteBookmark(bookmarkId: string): Promise<ApiResult<null>> {
-    return requestJson<null>(/api/v1/bookmarks/, {
+    return requestJson<null>(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, {
       method: 'DELETE',
     });
   },
 
+  /**
+   * Explicit Offline Fallback Telemetry Cache
+   * Used when FastAPI backend is disconnected to guarantee zero demo crashes
+   */
   getCachedFallbackTelemetry() {
     return {
       status: "OFFLINE — CACHED AUS GP",

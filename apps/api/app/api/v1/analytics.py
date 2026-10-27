@@ -15,6 +15,13 @@ import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Query
 
+from app.models.schemas import (
+    FilteredStintItem,
+    StandingsResponse,
+    StintsFilterState,
+    StintsKpiSummary,
+    StintsResponse,
+)
 from app.services.jolpica_sync import fetch_jolpica_standings
 from scripts.build_dataset import CIRCUIT_SPECS
 
@@ -36,18 +43,18 @@ def _get_laps_df() -> pd.DataFrame:
     return _LAPS_CACHE_DF
 
 
-@router.get("/standings")
-def get_season_standings(
+@router.get("/standings", response_model=StandingsResponse)
+async def get_season_standings(
     year: int = Query(default=2024, ge=2018, le=2026, description="Championship season year")
-) -> Dict[str, Any]:
+) -> StandingsResponse:
     """
     Fetch driver & constructor championship standings synced with Jolpica F1 API
     (with guaranteed offline fallback cache for reliable viva evaluation).
     """
-    return fetch_jolpica_standings(year=year)
+    return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
 
 
-@router.get("/stints")
+@router.get("/stints", response_model=StintsResponse)
 def get_filtered_stints(
     year: Optional[int] = Query(default=None, description="Season year (e.g. 2024)"),
     gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Monza)"),
@@ -56,30 +63,35 @@ def get_filtered_stints(
     compound: Optional[str] = Query(default=None, description="Tyre compound (SOFT, MEDIUM, HARD)"),
     stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
     stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
-) -> Dict[str, Any]:
+) -> StintsResponse:
     """
     Multi-dimensional filter querying green-flag stint telemetry from laps.parquet.
     Computes instant KPI aggregates: mean_lap_time, deg_slope_sec_per_lap, pit_loss_sec, lap_count.
     """
     df = _get_laps_df()
-    if df.empty:
-        return {
-            "filters": {"year": year, "gp": gp or grand_prix, "driver": driver, "compound": compound},
-            "kpis": {
-                "lap_count": 0,
-                "mean_lap_time": 0.0,
-                "fastest_lap": 0.0,
-                "deg_slope_sec_per_lap": 0.0,
-                "pit_loss_sec": 24.2,
-            },
-            "stints": [],
-        }
-
-    filtered = df.copy()
-
-    # Normalize parameters
     target_gp = gp or grand_prix
     target_stint = stint if stint is not None else stint_number
+
+    if df.empty:
+        return StintsResponse(
+            filters=StintsFilterState(
+                year=year,
+                grand_prix=target_gp,
+                driver=driver,
+                compound=compound,
+                stint_number=target_stint,
+            ),
+            kpis=StintsKpiSummary(
+                lap_count=0,
+                mean_lap_time=0.0,
+                fastest_lap=0.0,
+                deg_slope_sec_per_lap=0.0,
+                pit_loss_sec=24.2,
+            ),
+            stints=[],
+        )
+
+    filtered = df.copy()
 
     if year is not None:
         filtered = filtered[filtered["year"] == year]
@@ -107,23 +119,23 @@ def get_filtered_stints(
         pit_loss_sec = 24.2
 
     if lap_count == 0:
-        return {
-            "filters": {
-                "year": year,
-                "grand_prix": target_gp,
-                "driver": driver,
-                "compound": compound,
-                "stint_number": target_stint,
-            },
-            "kpis": {
-                "lap_count": 0,
-                "mean_lap_time": 0.0,
-                "fastest_lap": 0.0,
-                "deg_slope_sec_per_lap": 0.0,
-                "pit_loss_sec": pit_loss_sec,
-            },
-            "stints": [],
-        }
+        return StintsResponse(
+            filters=StintsFilterState(
+                year=year,
+                grand_prix=target_gp,
+                driver=driver,
+                compound=compound,
+                stint_number=target_stint,
+            ),
+            kpis=StintsKpiSummary(
+                lap_count=0,
+                mean_lap_time=0.0,
+                fastest_lap=0.0,
+                deg_slope_sec_per_lap=0.0,
+                pit_loss_sec=pit_loss_sec,
+            ),
+            stints=[],
+        )
 
     mean_lap_time = round(float(filtered["lap_time_s"].mean()), 3)
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
@@ -138,7 +150,7 @@ def get_filtered_stints(
         deg_slope = 0.035
 
     # Group into stint summary rows
-    stint_groups: List[Dict[str, Any]] = []
+    stint_groups: List[FilteredStintItem] = []
     group_cols = ["session_key", "grand_prix", "year", "driver", "stint_number", "compound"]
     for keys, grp in filtered.groupby(group_cols):
         session_k, gp_name, yr, drv, st_no, comp = keys
@@ -150,38 +162,40 @@ def get_filtered_stints(
         else:
             st_deg = deg_slope
 
-        stint_groups.append({
-            "session_key": str(session_k),
-            "grand_prix": str(gp_name),
-            "year": int(yr),
-            "driver": str(drv),
-            "stint_number": int(st_no),
-            "compound": str(comp),
-            "lap_count": int(len(grp)),
-            "start_lap": int(grp["lap_number"].min()),
-            "end_lap": int(grp["lap_number"].max()),
-            "mean_lap_time": round(float(grp["lap_time_s"].mean()), 3),
-            "fastest_lap": round(float(grp["lap_time_s"].min()), 3),
-            "deg_slope_sec_per_lap": st_deg,
-        })
+        stint_groups.append(
+            FilteredStintItem(
+                session_key=str(session_k),
+                grand_prix=str(gp_name),
+                year=int(yr),
+                driver=str(drv),
+                stint_number=int(st_no),
+                compound=str(comp),
+                lap_count=int(len(grp)),
+                start_lap=int(grp["lap_number"].min()),
+                end_lap=int(grp["lap_number"].max()),
+                mean_lap_time=round(float(grp["lap_time_s"].mean()), 3),
+                fastest_lap=round(float(grp["lap_time_s"].min()), 3),
+                deg_slope_sec_per_lap=st_deg,
+            )
+        )
 
     # Sort stints chronologically by driver and stint_number
-    stint_groups.sort(key=lambda s: (s["driver"], s["stint_number"]))
+    stint_groups.sort(key=lambda s: (s.driver, s.stint_number))
 
-    return {
-        "filters": {
-            "year": year,
-            "grand_prix": target_gp,
-            "driver": driver,
-            "compound": compound,
-            "stint_number": target_stint,
-        },
-        "kpis": {
-            "lap_count": lap_count,
-            "mean_lap_time": mean_lap_time,
-            "fastest_lap": fastest_lap,
-            "deg_slope_sec_per_lap": deg_slope,
-            "pit_loss_sec": pit_loss_sec,
-        },
-        "stints": stint_groups,
-    }
+    return StintsResponse(
+        filters=StintsFilterState(
+            year=year,
+            grand_prix=target_gp,
+            driver=driver,
+            compound=compound,
+            stint_number=target_stint,
+        ),
+        kpis=StintsKpiSummary(
+            lap_count=lap_count,
+            mean_lap_time=mean_lap_time,
+            fastest_lap=fastest_lap,
+            deg_slope_sec_per_lap=deg_slope,
+            pit_loss_sec=pit_loss_sec,
+        ),
+        stints=stint_groups,
+    )

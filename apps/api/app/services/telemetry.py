@@ -19,23 +19,26 @@ from typing import Any, Dict, Optional
 import numpy as np
 import pandas as pd
 
-try:
-    import fastf1
-except ImportError:
-    fastf1 = None  # type: ignore
-
 from app.core.config import settings
 from scripts.build_dataset import build_all
-
-# Configure FastF1 cache directory if fastf1 is installed
-os.makedirs(settings.FASTF1_CACHE_DIR, exist_ok=True)
-if fastf1 is not None:
-    fastf1.Cache.enable_cache(settings.FASTF1_CACHE_DIR)
 
 API_ROOT = Path(__file__).resolve().parents[2]
 TELEMETRY_CACHE_PATH = API_ROOT / "data" / "telemetry_cache.parquet"
 
 _TELEMETRY_CACHE_DF: Optional[pd.DataFrame] = None
+_FASTF1_MODULE: Optional[Any] = None
+
+
+def _get_fastf1() -> Any:
+    """Lazy-import and configure FastF1 only when live uncached fallback is needed."""
+    global _FASTF1_MODULE
+    if _FASTF1_MODULE is None:
+        import fastf1  # type: ignore
+
+        os.makedirs(settings.FASTF1_CACHE_DIR, exist_ok=True)
+        fastf1.Cache.enable_cache(settings.FASTF1_CACHE_DIR)
+        _FASTF1_MODULE = fastf1
+    return _FASTF1_MODULE
 
 
 def _get_cached_telemetry_df() -> pd.DataFrame:
@@ -199,6 +202,7 @@ def get_dual_driver_comparison(
         pass
 
     try:
+        fastf1 = _get_fastf1()
         session = fastf1.get_session(year, grand_prix, session_type)
         session.load(telemetry=True, laps=True, weather=False)
 

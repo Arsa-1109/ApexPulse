@@ -152,7 +152,15 @@ This gives you a direct `https://*.loca.lt` URL.
 
 ---
 
-## 6. Git Commit & Push Summary
+## 6. Security & Demo-Only Persistence Boundary
+
+> [!NOTE]
+> **Unauthenticated Demo-Only CRUD Routes (`/api/v1/strategies` and `/api/v1/bookmarks`):**
+> To allow friction-free live evaluation by faculty and examiners without login prompts or token setup during the 60-second viva walkthrough, the `/api/v1/strategies` and `/api/v1/bookmarks` endpoints intentionally have **no authentication** and are **demo-only**. Symbolic strategist identifiers (e.g., `student_1ms24ci024`, `student_1ms24ci008`) are resolved deterministically to demo records in SQLite (`apexpulse.db`). Do not expose these endpoints to untrusted public multi-tenant write workloads without adding authentication middleware and rate limiting.
+
+---
+
+## 7. Git Commit & Push Summary
 
 All deployment configuration files have been prepared:
 - `apps/api/app/core/config.py` — Dynamic CORS parser (handles comma-separated domains and `*.vercel.app` regex).
