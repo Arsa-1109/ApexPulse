@@ -223,9 +223,10 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
 
     if api_key:
         try:
-            import google.generativeai as genai  # type: ignore
-            genai.configure(api_key=api_key)
-            model = genai.GenerativeModel("gemini-1.5-flash")
+            from google import genai
+            from google.genai import types
+
+            client = genai.Client(api_key=api_key)
 
             system_instruction = (
                 "You are ApexAI, an expert Formula 1 race strategist and telemetry engineer. "
@@ -234,11 +235,17 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
                 "from the provided context. Keep explanations concise, professional, and grounded in physics."
             )
             prompt = (
-                f"{system_instruction}\n\n"
                 f"ACTIVE STATE JSON:\n{payload.context}\n\n"
                 f"USER QUESTION: {payload.query}"
             )
-            response = model.generate_content(prompt)
+            response = client.models.generate_content(
+                model="gemini-2.5-flash",
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=system_instruction,
+                    temperature=0.2,
+                ),
+            )
             if response and response.text:
                 return AiDiagnoseResponse(
                     response=response.text.strip(),

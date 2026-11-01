@@ -3,14 +3,14 @@ ApexPulse Analytics Router (REQ-01, AC-04)
 Owner: Aditya Jibrael (1MS24CI008)
 
 Provides:
-- GET /api/v1/analytics/standings: Live Jolpica-synced driver/constructor standings (with offline fallback cache)
+- GET /api/v1/analytics/standings: Live Jolpica-synced driver/constructor standings (2023-2026)
 - GET /api/v1/analytics/stints: Multi-filter stint analytics querying pre-materialized laps.parquet (< 150ms)
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Query
@@ -45,18 +45,18 @@ def _get_laps_df() -> pd.DataFrame:
 
 @router.get("/standings", response_model=StandingsResponse)
 async def get_season_standings(
-    year: int = Query(default=2024, ge=2018, le=2026, description="Championship season year")
+    year: int = Query(default=2026, ge=2018, le=2026, description="Championship season year")
 ) -> StandingsResponse:
     """
     Fetch driver & constructor championship standings synced with Jolpica F1 API
-    (with guaranteed offline fallback cache for reliable viva evaluation).
+    across 2023, 2024, 2025, and 2026 seasons.
     """
     return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
 
 
 @router.get("/stints", response_model=StintsResponse)
 def get_filtered_stints(
-    year: Optional[int] = Query(default=None, description="Season year (e.g. 2024)"),
+    year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),
     gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Monza)"),
     grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
     driver: Optional[str] = Query(default=None, description="3-letter driver code (e.g. PIA, LEC)"),
@@ -66,7 +66,8 @@ def get_filtered_stints(
 ) -> StintsResponse:
     """
     Multi-dimensional filter querying green-flag stint telemetry from laps.parquet.
-    Computes instant KPI aggregates: mean_lap_time, deg_slope_sec_per_lap, pit_loss_sec, lap_count.
+    Computes instant KPI aggregates: mean_lap_time, fuel-corrected deg_slope_sec_per_lap,
+    pit_loss_sec, and lap_count across all 24 circuits.
     """
     df = _get_laps_df()
     target_gp = gp or grand_prix
@@ -110,13 +111,12 @@ def get_filtered_stints(
 
     lap_count = int(len(filtered))
 
-    # Circuit pit-lane loss calculation
     if target_gp and target_gp in CIRCUIT_SPECS:
         pit_loss_sec = float(CIRCUIT_SPECS[target_gp]["pit_loss_s"])
     elif not filtered.empty:
-        pit_loss_sec = float(filtered["pit_loss_s"].iloc[0]) if "pit_loss_s" in filtered.columns else 24.2
+        pit_loss_sec = round(float(filtered["pit_loss_s"].mean()), 1) if "pit_loss_s" in filtered.columns else 22.1
     else:
-        pit_loss_sec = 24.2
+        pit_loss_sec = 22.1
 
     if lap_count == 0:
         return StintsResponse(
@@ -140,25 +140,24 @@ def get_filtered_stints(
     mean_lap_time = round(float(filtered["lap_time_s"].mean()), 3)
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
 
-    # Estimate degradation slope (seconds per lap of tyre age)
+    target_col = "pace_residual_s" if "pace_residual_s" in filtered.columns else "lap_time_s"
     x = filtered["tyre_life"].to_numpy(dtype=np.float64)
-    y = filtered["lap_time_s"].to_numpy(dtype=np.float64)
+    y = filtered[target_col].to_numpy(dtype=np.float64)
     if len(x) >= 3 and np.std(x) > 0:
         slope, _ = np.polyfit(x, y, 1)
-        deg_slope = round(float(max(0.0, slope)), 4)
+        deg_slope = round(float(max(0.008, slope)), 4)
     else:
         deg_slope = 0.035
 
-    # Group into stint summary rows
     stint_groups: List[FilteredStintItem] = []
     group_cols = ["session_key", "grand_prix", "year", "driver", "stint_number", "compound"]
     for keys, grp in filtered.groupby(group_cols):
         session_k, gp_name, yr, drv, st_no, comp = keys
         grp_x = grp["tyre_life"].to_numpy(dtype=np.float64)
-        grp_y = grp["lap_time_s"].to_numpy(dtype=np.float64)
+        grp_y = grp[target_col].to_numpy(dtype=np.float64)
         if len(grp_x) >= 3 and np.std(grp_x) > 0:
             st_slope, _ = np.polyfit(grp_x, grp_y, 1)
-            st_deg = round(float(max(0.0, st_slope)), 4)
+            st_deg = round(float(max(0.008, st_slope)), 4)
         else:
             st_deg = deg_slope
 
@@ -179,8 +178,7 @@ def get_filtered_stints(
             )
         )
 
-    # Sort stints chronologically by driver and stint_number
-    stint_groups.sort(key=lambda s: (s.driver, s.stint_number))
+    stint_groups.sort(key=lambda s: (s.driver, s.grand_prix, s.stint_number))
 
     return StintsResponse(
         filters=StintsFilterState(
@@ -197,5 +195,5 @@ def get_filtered_stints(
             deg_slope_sec_per_lap=deg_slope,
             pit_loss_sec=pit_loss_sec,
         ),
-        stints=stint_groups,
+        stints=stint_groups[:150],
     )

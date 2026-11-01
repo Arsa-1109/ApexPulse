@@ -3,16 +3,19 @@ ApexPulse Jolpica F1 Season & Standings Sync Service (REQ-01, AC-04)
 Owner: Aditya Jibrael (1MS24CI008)
 
 Provides live-synced driver and constructor standings from Jolpica F1 REST API
-with concurrent non-blocking requests, in-memory TTL caching, and high-fidelity
-offline fallback cache for zero-crash viva evaluation.
+(https://api.jolpi.ca/ergast/f1/) across 2023, 2024, 2025, and 2026 seasons
+with concurrent non-blocking requests, in-memory TTL caching, and multi-season
+snapshot fallback.
 """
 
 from __future__ import annotations
 
 import asyncio
 import copy
+import json
 import logging
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Tuple
 import httpx
 
@@ -21,37 +24,56 @@ logger = logging.getLogger("apexpulse.jolpica")
 STANDINGS_TTL_SECONDS = 300.0
 _STANDINGS_CACHE: Dict[int, Tuple[float, Dict[str, Any]]] = {}
 
-# High-fidelity offline fallback cache for 2024 Formula 1 Championship
+API_ROOT = Path(__file__).resolve().parents[2]
+SNAPSHOT_PATH = API_ROOT / "data" / "jolpica_standings_snapshot.json"
+
 FALLBACK_STANDINGS_2024: Dict[str, Any] = {
     "year": 2024,
     "source": "offline_cache",
     "drivers": [
-        {"position": 1, "code": "VER", "name": "Max Verstappen", "nationality": "Dutch", "team": "Red Bull Racing", "points": 437.0, "wins": 9},
-        {"position": 2, "code": "NOR", "name": "Lando Norris", "nationality": "British", "team": "McLaren", "points": 374.0, "wins": 3},
+        {"position": 1, "code": "VER", "name": "Max Verstappen", "nationality": "Dutch", "team": "Red Bull", "points": 437.0, "wins": 9},
+        {"position": 2, "code": "NOR", "name": "Lando Norris", "nationality": "British", "team": "McLaren", "points": 374.0, "wins": 4},
         {"position": 3, "code": "LEC", "name": "Charles Leclerc", "nationality": "Monegasque", "team": "Ferrari", "points": 356.0, "wins": 3},
         {"position": 4, "code": "PIA", "name": "Oscar Piastri", "nationality": "Australian", "team": "McLaren", "points": 292.0, "wins": 2},
         {"position": 5, "code": "SAI", "name": "Carlos Sainz", "nationality": "Spanish", "team": "Ferrari", "points": 290.0, "wins": 2},
         {"position": 6, "code": "RUS", "name": "George Russell", "nationality": "British", "team": "Mercedes", "points": 245.0, "wins": 2},
         {"position": 7, "code": "HAM", "name": "Lewis Hamilton", "nationality": "British", "team": "Mercedes", "points": 223.0, "wins": 2},
-        {"position": 8, "code": "PER", "name": "Sergio Perez", "nationality": "Mexican", "team": "Red Bull Racing", "points": 152.0, "wins": 0},
+        {"position": 8, "code": "PER", "name": "Sergio Perez", "nationality": "Mexican", "team": "Red Bull", "points": 152.0, "wins": 0},
         {"position": 9, "code": "ALO", "name": "Fernando Alonso", "nationality": "Spanish", "team": "Aston Martin", "points": 70.0, "wins": 0},
-        {"position": 10, "code": "HUL", "name": "Nico Hulkenberg", "nationality": "German", "team": "Haas", "points": 41.0, "wins": 0},
-        {"position": 11, "code": "TSU", "name": "Yuki Tsunoda", "nationality": "Japanese", "team": "RB", "points": 30.0, "wins": 0},
-        {"position": 12, "code": "GAS", "name": "Pierre Gasly", "nationality": "French", "team": "Alpine", "points": 26.0, "wins": 0},
+        {"position": 10, "code": "GAS", "name": "Pierre Gasly", "nationality": "French", "team": "Alpine", "points": 42.0, "wins": 0},
+        {"position": 11, "code": "HUL", "name": "Nico Hulkenberg", "nationality": "German", "team": "Haas F1 Team", "points": 41.0, "wins": 0},
+        {"position": 12, "code": "TSU", "name": "Yuki Tsunoda", "nationality": "Japanese", "team": "RB F1 Team", "points": 30.0, "wins": 0},
     ],
     "constructors": [
-        {"position": 1, "name": "McLaren", "points": 666.0, "wins": 5},
+        {"position": 1, "name": "McLaren", "points": 666.0, "wins": 6},
         {"position": 2, "name": "Ferrari", "points": 652.0, "wins": 5},
-        {"position": 3, "name": "Red Bull Racing", "points": 589.0, "wins": 9},
+        {"position": 3, "name": "Red Bull", "points": 589.0, "wins": 9},
         {"position": 4, "name": "Mercedes", "points": 468.0, "wins": 4},
         {"position": 5, "name": "Aston Martin", "points": 94.0, "wins": 0},
-        {"position": 6, "name": "Alpine", "points": 59.0, "wins": 0},
-        {"position": 7, "name": "Haas", "points": 58.0, "wins": 0},
-        {"position": 8, "name": "RB", "points": 46.0, "wins": 0},
+        {"position": 6, "name": "Alpine F1 Team", "points": 65.0, "wins": 0},
+        {"position": 7, "name": "Haas F1 Team", "points": 58.0, "wins": 0},
+        {"position": 8, "name": "RB F1 Team", "points": 46.0, "wins": 0},
         {"position": 9, "name": "Williams", "points": 17.0, "wins": 0},
-        {"position": 10, "name": "Kick Sauber", "points": 4.0, "wins": 0},
+        {"position": 10, "name": "Sauber", "points": 4.0, "wins": 0},
     ],
 }
+
+
+def _load_snapshot_for_year(year: int) -> Dict[str, Any]:
+    if SNAPSHOT_PATH.exists():
+        try:
+            snap = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+            entry = snap.get(str(year)) or snap.get("2026") or snap.get("2025")
+            if entry:
+                out = copy.deepcopy(entry)
+                out["year"] = year
+                return out
+        except Exception:
+            pass
+    fallback = copy.deepcopy(FALLBACK_STANDINGS_2024)
+    fallback["year"] = year
+    fallback["source"] = "offline_cache"
+    return fallback
 
 
 def clear_jolpica_cache() -> None:
@@ -60,13 +82,12 @@ def clear_jolpica_cache() -> None:
 
 
 async def fetch_jolpica_standings(
-    year: int = 2024,
+    year: int = 2026,
     ttl_seconds: float = STANDINGS_TTL_SECONDS,
 ) -> Dict[str, Any]:
     """
     Asynchronously fetch live driver and constructor standings concurrently from
-    Jolpica-F1 REST API with in-memory TTL caching.
-    Falls back gracefully to pre-cached data on timeout or connection error.
+    Jolpica-F1 REST API (https://api.jolpi.ca/ergast/f1/) with in-memory TTL caching.
     """
     now = time.monotonic()
     cached_entry = _STANDINGS_CACHE.get(year)
@@ -75,11 +96,11 @@ async def fetch_jolpica_standings(
         if now < expires_at:
             return copy.deepcopy(cached_payload)
 
-    driver_url = f"https://api.jolpica.com/ergast/f1/{year}/driverStandings.json"
-    constructor_url = f"https://api.jolpica.com/ergast/f1/{year}/constructorStandings.json"
+    driver_url = f"https://api.jolpi.ca/ergast/f1/{year}/driverStandings.json"
+    constructor_url = f"https://api.jolpi.ca/ergast/f1/{year}/constructorStandings.json"
 
     try:
-        async with httpx.AsyncClient(timeout=2.5) as client:
+        async with httpx.AsyncClient(timeout=3.5) as client:
             d_resp, c_resp = await asyncio.gather(
                 client.get(driver_url),
                 client.get(constructor_url),
@@ -102,12 +123,14 @@ async def fetch_jolpica_standings(
 
                 drivers: List[Dict[str, Any]] = []
                 if raw_driver_lists:
-                    for d_entry in raw_driver_lists[0].get("DriverStandings", []):
+                    for idx, d_entry in enumerate(raw_driver_lists[0].get("DriverStandings", []), start=1):
                         driver_info = d_entry.get("Driver", {})
                         constructors = d_entry.get("Constructors", [{}])
                         team_name = constructors[0].get("name", "Unknown") if constructors else "Unknown"
+                        pos_raw = d_entry.get("position")
+                        pos = int(pos_raw) if pos_raw and str(pos_raw).isdigit() else idx
                         drivers.append({
-                            "position": int(d_entry.get("position", 0)),
+                            "position": pos,
                             "code": driver_info.get("code") or driver_info.get("driverId", "")[:3].upper(),
                             "name": f"{driver_info.get('givenName', '')} {driver_info.get('familyName', '')}".strip(),
                             "nationality": driver_info.get("nationality", ""),
@@ -118,10 +141,12 @@ async def fetch_jolpica_standings(
 
                 constructors_list: List[Dict[str, Any]] = []
                 if raw_constructor_lists:
-                    for c_entry in raw_constructor_lists[0].get("ConstructorStandings", []):
+                    for idx, c_entry in enumerate(raw_constructor_lists[0].get("ConstructorStandings", []), start=1):
                         cons_info = c_entry.get("Constructor", {})
+                        pos_raw = c_entry.get("position")
+                        pos = int(pos_raw) if pos_raw and str(pos_raw).isdigit() else idx
                         constructors_list.append({
-                            "position": int(c_entry.get("position", 0)),
+                            "position": pos,
                             "name": cons_info.get("name", ""),
                             "points": float(c_entry.get("points", 0.0)),
                             "wins": int(c_entry.get("wins", 0)),
@@ -137,11 +162,9 @@ async def fetch_jolpica_standings(
                     _STANDINGS_CACHE[year] = (time.monotonic() + ttl_seconds, live_payload)
                     return copy.deepcopy(live_payload)
     except Exception as exc:
-        logger.warning("Jolpica sync failed or timed out: %s. Using offline fallback cache.", exc)
+        logger.warning("Jolpica live sync failed or timed out for %s: %s", year, exc)
 
-    # Return cached fallback (keep source="offline_cache" accurate and cache briefly to avoid repeated slow timeouts)
-    fallback = copy.deepcopy(FALLBACK_STANDINGS_2024)
-    fallback["year"] = year
+    fallback = _load_snapshot_for_year(year)
     fallback["source"] = "offline_cache"
     _STANDINGS_CACHE[year] = (time.monotonic() + min(60.0, ttl_seconds), fallback)
     return copy.deepcopy(fallback)
