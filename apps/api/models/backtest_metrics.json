@@ -2,7 +2,7 @@
   "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
   "model_version": "lgbm_pace_v1",
   "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
-  "total_corpus_laps": 12276,
+  "total_corpus_laps": 65134,
   "gamma_fuel_sec_per_lap": 0.033,
   "feature_columns": [
     "circuit_idx",
@@ -25,11 +25,11 @@
     "traffic_flag": 1
   },
   "aggregate_held_out_metrics": {
-    "single_lap_mae_s": 0.1354,
-    "baseline_ols_mae_s": 0.2834,
-    "baseline_naive_mae_s": 0.2692,
-    "mae_reduction_vs_ols_pct": 52.21,
-    "p10_p90_empirical_coverage_pct": 79.55,
+    "single_lap_mae_s": 0.1344,
+    "baseline_ols_mae_s": 0.2851,
+    "baseline_naive_mae_s": 0.3126,
+    "mae_reduction_vs_ols_pct": 52.86,
+    "p10_p90_empirical_coverage_pct": 79.17,
     "beats_ols_baseline": true,
     "meets_mae_gate_lt_050s": true,
     "meets_coverage_gate_70_to_90pct": true
@@ -39,106 +39,186 @@
       "session_key": "2024_Monza_R",
       "grand_prix": "Monza",
       "year": 2024,
-      "evaluated_laps": 492,
+      "evaluated_laps": 588,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.2654,
-        "cumulative_stint_error_s": 4.273
+        "single_lap_mae_s": 0.28,
+        "cumulative_stint_error_s": 4.219
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.288,
-        "cumulative_stint_error_s": 4.433
+        "single_lap_mae_s": 0.2839,
+        "cumulative_stint_error_s": 4.34
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1319,
-        "single_lap_rmse_s": 0.1644,
-        "cumulative_stint_error_s": 0.69,
-        "p10_p90_coverage_pct": 81.71,
-        "mae_reduction_vs_ols_pct": 54.2
+        "single_lap_mae_s": 0.1322,
+        "single_lap_rmse_s": 0.169,
+        "cumulative_stint_error_s": 0.63,
+        "p10_p90_coverage_pct": 78.57,
+        "mae_reduction_vs_ols_pct": 53.44
       }
     },
     "bahrain": {
       "session_key": "2024_Bahrain_R",
       "grand_prix": "Bahrain",
       "year": 2024,
-      "evaluated_laps": 520,
+      "evaluated_laps": 624,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.2717,
-        "cumulative_stint_error_s": 3.685
+        "single_lap_mae_s": 0.3374,
+        "cumulative_stint_error_s": 5.031
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.2742,
-        "cumulative_stint_error_s": 3.61
+        "single_lap_mae_s": 0.287,
+        "cumulative_stint_error_s": 4.039
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1315,
-        "single_lap_rmse_s": 0.1687,
-        "cumulative_stint_error_s": 0.653,
-        "p10_p90_coverage_pct": 79.81,
-        "mae_reduction_vs_ols_pct": 52.04
+        "single_lap_mae_s": 0.1441,
+        "single_lap_rmse_s": 0.1795,
+        "cumulative_stint_error_s": 0.952,
+        "p10_p90_coverage_pct": 76.44,
+        "mae_reduction_vs_ols_pct": 49.77
       }
     },
     "silverstone": {
       "session_key": "2024_Silverstone_R",
       "grand_prix": "Silverstone",
       "year": 2024,
-      "evaluated_laps": 490,
+      "evaluated_laps": 588,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.2704,
-        "cumulative_stint_error_s": 5.29
+        "single_lap_mae_s": 0.3203,
+        "cumulative_stint_error_s": 6.457
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.2878,
-        "cumulative_stint_error_s": 5.734
+        "single_lap_mae_s": 0.2846,
+        "cumulative_stint_error_s": 5.295
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1428,
-        "single_lap_rmse_s": 0.181,
-        "cumulative_stint_error_s": 0.968,
-        "p10_p90_coverage_pct": 77.14,
-        "mae_reduction_vs_ols_pct": 50.38
+        "single_lap_mae_s": 0.127,
+        "single_lap_rmse_s": 0.1577,
+        "cumulative_stint_error_s": 0.534,
+        "p10_p90_coverage_pct": 82.48,
+        "mae_reduction_vs_ols_pct": 55.39
       }
     }
   },
   "support_horizon_max_laps": {
     "Austin": {
       "HARD": 44,
-      "MEDIUM": 24,
-      "SOFT": 14
+      "MEDIUM": 23,
+      "SOFT": 15
     },
     "Bahrain": {
       "HARD": 25,
-      "SOFT": 23,
+      "SOFT": 24,
       "MEDIUM": 34
+    },
+    "Baku": {
+      "HARD": 41,
+      "MEDIUM": 22,
+      "SOFT": 14
     },
     "Barcelona": {
       "HARD": 44,
-      "MEDIUM": 28,
-      "SOFT": 17
+      "MEDIUM": 27,
+      "SOFT": 18
+    },
+    "Budapest": {
+      "HARD": 44,
+      "MEDIUM": 29,
+      "SOFT": 19
+    },
+    "Imola": {
+      "HARD": 44,
+      "MEDIUM": 26,
+      "SOFT": 16
+    },
+    "Interlagos": {
+      "HARD": 44,
+      "MEDIUM": 31,
+      "SOFT": 20
+    },
+    "Jeddah": {
+      "HARD": 40,
+      "MEDIUM": 21,
+      "SOFT": 13
+    },
+    "Las Vegas": {
+      "HARD": 40,
+      "MEDIUM": 19,
+      "SOFT": 13
+    },
+    "Lusail": {
+      "HARD": 44,
+      "MEDIUM": 24,
+      "SOFT": 16
     },
     "Melbourne": {
       "HARD": 44,
-      "MEDIUM": 21,
+      "MEDIUM": 25,
       "SOFT": 16
+    },
+    "Mexico City": {
+      "HARD": 44,
+      "MEDIUM": 30,
+      "SOFT": 19
+    },
+    "Miami": {
+      "HARD": 44,
+      "MEDIUM": 24,
+      "SOFT": 15
+    },
+    "Monaco": {
+      "HARD": 44,
+      "MEDIUM": 31,
+      "SOFT": 22
+    },
+    "Montreal": {
+      "HARD": 44,
+      "MEDIUM": 29,
+      "SOFT": 19
     },
     "Monza": {
       "HARD": 39,
       "MEDIUM": 19,
       "SOFT": 24
     },
+    "Shanghai": {
+      "HARD": 44,
+      "MEDIUM": 24,
+      "SOFT": 15
+    },
     "Silverstone": {
       "HARD": 36,
       "MEDIUM": 21,
       "SOFT": 24
     },
+    "Singapore": {
+      "HARD": 44,
+      "MEDIUM": 27,
+      "SOFT": 16
+    },
     "Spa": {
       "HARD": 35,
       "MEDIUM": 18,
-      "SOFT": 11
+      "SOFT": 12
+    },
+    "Spielberg": {
+      "HARD": 44,
+      "MEDIUM": 31,
+      "SOFT": 20
     },
     "Suzuka": {
       "HARD": 43,
-      "MEDIUM": 20,
+      "MEDIUM": 21,
       "SOFT": 14
+    },
+    "Yas Marina": {
+      "HARD": 44,
+      "MEDIUM": 25,
+      "SOFT": 15
+    },
+    "Zandvoort": {
+      "HARD": 44,
+      "MEDIUM": 30,
+      "SOFT": 19
     }
   }
 }
