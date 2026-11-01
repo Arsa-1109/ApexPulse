@@ -16,6 +16,8 @@ import {
   DEG_SLOPE,
   DRIVER_LIST,
   GRAND_PRIX_LIST,
+  SEASON_YEARS,
+  SeasonYear,
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
@@ -54,6 +56,7 @@ function Chip({
 
 export function AnalyticsWorkbench() {
   const { openAi, openCrud } = useAppUi();
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2026);
   const [gp, setGp] = useState<Gp>("All");
   const [driver, setDriver] = useState<Drv>("All");
   const [compound, setCompound] = useState<Cmp>("All");
@@ -82,7 +85,7 @@ export function AnalyticsWorkbench() {
       const [bt, st, sd] = await Promise.all([
         apexApi.getBacktestMetrics(),
         apexApi.listStrategies(),
-        apexApi.getStandings(2024),
+        apexApi.getStandings(seasonYear),
       ]);
       if (cancelled) return;
       setBacktestMs(bt.measured_roundtrip_ms);
@@ -99,7 +102,7 @@ export function AnalyticsWorkbench() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [seasonYear]);
 
   // Filter stints from backend when filters change
   useEffect(() => {
@@ -107,7 +110,7 @@ export function AnalyticsWorkbench() {
     (async () => {
       setStintsLoading(true);
       const res = await apexApi.getStints({
-        year: 2024,
+        year: seasonYear,
         grand_prix: gp,
         driver,
         compound,
@@ -125,17 +128,16 @@ export function AnalyticsWorkbench() {
     return () => {
       cancelled = true;
     };
-  }, [gp, driver, compound]);
+  }, [seasonYear, gp, driver, compound]);
 
-  const circuits = gp === "All" ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]) : [CIRCUIT_DEFAULTS[gp]];
-  const pitLoss = stintsData?.kpis?.pit_loss_sec ?? (circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length);
+  const circuits = gp === "All" ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]).filter(Boolean) : [CIRCUIT_DEFAULTS[gp]].filter(Boolean);
+  const pitLoss = stintsData?.kpis?.pit_loss_sec ?? (circuits.length > 0 ? circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length : 24.2);
   const lapsLabel =
     gp === "All"
       ? `${Math.min(...circuits.map((c) => c.totalLaps))}–${Math.max(...circuits.map((c) => c.totalLaps))}`
-      : String(circuits[0].totalLaps);
+      : String(circuits[0]?.totalLaps ?? 53);
 
-  const compoundsShown: Compound3[] = compound === "All" ? ["SOFT", "MEDIUM", "HARD"] : [compound];
-  const avgSlope = stintsData?.kpis?.deg_slope_sec_per_lap ?? (compoundsShown.reduce((s, c) => s + DEG_SLOPE[c], 0) / compoundsShown.length);
+  const avgSlope = stintsData?.kpis?.deg_slope_sec_per_lap ?? null;
 
   const race = useMemo(() => {
     if (!backtest || gp === "All") return null;
@@ -164,7 +166,7 @@ export function AnalyticsWorkbench() {
     driver,
     compound,
     pit_loss_s: Number(pitLoss.toFixed(1)),
-    wear_slope_s_per_lap: Number(avgSlope.toFixed(3)),
+    wear_slope_s_per_lap: avgSlope !== null ? Number(avgSlope.toFixed(3)) : null,
     lap_count: stintsData?.kpis?.lap_count ?? 0,
     mean_lap_time_s: stintsData?.kpis?.mean_lap_time ?? 0,
     held_out_mae_s: mae ?? null,
@@ -185,18 +187,14 @@ export function AnalyticsWorkbench() {
     ],
   });
 
-  const loadDemo = () => {
-    setGp("Monza");
-    setDriver("PIA");
-    setCompound("HARD");
-  };
+
 
   const saveView = () =>
     openCrud({
       name: `Analytics view: ${filterWords}`,
       driver: driver === "All" ? "PIA" : driver,
       grand_prix: gp === "All" ? "Monza" : gp,
-      year: 2024,
+      year: seasonYear,
       stints: CIRCUIT_DEFAULTS[gp === "All" ? "Monza" : gp].actualStints,
       notes: `Filters: ${JSON.stringify({ gp, driver, compound })}`,
     });
@@ -218,7 +216,7 @@ export function AnalyticsWorkbench() {
         <FeatureTutorial
           routeKey="analytics"
           heading="Explore the season in 3 steps"
-          onLoadDemo={loadDemo}
+          
           cards={[
             {
               title: "Filter the Season",
@@ -270,7 +268,7 @@ export function AnalyticsWorkbench() {
             <div className="flex items-center justify-between text-xs font-semibold text-muted">
               <span className="flex items-center gap-1.5">
                 <Trophy className="size-3.5 text-accent" />
-                2024 Formula 1 Championship Standings ({standings.source === "jolpica_live" ? "Jolpica Live" : "Offline Cache"})
+                {seasonYear} Formula 1 Championship Standings ({standings.source === "jolpica_live" ? "Jolpica Live" : "Verified Season Snapshot"})
               </span>
               <span className="font-mono text-[11px] text-ink-2">Top Drivers</span>
             </div>
@@ -293,7 +291,18 @@ export function AnalyticsWorkbench() {
 
       {/* Step 1 — filter bar */}
       <div data-tour-step="1" className="double-bezel-shell">
-        <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:p-5 lg:grid-cols-3">
+        <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
+            <span className="text-xs font-semibold text-muted">Championship Season</span>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Season Year">
+              {SEASON_YEARS.map((yr) => (
+                <Chip key={yr} active={seasonYear === yr} onClick={() => setSeasonYear(yr)}>
+                  {yr}
+                </Chip>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <div className="flex flex-col gap-2" role="radiogroup" aria-label="Grand Prix">
             <span className="text-xs font-semibold text-muted">Grand Prix</span>
             <div className="flex flex-wrap gap-2">
@@ -327,6 +336,7 @@ export function AnalyticsWorkbench() {
                 </Chip>
               ))}
             </div>
+          </div>
           </div>
         </div>
       </div>
@@ -362,9 +372,9 @@ export function AnalyticsWorkbench() {
           },
           {
             label: compound === "All" ? "Avg tyre wear" : `${COMPOUNDS[compound].label} wear`,
-            value: `${avgSlope.toFixed(3)}s/lap`,
+            value: stintsLoading ? "…" : avgSlope !== null ? `${avgSlope.toFixed(3)}s/lap` : "—",
             note: `Race distance ${lapsLabel} laps`,
-            bar: Math.min(100, (avgSlope / maxSlope) * 100),
+            bar: avgSlope !== null ? Math.min(100, (avgSlope / maxSlope) * 100) : 0,
             tone: "bg-accent",
           },
           {

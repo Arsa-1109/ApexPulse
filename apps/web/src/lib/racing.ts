@@ -1,29 +1,32 @@
 /**
- * Shared racing reference data for the feature pages.
- * No network access lives here: every request still goes through lib/api.ts.
+ * Shared racing reference metadata for the 24-circuit F1 World Championship calendar.
+ * All telemetry, simulation, and analytics data are fetched live via lib/api.ts.
  */
-import type {
-  CounterfactualLapTrace,
-  CounterfactualSimPayload,
-  CounterfactualSimResult,
-  StintConfig,
-} from "@/lib/api";
+import type { StintConfig } from "@/lib/api";
 
 export type Compound3 = "SOFT" | "MEDIUM" | "HARD";
 
-/** Symbolic strategist id; the API derives a deterministic UUID from it. */
 export const STRATEGIST_ID = "student_1ms24ci024";
 
-export const GRAND_PRIX_LIST = ["Monza", "Bahrain", "Silverstone"] as const;
+export const SEASON_YEARS = [2026, 2025, 2024, 2023] as const;
+export type SeasonYear = (typeof SEASON_YEARS)[number];
+
+export const GRAND_PRIX_LIST = ["Monza", "Bahrain", "Silverstone", "Spa", "Monaco", "Suzuka", "Melbourne", "Interlagos", "Spielberg", "Zandvoort", "Austin", "Singapore", "Jeddah", "Miami", "Imola", "Montreal", "Barcelona", "Budapest", "Baku", "Mexico City", "Las Vegas", "Lusail", "Yas Marina", "Shanghai"] as const;
 export type GrandPrixName = (typeof GRAND_PRIX_LIST)[number];
 
 export const DRIVER_LIST = [
-  { code: "PIA", name: "Oscar Piastri" },
-  { code: "LEC", name: "Charles Leclerc" },
   { code: "VER", name: "Max Verstappen" },
   { code: "NOR", name: "Lando Norris" },
+  { code: "LEC", name: "Charles Leclerc" },
+  { code: "PIA", name: "Oscar Piastri" },
   { code: "HAM", name: "Lewis Hamilton" },
+  { code: "RUS", name: "George Russell" },
+  { code: "ANT", name: "Kimi Antonelli" },
   { code: "SAI", name: "Carlos Sainz" },
+  { code: "ALO", name: "Fernando Alonso" },
+  { code: "GAS", name: "Pierre Gasly" },
+  { code: "ALB", name: "Alexander Albon" },
+  { code: "TSU", name: "Yuki Tsunoda" },
 ] as const;
 
 export const COMPOUNDS: Record<
@@ -35,7 +38,6 @@ export const COMPOUNDS: Record<
   HARD: { label: "Hard", letter: "H", color: "var(--tyre-hard)", note: "Durable, lasts long" },
 };
 
-/** Calibrated degradation slopes (s per lap of tyre age) used by the local rollout buffer. */
 export const DEG_SLOPE: Record<Compound3, number> = {
   SOFT: 0.068,
   MEDIUM: 0.038,
@@ -51,147 +53,496 @@ export interface CircuitSpec {
 }
 
 export const CIRCUIT_DEFAULTS: Record<string, CircuitSpec> = {
-  Monza: {
-    totalLaps: 53,
-    pitLossS: 24.2,
-    lengthM: 5793,
-    actualStints: [
-      { stint_number: 1, compound: "MEDIUM", start_lap: 1, end_lap: 16 },
-      { stint_number: 2, compound: "HARD", start_lap: 17, end_lap: 38 },
-      { stint_number: 3, compound: "HARD", start_lap: 39, end_lap: 53 },
+  "Monza": {
+    "totalLaps": 53,
+    "pitLossS": 24.2,
+    "lengthM": 5793,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 16
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 17,
+        "end_lap": 36
+      },
+      {
+        "stint_number": 3,
+        "compound": "HARD",
+        "start_lap": 37,
+        "end_lap": 53
+      }
     ],
-    defaultCfPitLap: 16,
+    "defaultCfPitLap": 16
   },
-  Bahrain: {
-    totalLaps: 57,
-    pitLossS: 22.9,
-    lengthM: 5412,
-    actualStints: [
-      { stint_number: 1, compound: "SOFT", start_lap: 1, end_lap: 14 },
-      { stint_number: 2, compound: "HARD", start_lap: 15, end_lap: 35 },
-      { stint_number: 3, compound: "HARD", start_lap: 36, end_lap: 57 },
+  "Bahrain": {
+    "totalLaps": 57,
+    "pitLossS": 22.9,
+    "lengthM": 5412,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "SOFT",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 39
+      },
+      {
+        "stint_number": 3,
+        "compound": "HARD",
+        "start_lap": 40,
+        "end_lap": 57
+      }
     ],
-    defaultCfPitLap: 21,
+    "defaultCfPitLap": 17
   },
-  Silverstone: {
-    totalLaps: 52,
-    pitLossS: 20.8,
-    lengthM: 5891,
-    actualStints: [
-      { stint_number: 1, compound: "MEDIUM", start_lap: 1, end_lap: 19 },
-      { stint_number: 2, compound: "HARD", start_lap: 20, end_lap: 52 },
+  "Silverstone": {
+    "totalLaps": 52,
+    "pitLossS": 20.8,
+    "lengthM": 5891,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 16
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 17,
+        "end_lap": 52
+      }
     ],
-    defaultCfPitLap: 17,
+    "defaultCfPitLap": 16
   },
+  "Spa": {
+    "totalLaps": 44,
+    "pitLossS": 23.1,
+    "lengthM": 7004,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 13
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 14,
+        "end_lap": 44
+      }
+    ],
+    "defaultCfPitLap": 13
+  },
+  "Monaco": {
+    "totalLaps": 78,
+    "pitLossS": 19.4,
+    "lengthM": 3337,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 23
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 24,
+        "end_lap": 78
+      }
+    ],
+    "defaultCfPitLap": 23
+  },
+  "Suzuka": {
+    "totalLaps": 53,
+    "pitLossS": 22.4,
+    "lengthM": 5807,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 16
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 17,
+        "end_lap": 53
+      }
+    ],
+    "defaultCfPitLap": 16
+  },
+  "Melbourne": {
+    "totalLaps": 58,
+    "pitLossS": 20.1,
+    "lengthM": 5278,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 58
+      }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Interlagos": {
+    "totalLaps": 71,
+    "pitLossS": 20.6,
+    "lengthM": 4309,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 21
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 22,
+        "end_lap": 71
+      }
+    ],
+    "defaultCfPitLap": 21
+  },
+  "Spielberg": {
+    "totalLaps": 71,
+    "pitLossS": 20.2,
+    "lengthM": 4318,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 21
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 22,
+        "end_lap": 71
+      }
+    ],
+    "defaultCfPitLap": 21
+  },
+  "Zandvoort": {
+    "totalLaps": 72,
+    "pitLossS": 21.1,
+    "lengthM": 4259,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 22
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 23,
+        "end_lap": 72
+      }
+    ],
+    "defaultCfPitLap": 22
+  },
+  "Austin": {
+    "totalLaps": 56,
+    "pitLossS": 21.3,
+    "lengthM": 5513,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 56
+      }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Singapore": {
+    "totalLaps": 62,
+    "pitLossS": 27.8,
+    "lengthM": 4940,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 19
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 20,
+        "end_lap": 62
+      }
+    ],
+    "defaultCfPitLap": 19
+  },
+  "Jeddah": {
+    "totalLaps": 50,
+    "pitLossS": 20.4,
+    "lengthM": 6174,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 15
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 16,
+        "end_lap": 50
+      }
+    ],
+    "defaultCfPitLap": 15
+  },
+  "Miami": {
+    "totalLaps": 57,
+    "pitLossS": 21.5,
+    "lengthM": 5412,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 57
+      }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Imola": {
+    "totalLaps": 63,
+    "pitLossS": 25.4,
+    "lengthM": 4909,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 19
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 20,
+        "end_lap": 63
+      }
+    ],
+    "defaultCfPitLap": 19
+  },
+  "Montreal": {
+    "totalLaps": 70,
+    "pitLossS": 18.8,
+    "lengthM": 4361,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 21
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 22,
+        "end_lap": 70
+      }
+    ],
+    "defaultCfPitLap": 21
+  },
+  "Barcelona": {
+    "totalLaps": 66,
+    "pitLossS": 21.7,
+    "lengthM": 4657,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 20
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 21,
+        "end_lap": 66
+      }
+    ],
+    "defaultCfPitLap": 20
+  },
+  "Budapest": {
+    "totalLaps": 70,
+    "pitLossS": 20.5,
+    "lengthM": 4381,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 21
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 22,
+        "end_lap": 70
+      }
+    ],
+    "defaultCfPitLap": 21
+  },
+  "Baku": {
+    "totalLaps": 51,
+    "pitLossS": 20.3,
+    "lengthM": 6003,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 15
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 16,
+        "end_lap": 51
+      }
+    ],
+    "defaultCfPitLap": 15
+  },
+  "Mexico City": {
+    "totalLaps": 71,
+    "pitLossS": 22.1,
+    "lengthM": 4304,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 21
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 22,
+        "end_lap": 71
+      }
+    ],
+    "defaultCfPitLap": 21
+  },
+  "Las Vegas": {
+    "totalLaps": 50,
+    "pitLossS": 20.9,
+    "lengthM": 6201,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 15
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 16,
+        "end_lap": 50
+      }
+    ],
+    "defaultCfPitLap": 15
+  },
+  "Lusail": {
+    "totalLaps": 57,
+    "pitLossS": 24.8,
+    "lengthM": 5419,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 57
+      }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Yas Marina": {
+    "totalLaps": 58,
+    "pitLossS": 21.6,
+    "lengthM": 5281,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 58
+      }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Shanghai": {
+    "totalLaps": 56,
+    "pitLossS": 23.4,
+    "lengthM": 5451,
+    "actualStints": [
+      {
+        "stint_number": 1,
+        "compound": "MEDIUM",
+        "start_lap": 1,
+        "end_lap": 17
+      },
+      {
+        "stint_number": 2,
+        "compound": "HARD",
+        "start_lap": 18,
+        "end_lap": 56
+      }
+    ],
+    "defaultCfPitLap": 17
+  }
 };
-
-/**
- * Physics-calibrated local rollout used ONLY when FastAPI is unreachable.
- * The simulator surfaces an explicit offline banner whenever this runs (REQ-07).
- */
-export function buildLocalFallbackSimulation(
-  payload: CounterfactualSimPayload
-): CounterfactualSimResult {
-  const gp = payload.grand_prix in CIRCUIT_DEFAULTS ? payload.grand_prix : "Monza";
-  const spec = CIRCUIT_DEFAULTS[gp];
-  const totalLaps = spec.totalLaps;
-  const cfStints = payload.counterfactual_stints;
-  const firstStint = cfStints[0] || {
-    stint_number: 1,
-    compound: "MEDIUM",
-    start_lap: 1,
-    end_lap: 16,
-  };
-  const secondStint = cfStints[1] || {
-    stint_number: 2,
-    compound: "HARD",
-    start_lap: 17,
-    end_lap: totalLaps,
-  };
-
-  const pitLap = firstStint.end_lap;
-  const secondLen = secondStint.end_lap - secondStint.start_lap + 1;
-  const isOod =
-    (secondStint.compound === "SOFT" && secondLen > 24) ||
-    (firstStint.compound === "SOFT" && pitLap > 24) ||
-    (secondStint.compound === "MEDIUM" && secondLen > 34) ||
-    secondLen > 44;
-
-  const trafficLaps: number[] = [];
-  if (pitLap >= 19 && pitLap <= 25) {
-    trafficLaps.push(pitLap + 1, pitLap + 2, pitLap + 3);
-  }
-
-  const lapsTrace: CounterfactualLapTrace[] = [];
-  let cumDeltaP50 = 0;
-  let cumDeltaP10 = 0;
-  let cumDeltaP90 = 0;
-
-  for (let l = 1; l <= totalLaps; l++) {
-    const inStint1 = l <= pitLap;
-    const comp = inStint1 ? firstStint.compound : secondStint.compound;
-    const tyreLife = inStint1 ? l : l - pitLap;
-    const fuelTerm = 0.033 * (totalLaps - l);
-
-    const degSlope = DEG_SLOPE[(comp as Compound3) in DEG_SLOPE ? (comp as Compound3) : "HARD"];
-    const oodPenalty = isOod && tyreLife > 24 ? 0.095 * Math.pow(tyreLife - 24, 1.3) : 0;
-    const trafficHit = trafficLaps.includes(l) ? 0.45 : 0;
-
-    const p50Lap =
-      81.5 +
-      fuelTerm +
-      degSlope * tyreLife +
-      oodPenalty +
-      trafficHit +
-      (l === pitLap ? spec.pitLossS * 0.35 : l === pitLap + 1 ? spec.pitLossS * 0.65 : 0);
-    const actualLap =
-      81.5 +
-      fuelTerm +
-      0.031 * ((l % 19) + 1) +
-      (l === 16 || l === 38 ? spec.pitLossS * 0.5 : 0);
-
-    const lapDiff = p50Lap - actualLap;
-    cumDeltaP50 += lapDiff;
-    cumDeltaP10 += lapDiff - 0.035;
-    cumDeltaP90 += lapDiff + 0.04;
-
-    lapsTrace.push({
-      lap: l,
-      actual_lap_time: Number(actualLap.toFixed(3)),
-      p10_lap_time: Number((p50Lap - 0.24).toFixed(3)),
-      p50_lap_time: Number(p50Lap.toFixed(3)),
-      p90_lap_time: Number((p50Lap + 0.26).toFixed(3)),
-      cumulative_delta_p10_s: Number(cumDeltaP10.toFixed(3)),
-      cumulative_delta_p50_s: Number(cumDeltaP50.toFixed(3)),
-      cumulative_delta_p90_s: Number(cumDeltaP90.toFixed(3)),
-      compound: comp,
-      tyre_life: tyreLife,
-      traffic_risk: trafficHit > 0 ? 1 : 0,
-      out_of_support: isOod && tyreLife > 24,
-    });
-  }
-
-  return {
-    year: payload.year,
-    grand_prix: gp,
-    driver: payload.driver,
-    actual_total_time_s: 4412.6,
-    counterfactual_total_time_s: Number((4412.6 + cumDeltaP50).toFixed(3)),
-    net_delta_s: Number(cumDeltaP50.toFixed(3)),
-    p10_delta_s: Number(cumDeltaP10.toFixed(3)),
-    p50_delta_s: Number(cumDeltaP50.toFixed(3)),
-    p90_delta_s: Number(cumDeltaP90.toFixed(3)),
-    pit_loss_s: spec.pitLossS,
-    traffic_penalty_s: Number((trafficLaps.length * 0.45).toFixed(2)),
-    dirty_air_laps: trafficLaps.length,
-    traffic_laps: trafficLaps,
-    out_of_distribution: isOod,
-    out_of_support_warning: isOod,
-    ood_warnings: isOod
-      ? [
-          `Stint 2 (${secondStint.compound}: ${secondLen} laps) exceeds historical support horizon. Linear tail penalty applied.`,
-        ]
-      : [],
-    laps_trace: lapsTrace,
-  };
-}

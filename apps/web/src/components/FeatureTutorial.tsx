@@ -23,7 +23,7 @@ interface FeatureTutorialProps {
   heading: string;
   cards: TutorialCard[];
   tour: TourStop[];
-  onLoadDemo: () => void;
+  onLoadDemo?: () => void;
 }
 
 type Mode = "closed" | "welcome" | "tour";
@@ -127,7 +127,9 @@ export function FeatureTutorial({ routeKey, heading, cards, tour, onLoadDemo }: 
   };
 
   const demo = () => {
-    onLoadDemo();
+    if (onLoadDemo) {
+      onLoadDemo();
+    }
     setMode("closed");
   };
 
@@ -211,7 +213,7 @@ export function FeatureTutorial({ routeKey, heading, cards, tour, onLoadDemo }: 
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button type="button" onClick={demo} className="button-island group self-start">
-                <span className="text-sm font-semibold">Load Demo Scenario</span>
+                <span className="text-sm font-semibold">{onLoadDemo ? "Reset Default View" : "Explore Workbench"}</span>
                 <span className="button-island-icon">
                   <ArrowUpRight className="size-4" aria-hidden="true" />
                 </span>

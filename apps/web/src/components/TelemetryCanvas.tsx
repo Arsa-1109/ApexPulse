@@ -3,7 +3,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
 import { apexApi, TelemetryCompareResponse, TelemetrySamplePoint } from "@/lib/api";
-import { DRIVER_LIST, GRAND_PRIX_LIST, CIRCUIT_DEFAULTS } from "@/lib/racing";
+import { AUTHENTIC_CIRCUITS } from "@/lib/circuits";
+import { DRIVER_LIST, GRAND_PRIX_LIST, CIRCUIT_DEFAULTS, SEASON_YEARS, SeasonYear } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
 import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
@@ -29,6 +30,13 @@ const CIRCUIT_CORNERS: Record<string, Array<{ name: string; short: string; distM
     { name: "T9 Copse", short: "T9", distM: 2950 },
     { name: "T10–14 Maggotts", short: "T10", distM: 4210 },
     { name: "T16 Vale", short: "T16", distM: 5320 },
+  ],
+  Melbourne: [
+    { name: "T1 Jones", short: "T1", distM: 850 },
+    { name: "T3 Whiteford", short: "T3", distM: 1680 },
+    { name: "T6 Marina", short: "T6", distM: 2750 },
+    { name: "T9–10 Chicane", short: "T9", distM: 3950 },
+    { name: "T13 Ascari", short: "T13", distM: 5120 },
   ],
 };
 
@@ -61,75 +69,13 @@ const CANVAS_H = 430;
 const PAD_L = 52;
 const PAD_R = 14;
 
-function generateClientFallbackTelemetry(gp: string, d1: string, d2: string): TelemetryCompareResponse {
-  const lengthM = CIRCUIT_DEFAULTS[gp]?.lengthM ?? 5793;
-  const corners = (CIRCUIT_CORNERS[gp] || CIRCUIT_CORNERS.Monza).map((c) => c.distM);
-  const d1List: TelemetrySamplePoint[] = [];
-  const d2List: TelemetrySamplePoint[] = [];
-
-  let t1 = 0;
-  let t2 = 0;
-
-  for (let d = 0; d < lengthM; d++) {
-    let v1 = 346 - 12 * Math.exp(-d / 650);
-    let v2 = 343 - 12 * Math.exp(-d / 650);
-    let brk1 = 0;
-    let brk2 = 0;
-    let thr1 = 100;
-    let thr2 = 100;
-
-    for (const cDist of corners) {
-      const rel1 = d - (cDist + 3);
-      const rel2 = d - cDist;
-      v1 -= 165 * Math.exp(-0.5 * Math.pow(rel1 / 115, 2));
-      v2 -= 168 * Math.exp(-0.5 * Math.pow(rel2 / 115, 2));
-
-      brk1 = Math.max(brk1, 98 * Math.exp(-0.5 * Math.pow((rel1 + 65) / 36, 2)));
-      brk2 = Math.max(brk2, 95 * Math.exp(-0.5 * Math.pow((rel2 + 65) / 36, 2)));
-
-      thr1 = Math.min(thr1, 100 - 90 * Math.exp(-0.5 * Math.pow((rel1 + 20) / 58, 2)));
-      thr2 = Math.min(thr2, 100 - 92 * Math.exp(-0.5 * Math.pow((rel2 + 20) / 58, 2)));
-    }
-
-    v1 = Math.max(85, Math.min(352, v1));
-    v2 = Math.max(82, Math.min(349, v2));
-    brk1 = brk1 < 5 ? 0 : Number(brk1.toFixed(1));
-    brk2 = brk2 < 5 ? 0 : Number(brk2.toFixed(1));
-    thr1 = brk1 > 20 ? 0 : Number(Math.max(8, thr1).toFixed(1));
-    thr2 = brk2 > 20 ? 0 : Number(Math.max(8, thr2).toFixed(1));
-
-    const g1 = Math.max(1, Math.min(8, Math.floor((v1 - 55) / 36) + 1));
-    const g2 = Math.max(1, Math.min(8, Math.floor((v2 - 55) / 36) + 1));
-
-    t1 += 1 / (v1 / 3.6);
-    t2 += 1 / (v2 / 3.6);
-    const deltaT = Number((t2 - t1).toFixed(4));
-
-    const theta = (2 * Math.PI * d) / lengthM;
-    const x = Number((1200 * Math.cos(theta) + 320 * Math.sin(2 * theta)).toFixed(1));
-    const y = Number((680 * Math.sin(theta) + 190 * Math.cos(3 * theta)).toFixed(1));
-
-    d1List.push({ Distance: d, Speed: Number(v1.toFixed(1)), Throttle: thr1, Brake: brk1, nGear: g1, DeltaTime: 0, X: x, Y: y });
-    d2List.push({ Distance: d, Speed: Number(v2.toFixed(1)), Throttle: thr2, Brake: brk2, nGear: g2, DeltaTime: deltaT, X: x, Y: y });
-  }
-
-  return {
-    session: `2024 ${gp} - R`,
-    source: "local_1m_buffer",
-    step_meters: 1.0,
-    samples_count: lengthM,
-    driver1: { code: d1, lap_time: Number(t1.toFixed(3)), compound: "HARD", samples: lengthM, telemetry: d1List },
-    driver2: { code: d2, lap_time: Number(t2.toFixed(3)), compound: "HARD", samples: lengthM, telemetry: d2List },
-    lap_time_delta_seconds: Number((t1 - t2).toFixed(3)),
-  };
-}
-
 const SELECT = "rounded-xl border border-hairline-strong bg-well px-3 py-2 text-sm text-ink";
 
 export function TelemetryCanvas() {
   const { openAi, openCrud } = useAppUi();
   const { resolvedTheme } = useTheme();
 
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2026);
   const [grandPrix, setGrandPrix] = useState<string>("Monza");
   const [driver1, setDriver1] = useState<string>("LEC");
   const [driver2, setDriver2] = useState<string>("PIA");
@@ -151,7 +97,7 @@ export function TelemetryCanvas() {
     const timer = window.setTimeout(async () => {
       setLoading(true);
       const res = await apexApi.compareTelemetry({
-        year: 2024,
+        year: seasonYear,
         grand_prix: grandPrix,
         session_type: "R",
         driver1,
@@ -166,11 +112,11 @@ export function TelemetryCanvas() {
         setApiError(null);
       } else {
         setApiError(res.error || "FastAPI backend unreachable on :8000");
-        setTelemetryData(generateClientFallbackTelemetry(grandPrix, driver1, driver2));
+        setTelemetryData(null);
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [grandPrix, driver1, driver2, retryTick]);
+  }, [seasonYear, grandPrix, driver1, driver2, retryTick]);
 
   const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
   const d2Samples = useMemo(() => telemetryData?.driver2.telemetry ?? [], [telemetryData]);
@@ -178,7 +124,7 @@ export function TelemetryCanvas() {
   const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
   const activeD1 = d1Samples[clampedHover];
   const activeD2 = d2Samples[clampedHover];
-  const corners = CIRCUIT_CORNERS[grandPrix] || CIRCUIT_CORNERS.Monza;
+  const corners = AUTHENTIC_CIRCUITS[grandPrix]?.corners || CIRCUIT_CORNERS[grandPrix] || CIRCUIT_CORNERS.Monza;
 
   // Track the canvas wrapper width so the plot stays crisp on resize.
   useEffect(() => {
@@ -383,9 +329,9 @@ export function TelemetryCanvas() {
       ? `${lap1 < lap2 ? driver1 : driver2} is ${Math.abs(lap1 - lap2).toFixed(3)} seconds quicker over the lap.`
       : "The two laps are level.";
 
-  const nearestCorner = corners.reduce((best, c) =>
-    Math.abs(c.distM - clampedHover) < Math.abs(best.distM - clampedHover) ? c : best
-  );
+  const nearestCorner = corners && corners.length > 0
+    ? corners.reduce((best, c) => Math.abs(c.distM - clampedHover) < Math.abs(best.distM - clampedHover) ? c : best)
+    : { name: "Turn 1", short: "T1", distM: 800 };
 
   useRegisterPageContext({
     route: "/telemetry",
@@ -408,19 +354,14 @@ export function TelemetryCanvas() {
     ],
   });
 
-  const loadDemo = () => {
-    setGrandPrix("Monza");
-    setDriver1("LEC");
-    setDriver2("PIA");
-    setHoverIndex(2880);
-  };
+
 
   const saveBookmark = () =>
     openCrud({
       name: `${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
       driver: driver1,
       grand_prix: grandPrix,
-      year: 2024,
+      year: seasonYear,
       stints: CIRCUIT_DEFAULTS[grandPrix]?.actualStints ?? [],
       notes: `Telemetry bookmark: ${nearestCorner.name} (${clampedHover}m). ${headline}`,
     });
@@ -443,7 +384,7 @@ export function TelemetryCanvas() {
           <FeatureTutorial
             routeKey="telemetry"
             heading="Compare two drivers in 3 steps"
-            onLoadDemo={loadDemo}
+            
             cards={[
               {
                 title: "Pick Two Drivers",
@@ -527,8 +468,24 @@ export function TelemetryCanvas() {
       {/* Step 1 — driver pair */}
       <div data-tour-step="1" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-wrap items-end gap-4 p-4 sm:p-5">
+          <label htmlFor="telemetry-year" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+            Season
+            <select
+              id="telemetry-year"
+              name="telemetry_year"
+              value={seasonYear}
+              onChange={(e) => setSeasonYear(Number(e.target.value) as SeasonYear)}
+              className={SELECT}
+            >
+              {SEASON_YEARS.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr} Season
+                </option>
+              ))}
+            </select>
+          </label>
           <label htmlFor="telemetry-race" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
-            Race
+            Grand Prix ({GRAND_PRIX_LIST.length} Circuits)
             <select
               id="telemetry-race"
               name="telemetry_race"
@@ -538,7 +495,7 @@ export function TelemetryCanvas() {
             >
               {GRAND_PRIX_LIST.map((gp) => (
                 <option key={gp} value={gp}>
-                  2024 {gp} ({CIRCUIT_DEFAULTS[gp].lengthM.toLocaleString()}m)
+                  {seasonYear} {gp} ({CIRCUIT_DEFAULTS[gp].lengthM.toLocaleString()}m)
                 </option>
               ))}
             </select>

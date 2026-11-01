@@ -9,12 +9,13 @@ import {
   CounterfactualSimResult,
 } from "@/lib/api";
 import {
-  buildLocalFallbackSimulation,
   CIRCUIT_DEFAULTS,
   COMPOUNDS,
   Compound3,
   DRIVER_LIST,
   GRAND_PRIX_LIST,
+  SEASON_YEARS,
+  SeasonYear,
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
@@ -26,9 +27,10 @@ import { TrafficStrip } from "@/components/visual/TrafficStrip";
 const SELECT =
   "w-full rounded-xl border border-hairline-strong bg-well px-3 py-2 text-sm text-ink";
 
-const REFERENCE_BACKTEST = { mae: 0.135, olsMae: 0.2834, reductionPct: 52.2, coverage: 79.6 };
+
 
 function buildPayload(
+  year: number,
   gp: string,
   driver: string,
   pit: number,
@@ -37,7 +39,7 @@ function buildPayload(
 ): CounterfactualSimPayload {
   const spec = CIRCUIT_DEFAULTS[gp] ?? CIRCUIT_DEFAULTS.Monza;
   return {
-    year: 2024,
+    year,
     grand_prix: gp,
     driver,
     actual_stints: spec.actualStints,
@@ -51,6 +53,7 @@ function buildPayload(
 export function CounterfactualSimulator() {
   const { openAi, openCrud } = useAppUi();
 
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2026);
   const [grandPrix, setGrandPrix] = useState<string>("Monza");
   const [driver, setDriver] = useState<string>("PIA");
   const [pitLap, setPitLap] = useState<number>(16);
@@ -74,7 +77,7 @@ export function CounterfactualSimulator() {
   useEffect(() => {
     const id = ++requestId.current;
     const timer = window.setTimeout(async () => {
-      const payload = buildPayload(grandPrix, driver, pitLap, stint1, stint2);
+      const payload = buildPayload(seasonYear, grandPrix, driver, pitLap, stint1, stint2);
       setLoading(true);
       const res = await apexApi.simulateStrategy(payload);
       if (id !== requestId.current) return;
@@ -86,11 +89,11 @@ export function CounterfactualSimulator() {
         setApiError(null);
       } else {
         setApiError(res.error || "FastAPI backend unreachable on :8000");
-        setSim(buildLocalFallbackSimulation(payload));
+        setSim(null);
       }
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [grandPrix, driver, pitLap, stint1, stint2, retryTick]);
+  }, [seasonYear, grandPrix, driver, pitLap, stint1, stint2, retryTick]);
 
   useEffect(() => {
     let cancelled = false;
@@ -179,13 +182,7 @@ export function CounterfactualSimulator() {
     ],
   });
 
-  const loadDemo = () => {
-    setGrandPrix("Monza");
-    setDriver("PIA");
-    setPitLap(16);
-    setStint1("MEDIUM");
-    setStint2("HARD");
-  };
+
 
   const onGpChange = (gp: string) => {
     setGrandPrix(gp);
@@ -197,16 +194,16 @@ export function CounterfactualSimulator() {
       name: `${grandPrix} ${driver}: pit L${pitLap} to ${compoundLabel}`,
       driver,
       grand_prix: grandPrix,
-      year: 2024,
-      stints: buildPayload(grandPrix, driver, pitLap, stint1, stint2).counterfactual_stints,
+      year: seasonYear,
+      stints: buildPayload(seasonYear, grandPrix, driver, pitLap, stint1, stint2).counterfactual_stints,
       projected_delta_s: sim?.net_delta_s,
       notes: verdict,
     });
 
   const agg = backtest?.aggregate_held_out_metrics;
-  const mae = agg?.single_lap_mae_s ?? REFERENCE_BACKTEST.mae;
-  const olsMae = agg?.baseline_ols_mae_s ?? REFERENCE_BACKTEST.olsMae;
-  const reduction = agg?.mae_reduction_vs_ols_pct ?? REFERENCE_BACKTEST.reductionPct;
+  const mae = agg?.single_lap_mae_s ?? null;
+  const olsMae = agg?.baseline_ols_mae_s ?? null;
+  const reduction = agg?.mae_reduction_vs_ols_pct ?? null;
   const races = backtest ? Object.values(backtest.held_out_races) : [];
 
   return (
@@ -226,7 +223,7 @@ export function CounterfactualSimulator() {
           <FeatureTutorial
             routeKey="simulator"
             heading="Test a pit stop in 3 moves"
-            onLoadDemo={loadDemo}
+            
             cards={[
               {
                 title: "Pick a Driver",
@@ -319,11 +316,27 @@ export function CounterfactualSimulator() {
         </div>
       )}
 
-      {/* Step 1 — race & driver */}
+      {/* Step 1 — season, race & driver */}
       <div data-tour-step="1" className="double-bezel-shell">
-        <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 sm:p-5">
+        <div className="double-bezel-core grid grid-cols-1 gap-4 p-4 sm:grid-cols-3 sm:p-5">
+          <label htmlFor="simulator-year" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
+            Season
+            <select
+              id="simulator-year"
+              name="simulator_year"
+              value={seasonYear}
+              onChange={(e) => setSeasonYear(Number(e.target.value) as SeasonYear)}
+              className={SELECT}
+            >
+              {SEASON_YEARS.map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr} Season
+                </option>
+              ))}
+            </select>
+          </label>
           <label htmlFor="simulator-race" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
-            Race
+            Grand Prix ({GRAND_PRIX_LIST.length} Circuits)
             <select
               id="simulator-race"
               name="simulator_race"
@@ -333,7 +346,7 @@ export function CounterfactualSimulator() {
             >
               {GRAND_PRIX_LIST.map((gp) => (
                 <option key={gp} value={gp}>
-                  2024 {gp} ({CIRCUIT_DEFAULTS[gp].totalLaps} laps)
+                  {seasonYear} {gp} ({CIRCUIT_DEFAULTS[gp].totalLaps} laps)
                 </option>
               ))}
             </select>
@@ -452,7 +465,7 @@ export function CounterfactualSimulator() {
             {verdict}
           </p>
           <span className="font-mono text-[11px] tabular-nums text-ink-2">
-            {loading ? "Recalculating…" : apiError ? `Local buffer · ${roundtripMs}ms` : `Live model · ${roundtripMs}ms`}
+            {loading ? "Recalculating…" : apiError ? `Backend offline · ${roundtripMs}ms` : `Live model · ${roundtripMs}ms`}
           </span>
         </div>
 
@@ -563,7 +576,7 @@ export function CounterfactualSimulator() {
               Predicted lap time can only rise as these features rise, all else equal. P10–P90
               coverage on held-out races:{" "}
               <span className="font-mono font-semibold text-ink tabular-nums">
-                {agg?.p10_p90_empirical_coverage_pct ?? REFERENCE_BACKTEST.coverage}%
+                {agg?.p10_p90_empirical_coverage_pct ?? null}%
               </span>
               .
             </p>
@@ -588,13 +601,13 @@ export function CounterfactualSimulator() {
               </tr>
               <tr className="border-t border-hairline">
                 <td className="px-3 py-2">Baseline 1 · OLS slope</td>
-                <td className="px-3 py-2">{olsMae.toFixed(3)}s</td>
+                <td className="px-3 py-2">{olsMae !== null ? `${olsMae.toFixed(3)}s` : "—"}</td>
                 <td className="px-3 py-2 text-muted">reference</td>
               </tr>
               <tr className="border-t border-hairline bg-gain/10 font-semibold">
                 <td className="px-3 py-2">ApexPulse LightGBM quantile</td>
-                <td className="px-3 py-2 text-gain">MAE: {mae.toFixed(3)}s</td>
-                <td className="px-3 py-2 text-gain">−{reduction}%</td>
+                <td className="px-3 py-2 text-gain">MAE: {mae !== null ? `${mae.toFixed(3)}s` : "—"}</td>
+                <td className="px-3 py-2 text-gain">{reduction !== null ? `−${reduction}%` : "—"}</td>
               </tr>
               {races.map((r) => (
                 <tr key={r.session_key} className="border-t border-hairline text-ink-2">

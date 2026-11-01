@@ -550,27 +550,4 @@ export const apexApi = {
     });
   },
 
-  /**
-   * Explicit Offline Fallback Telemetry Cache
-   * Used when FastAPI backend is disconnected to guarantee zero demo crashes
-   */
-  getCachedFallbackTelemetry() {
-    return {
-      status: "OFFLINE — CACHED AUS GP",
-      circuit: "Albert Park Circuit, Melbourne (5,303m)",
-      drivers: ["VER", "NOR"],
-      distance_step_m: 1.0,
-      total_points: 5303,
-      reference_lap: {
-        driver: "VER",
-        lap_time: "1:15.915",
-        delta_p50: -0.284,
-      },
-      contender_lap: {
-        driver: "NOR",
-        lap_time: "1:16.199",
-        delta_p50: 0.0,
-      },
-    };
-  },
 };
