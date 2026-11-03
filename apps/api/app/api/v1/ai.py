@@ -55,10 +55,15 @@ def _generate_grounded_diagnosis(
     mae_reduction = ctx.get("mae_reduction_vs_ols_pct")
 
     # Corner/Telemetry specific fields
-    corner = ctx.get("corner") or ctx.get("corner_or_sector")
-    driver1 = ctx.get("driver1") or driver
-    driver2 = ctx.get("driver2")
+    corner = ctx.get("corner") or ctx.get("corner_or_sector") or ctx.get("nearest_corner")
+    driver1 = ctx.get("driver1") or ctx.get("driver_1") or driver
+    driver2 = ctx.get("driver2") or ctx.get("driver_2")
     lap_delta = ctx.get("lap_time_delta_seconds")
+    if lap_delta is None and "lap_time_1_s" in ctx and "lap_time_2_s" in ctx:
+        try:
+            lap_delta = round(float(ctx["lap_time_2_s"]) - float(ctx["lap_time_1_s"]), 3)
+        except (TypeError, ValueError):
+            lap_delta = None
 
     # Cite only values explicitly present in payload.context
     cited_metrics: Dict[str, Any] = {}

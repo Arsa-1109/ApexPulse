@@ -86,6 +86,7 @@ def get_filtered_stints(
                 lap_count=0,
                 mean_lap_time=0.0,
                 fastest_lap=0.0,
+                total_race_time=0.0,
                 deg_slope_sec_per_lap=0.0,
                 pit_loss_sec=24.2,
             ),
@@ -131,6 +132,7 @@ def get_filtered_stints(
                 lap_count=0,
                 mean_lap_time=0.0,
                 fastest_lap=0.0,
+                total_race_time=0.0,
                 deg_slope_sec_per_lap=0.0,
                 pit_loss_sec=pit_loss_sec,
             ),
@@ -139,6 +141,10 @@ def get_filtered_stints(
 
     mean_lap_time = round(float(filtered["lap_time_s"].mean()), 3)
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
+    if "cumulative_race_time_s" in filtered.columns:
+        total_race_time = round(float(filtered.groupby(["session_key", "driver"])["cumulative_race_time_s"].max().mean()), 2)
+    else:
+        total_race_time = round(float(mean_lap_time * 53), 2)
 
     target_col = "pace_residual_s" if "pace_residual_s" in filtered.columns else "lap_time_s"
     x = filtered["tyre_life"].to_numpy(dtype=np.float64)
@@ -192,6 +198,7 @@ def get_filtered_stints(
             lap_count=lap_count,
             mean_lap_time=mean_lap_time,
             fastest_lap=fastest_lap,
+            total_race_time=total_race_time,
             deg_slope_sec_per_lap=deg_slope,
             pit_loss_sec=pit_loss_sec,
         ),

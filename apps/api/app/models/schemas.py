@@ -185,6 +185,7 @@ class StintsKpiSummary(BaseModel):
     lap_count: int
     mean_lap_time: float
     fastest_lap: float
+    total_race_time: float = 0.0
     deg_slope_sec_per_lap: float
     pit_loss_sec: float
 

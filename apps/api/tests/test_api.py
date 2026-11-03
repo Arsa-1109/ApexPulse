@@ -227,6 +227,9 @@ def test_analytics_stints_filtering():
     kpis = data["kpis"]
     assert kpis["lap_count"] > 0
     assert kpis["mean_lap_time"] > 60.0
+    assert kpis["fastest_lap"] > 60.0
+    assert kpis["total_race_time"] > 3000.0
+    assert kpis["deg_slope_sec_per_lap"] > 0
     assert kpis["pit_loss_sec"] > 0
     assert len(data["stints"]) > 0
 

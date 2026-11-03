@@ -233,6 +233,7 @@ export interface StintsKpiSummary {
   lap_count: number;
   mean_lap_time: number;
   fastest_lap: number;
+  total_race_time?: number;
   deg_slope_sec_per_lap: number;
   pit_loss_sec: number;
 }
