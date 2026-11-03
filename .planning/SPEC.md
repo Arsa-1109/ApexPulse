@@ -253,15 +253,15 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
 - [x] **AC-01:** `apps/api/data/laps.parquet` and `apps/api/models/lgbm_pace_v1.joblib` + `backtest_metrics.json` exist and are generated reproducibly via `python -m app.ml.train_and_backtest`.
 - [x] **AC-02:** Held-out race backtest proves `LightGBM` (`P50`) achieves lower single-lap $\text{MAE}$ (`0.135s`) and lower cumulative stint error (`0.77s`) than the OLS Linear Compound Slope baseline (`0.283s`), with empirical $\text{P10–P90}$ coverage between $70\%$ and $90\%$ (`79.6%`).
 - [x] **AC-03:** `POST /api/v1/strategy/simulate` returns actual vs counterfactual lap arrays, $\text{P10}/\text{P50}/\text{P90}$ uncertainty bands, traffic re-entry flags, and out-of-distribution warnings in $< 150\text{ ms}$.
-- [ ] **AC-04:** `GET /api/v1/analytics/stints` filters stints across `year`, `grand_prix`, `driver`, `compound`, and `stint_number`, returning accurate KPI summaries and table rows.
+- [x] **AC-04:** `GET /api/v1/analytics/stints` filters stints across `year`, `grand_prix`, `driver`, `compound`, and `stint_number`, returning accurate KPI summaries and table rows.
 - [x] **AC-05:** `GET /api/v1/telemetry/compare` returns $\Delta d = 1.0\text{ m}$ resampled telemetry including cumulative $\Delta t(d)$, rendered at $60\text{ fps}$ in `uPlot` / HTML5 Canvas.
-- [ ] **AC-06:** Full CRUD lifecycle (`POST`, `GET`, `PUT`, `DELETE`) passes in `pytest` and UI for both `RaceStrategy` and `TelemetryBookmark`.
-- [ ] **AC-07:** `POST /api/v1/ai/diagnose` generates strategic insights explicitly referencing the currently filtered stint KPIs, counterfactual simulation delta, and telemetry corner deficits.
+- [x] **AC-06:** Full CRUD lifecycle (`POST`, `GET`, `PUT`, `DELETE`) passes in `pytest` and UI for both `RaceStrategy` and `TelemetryBookmark`.
+- [x] **AC-07:** `POST /api/v1/ai/diagnose` generates strategic insights explicitly referencing the currently filtered stint KPIs, counterfactual simulation delta, and telemetry corner deficits.
 - [x] **AC-08:** `apps/web/src/lib/api.ts` is the sole frontend API client, with zero `alert()` calls and zero silent `.catch(() => [])` masks.
-- [ ] **AC-09:** Dedicated multi-page routes (`/`, `/simulator`, `/telemetry`, `/analytics`) and global slide-over drawers (`ApexAI` and `Saved Strategies CRUD`) render cleanly without single-page scroll clutter.
-- [ ] **AC-10:** Theme switcher supports `System` (default via `prefers-color-scheme`), `Dark`, and `Light` modes across all pages and the HTML5 telemetry canvas.
-- [ ] **AC-11:** Every feature page (`/simulator`, `/telemetry`, `/analytics`) provides both a 3-Step Visual Welcome Card (with **"Load Demo Scenario"**) and an Interactive Step-by-Step Spotlight Tour.
-- [ ] **AC-12:** Default views are visual-first and free of raw LaTeX/jargon clutter, while toggling **`Under the Hood: ON`** reveals the physics-normalized residual equation ($\tilde{T}_{i,l}$) and held-out `LightGBM` benchmark tables.
+- [x] **AC-09:** Dedicated multi-page routes (`/`, `/simulator`, `/telemetry`, `/analytics`) and global slide-over drawers (`ApexAI` and `Saved Strategies CRUD`) render cleanly without single-page scroll clutter.
+- [x] **AC-10:** Theme switcher supports `System` (default via `prefers-color-scheme`), `Dark`, and `Light` modes across all pages and the HTML5 telemetry canvas.
+- [x] **AC-11:** Every feature page (`/simulator`, `/telemetry`, `/analytics`) provides both a 3-Step Visual Welcome Card (with **"Load Demo Scenario"**) and an Interactive Step-by-Step Spotlight Tour.
+- [x] **AC-12:** Default views are visual-first and free of raw LaTeX/jargon clutter, while toggling **`Under the Hood: ON`** reveals the physics-normalized residual equation ($\tilde{T}_{i,l}$) and held-out `LightGBM` benchmark tables.
 
 ---
 
