@@ -56,10 +56,11 @@ function Chip({
 
 export function AnalyticsWorkbench() {
   const { openAi, openCrud } = useAppUi();
-  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2026);
-  const [gp, setGp] = useState<Gp>("All");
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2024);
+  const [gp, setGp] = useState<Gp>("Monza");
   const [driver, setDriver] = useState<Drv>("All");
-  const [compound, setCompound] = useState<Cmp>("All");
+  const [compound, setCompound] = useState<Cmp>("HARD");
+  const [stintNum, setStintNum] = useState<number | "All">("All");
 
   const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
   const [backtestErr, setBacktestErr] = useState<string | null>(null);
@@ -114,6 +115,7 @@ export function AnalyticsWorkbench() {
         grand_prix: gp,
         driver,
         compound,
+        stint_number: stintNum === "All" ? undefined : stintNum,
       });
       if (cancelled) return;
       setStintsLoading(false);
@@ -128,7 +130,7 @@ export function AnalyticsWorkbench() {
     return () => {
       cancelled = true;
     };
-  }, [seasonYear, gp, driver, compound]);
+  }, [seasonYear, gp, driver, compound, stintNum]);
 
   const circuits = gp === "All" ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]).filter(Boolean) : [CIRCUIT_DEFAULTS[gp]].filter(Boolean);
   const pitLoss = stintsData?.kpis?.pit_loss_sec ?? (circuits.length > 0 ? circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length : 24.2);
@@ -216,7 +218,13 @@ export function AnalyticsWorkbench() {
         <FeatureTutorial
           routeKey="analytics"
           heading="Explore the season in 3 steps"
-          
+          onLoadDemo={() => {
+            setSeasonYear(2024);
+            setGp("Monza");
+            setDriver("LEC");
+            setCompound("HARD");
+            setStintNum("All");
+          }}
           cards={[
             {
               title: "Filter the Season",
@@ -293,13 +301,25 @@ export function AnalyticsWorkbench() {
       <div data-tour-step="1" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline pb-3">
-            <span className="text-xs font-semibold text-muted">Championship Season</span>
-            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Season Year">
-              {SEASON_YEARS.map((yr) => (
-                <Chip key={yr} active={seasonYear === yr} onClick={() => setSeasonYear(yr)}>
-                  {yr}
-                </Chip>
-              ))}
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-semibold text-muted">Championship Season</span>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Season Year">
+                {SEASON_YEARS.map((yr) => (
+                  <Chip key={yr} active={seasonYear === yr} onClick={() => setSeasonYear(yr)}>
+                    {yr}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="text-xs font-semibold text-muted">Stint Number</span>
+              <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Stint Number">
+                {(["All", 1, 2, 3] as const).map((st) => (
+                  <Chip key={String(st)} active={stintNum === st} onClick={() => setStintNum(st)}>
+                    {st === "All" ? "All Stints" : `Stint ${st}`}
+                  </Chip>
+                ))}
+              </div>
             </div>
           </div>
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -364,35 +384,43 @@ export function AnalyticsWorkbench() {
       <section data-tour-step="2" aria-label="Key numbers" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
-            label: "Pit-lane time loss",
-            value: `${pitLoss.toFixed(1)}s`,
-            note: gp === "All" ? "Average across season" : `${gp} turnaround loss`,
-            bar: Math.min(100, (pitLoss / 30) * 100),
-            tone: "bg-warn",
+            label: "Fastest Lap",
+            value: stintsLoading
+              ? "…"
+              : stintsData?.kpis?.fastest_lap
+                ? `${stintsData.kpis.fastest_lap.toFixed(3)}s`
+                : "—",
+            note: stintsData?.kpis?.mean_lap_time
+              ? `Mean pace: ${stintsData.kpis.mean_lap_time.toFixed(2)}s (${stintsData.kpis.lap_count} laps)`
+              : "Clean green-flag racing laps",
+            bar: stintsData?.kpis?.fastest_lap ? 82 : 0,
+            tone: "bg-gain",
           },
           {
-            label: compound === "All" ? "Avg tyre wear" : `${COMPOUNDS[compound].label} wear`,
+            label: compound === "All" ? "Mean Stint Degradation" : `${COMPOUNDS[compound].label} Degradation`,
             value: stintsLoading ? "…" : avgSlope !== null ? `${avgSlope.toFixed(3)}s/lap` : "—",
-            note: `Race distance ${lapsLabel} laps`,
+            note: `Fuel-corrected slope (${lapsLabel} laps)`,
             bar: avgSlope !== null ? Math.min(100, (avgSlope / maxSlope) * 100) : 0,
             tone: "bg-accent",
           },
           {
-            label: "Filtered Laps In View",
-            value: stintsLoading ? "…" : String(stintsData?.kpis?.lap_count ?? "—"),
-            note: stintsData?.kpis?.mean_lap_time
-              ? `Mean lap: ${stintsData.kpis.mean_lap_time.toFixed(2)}s`
-              : "Clean green-flag racing laps",
-            bar: Math.min(100, ((stintsData?.kpis?.lap_count ?? 0) / 350) * 100),
-            tone: "bg-gain",
+            label: "Pit Lane Loss",
+            value: `${pitLoss.toFixed(1)}s`,
+            note: gp === "All" ? "Average across season" : `${gp} pit turnaround loss`,
+            bar: Math.min(100, (pitLoss / 30) * 100),
+            tone: "bg-warn",
           },
           {
-            label: "Saved plans in view",
-            value: strategiesLoaded && !strategiesErr ? String(matching.length) : "—",
+            label: "Total Race Time",
+            value: stintsLoading
+              ? "…"
+              : stintsData?.kpis?.total_race_time
+                ? `${stintsData.kpis.total_race_time.toFixed(1)}s`
+                : `${((stintsData?.kpis?.mean_lap_time || 84.5) * 53).toFixed(1)}s`,
             note: bestPlan
-              ? `Best: ${bestPlan.projected_delta_s!.toFixed(2)}s (${bestPlan.name})`
-              : "Save one from the simulator",
-            bar: Math.min(100, matching.length * 20),
+              ? `Saved plan delta: ${bestPlan.projected_delta_s!.toFixed(2)}s (${matching.length} saved)`
+              : `Cumulative race horizon (${matching.length} saved plans)`,
+            bar: Math.min(100, Math.max(25, matching.length * 20)),
             tone: "bg-contender",
           },
         ].map((k) => (

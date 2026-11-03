@@ -75,7 +75,7 @@ export function TelemetryCanvas() {
   const { openAi, openCrud } = useAppUi();
   const { resolvedTheme } = useTheme();
 
-  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2026);
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2024);
   const [grandPrix, setGrandPrix] = useState<string>("Monza");
   const [driver1, setDriver1] = useState<string>("LEC");
   const [driver2, setDriver2] = useState<string>("PIA");
@@ -358,6 +358,12 @@ export function TelemetryCanvas() {
 
   const saveBookmark = () =>
     openCrud({
+      defaultTab: "bookmarks",
+      bookmarkCorner: `${nearestCorner.name} (${clampedHover}m)`,
+      bookmarkDriver1: driver1,
+      bookmarkDriver2: driver2,
+      bookmarkSession: `${seasonYear}-${grandPrix}-R`,
+      bookmarkNotes: `Telemetry bookmark: ${nearestCorner.name} (${clampedHover}m). ${headline}`,
       name: `${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
       driver: driver1,
       grand_prix: grandPrix,
@@ -384,7 +390,13 @@ export function TelemetryCanvas() {
           <FeatureTutorial
             routeKey="telemetry"
             heading="Compare two drivers in 3 steps"
-            
+            onLoadDemo={() => {
+              setSeasonYear(2024);
+              setGrandPrix("Monza");
+              setDriver1("LEC");
+              setDriver2("PIA");
+              setHoverIndex(4120);
+            }}
             cards={[
               {
                 title: "Pick Two Drivers",

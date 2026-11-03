@@ -213,7 +213,9 @@ export function FeatureTutorial({ routeKey, heading, cards, tour, onLoadDemo }: 
 
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <button type="button" onClick={demo} className="button-island group self-start">
-                <span className="text-sm font-semibold">{onLoadDemo ? "Reset Default View" : "Explore Workbench"}</span>
+                <span className="text-sm font-semibold">
+                  {onLoadDemo ? "Load Demo Scenario & Try It" : "Explore Workbench"}
+                </span>
                 <span className="button-island-icon">
                   <ArrowUpRight className="size-4" aria-hidden="true" />
                 </span>

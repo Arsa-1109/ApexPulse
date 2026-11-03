@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, MapPin, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Edit2, MapPin, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   apexApi,
   RaceStrategyRead,
@@ -41,6 +41,9 @@ export function StrategyCrudDrawer() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [editingStrategyId, setEditingStrategyId] = useState<string | null>(null);
+  const [editStrategyName, setEditStrategyName] = useState("");
+  const [editStrategyNotes, setEditStrategyNotes] = useState("");
 
   const [name, setName] = useState("");
   const [driver, setDriver] = useState("PIA");
@@ -59,6 +62,9 @@ export function StrategyCrudDrawer() {
   const [bmSession, setBmSession] = useState("2024-Monza-R");
   const [bmNotes, setBmNotes] = useState("");
   const [bmSaving, setBmSaving] = useState(false);
+  const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
+  const [editBookmarkCorner, setEditBookmarkCorner] = useState("");
+  const [editBookmarkNotes, setEditBookmarkNotes] = useState("");
 
   const loadStrategies = useCallback(async () => {
     setLoading(true);
@@ -96,12 +102,18 @@ export function StrategyCrudDrawer() {
   // Prefill the form when a page hands over a draft.
   useEffect(() => {
     if (!crudOpen || !crudDraft) return;
+    if (crudDraft.defaultTab) setActiveTab(crudDraft.defaultTab);
     if (crudDraft.name) setName(crudDraft.name);
     if (crudDraft.driver) setDriver(crudDraft.driver);
     if (crudDraft.grand_prix) setGrandPrix(crudDraft.grand_prix);
     if (crudDraft.notes !== undefined) setNotes(crudDraft.notes);
     if (crudDraft.stints?.length) setStints(crudDraft.stints);
     setProjected(crudDraft.projected_delta_s);
+    if (crudDraft.bookmarkCorner) setBmCorner(crudDraft.bookmarkCorner);
+    if (crudDraft.bookmarkDriver1) setBmDriver1(crudDraft.bookmarkDriver1);
+    if (crudDraft.bookmarkDriver2) setBmDriver2(crudDraft.bookmarkDriver2);
+    if (crudDraft.bookmarkSession) setBmSession(crudDraft.bookmarkSession);
+    if (crudDraft.bookmarkNotes !== undefined) setBmNotes(crudDraft.bookmarkNotes);
   }, [crudOpen, crudDraft]);
 
   const onCreateStrategy = async (e: React.FormEvent) => {
@@ -133,6 +145,21 @@ export function StrategyCrudDrawer() {
       setFormError(
         `${res.error ?? "Save failed."} Your draft is still here, nothing was lost.`
       );
+    }
+  };
+
+  const onUpdateStrategy = async (id: string) => {
+    const res = await apexApi.updateStrategy(id, {
+      name: editStrategyName.trim() || undefined,
+      tyre_deg_notes: editStrategyNotes.trim() || undefined,
+    });
+    setMeta({ action: "PUT /strategies", status: res.status, ms: res.measured_roundtrip_ms });
+    setEditingStrategyId(null);
+    if (res.ok && res.data) {
+      setItems((prev) => prev.map((s) => (s.id === id ? res.data! : s)));
+      setListError(null);
+    } else {
+      setListError(res.error ?? "Update failed.");
     }
   };
 
@@ -171,6 +198,21 @@ export function StrategyCrudDrawer() {
       await loadBookmarks();
     } else {
       setBmError(res.error ?? "Failed to save telemetry bookmark.");
+    }
+  };
+
+  const onUpdateBookmark = async (id: string) => {
+    const res = await apexApi.updateBookmark(id, {
+      corner_or_sector: editBookmarkCorner.trim() || undefined,
+      notes: editBookmarkNotes.trim() || undefined,
+    });
+    setMeta({ action: "PUT /bookmarks", status: res.status, ms: res.measured_roundtrip_ms });
+    setEditingBookmarkId(null);
+    if (res.ok && res.data) {
+      setBookmarks((prev) => prev.map((b) => (b.id === id ? res.data! : b)));
+      setBmError(null);
+    } else {
+      setBmError(res.error ?? "Update failed.");
     }
   };
 
@@ -375,22 +417,77 @@ export function StrategyCrudDrawer() {
                 {items.map((s) => (
                   <li key={s.id} className="rounded-2xl border border-hairline bg-well p-3">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-semibold text-ink">{s.name}</p>
-                        <p className="text-xs text-ink-2">
-                          {s.grand_prix} {s.year} · {s.driver}
-                          {s.pit_laps?.length ? ` · pit L${s.pit_laps.join(", L")}` : ""}
-                        </p>
+                      <div className="min-w-0 flex-1">
+                        {editingStrategyId === s.id ? (
+                          <div className="flex flex-col gap-2">
+                            <input
+                              type="text"
+                              value={editStrategyName}
+                              onChange={(e) => setEditStrategyName(e.target.value)}
+                              aria-label="Edit strategy name"
+                              className={FIELD}
+                            />
+                            <input
+                              type="text"
+                              value={editStrategyNotes}
+                              onChange={(e) => setEditStrategyNotes(e.target.value)}
+                              placeholder="Notes"
+                              aria-label="Edit strategy notes"
+                              className={FIELD}
+                            />
+                            <div className="flex gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => void onUpdateStrategy(s.id)}
+                                className="flex items-center gap-1 rounded-full bg-gain px-3 py-1 text-xs font-semibold text-white"
+                              >
+                                <Check className="size-3.5" /> Save update
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingStrategyId(null)}
+                                className="rounded-full border border-hairline-strong px-3 py-1 text-xs font-semibold text-ink"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="truncate text-sm font-semibold text-ink">{s.name}</p>
+                            <p className="text-xs text-ink-2">
+                              {s.grand_prix} {s.year} · {s.driver}
+                              {s.pit_laps?.length ? ` · pit L${s.pit_laps.join(", L")}` : ""}
+                            </p>
+                            {s.notes && (
+                              <p className="mt-1 text-xs text-muted italic">“{s.notes}”</p>
+                            )}
+                          </>
+                        )}
                       </div>
-                      {confirmId !== s.id && (
-                        <button
-                          type="button"
-                          onClick={() => setConfirmId(s.id)}
-                          aria-label={`Delete ${s.name}`}
-                          className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-warn/10 hover:text-warn"
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
+                      {confirmId !== s.id && editingStrategyId !== s.id && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStrategyId(s.id);
+                              setEditStrategyName(s.name || "");
+                              setEditStrategyNotes(s.notes || "");
+                            }}
+                            aria-label={`Edit ${s.name}`}
+                            className="flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-surface hover:text-ink"
+                          >
+                            <Edit2 className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmId(s.id)}
+                            aria-label={`Delete ${s.name}`}
+                            className="flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-warn/10 hover:text-warn"
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </div>
                       )}
                     </div>
                     <div className="mt-2 flex items-center gap-1.5">
@@ -552,26 +649,80 @@ export function StrategyCrudDrawer() {
                 {bookmarks.map((b) => (
                   <li key={b.id} className="rounded-2xl border border-hairline bg-well p-3">
                     <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                          <MapPin className="size-3.5 text-accent shrink-0" />
-                          <span className="truncate">{b.corner_or_sector}</span>
-                        </p>
-                        <p className="text-xs text-ink-2">
-                          {b.driver1} vs {b.driver2} · {b.session_id}
-                        </p>
-                        {b.notes && (
-                          <p className="mt-1 text-xs text-muted italic">“{b.notes}”</p>
+                      <div className="min-w-0 flex-1">
+                        {editingBookmarkId === b.id ? (
+                          <div className="flex flex-col gap-2">
+                            <input
+                              type="text"
+                              value={editBookmarkCorner}
+                              onChange={(e) => setEditBookmarkCorner(e.target.value)}
+                              aria-label="Edit bookmark corner"
+                              className={FIELD}
+                            />
+                            <input
+                              type="text"
+                              value={editBookmarkNotes}
+                              onChange={(e) => setEditBookmarkNotes(e.target.value)}
+                              placeholder="Engineering notes"
+                              aria-label="Edit bookmark notes"
+                              className={FIELD}
+                            />
+                            <div className="flex gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => void onUpdateBookmark(b.id)}
+                                className="flex items-center gap-1 rounded-full bg-gain px-3 py-1 text-xs font-semibold text-white"
+                              >
+                                <Check className="size-3.5" /> Save update
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingBookmarkId(null)}
+                                className="rounded-full border border-hairline-strong px-3 py-1 text-xs font-semibold text-ink"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                              <MapPin className="size-3.5 text-accent shrink-0" />
+                              <span className="truncate">{b.corner_or_sector}</span>
+                            </p>
+                            <p className="text-xs text-ink-2">
+                              {b.driver1} vs {b.driver2} · {b.session_id}
+                            </p>
+                            {b.notes && (
+                              <p className="mt-1 text-xs text-muted italic">“{b.notes}”</p>
+                            )}
+                          </>
                         )}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void onDeleteBookmark(b.id)}
-                        aria-label={`Delete bookmark ${b.corner_or_sector}`}
-                        className="flex size-8 shrink-0 items-center justify-center rounded-full text-ink-2 hover:bg-warn/10 hover:text-warn"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
+                      {editingBookmarkId !== b.id && (
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingBookmarkId(b.id);
+                              setEditBookmarkCorner(b.corner_or_sector || "");
+                              setEditBookmarkNotes(b.notes || "");
+                            }}
+                            aria-label={`Edit bookmark ${b.corner_or_sector}`}
+                            className="flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-surface hover:text-ink"
+                          >
+                            <Edit2 className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteBookmark(b.id)}
+                            aria-label={`Delete bookmark ${b.corner_or_sector}`}
+                            className="flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-warn/10 hover:text-warn"
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}

@@ -60,7 +60,14 @@ export interface PageContextPayload {
   chips: string[];
 }
 
-export type StrategyDraft = Partial<RaceStrategyCreatePayload>;
+export interface StrategyDraft extends Partial<RaceStrategyCreatePayload> {
+  defaultTab?: "strategies" | "bookmarks";
+  bookmarkCorner?: string;
+  bookmarkDriver1?: string;
+  bookmarkDriver2?: string;
+  bookmarkSession?: string;
+  bookmarkNotes?: string;
+}
 
 interface AppUiValue {
   aiOpen: boolean;
