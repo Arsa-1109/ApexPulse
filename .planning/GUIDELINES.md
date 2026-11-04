@@ -10,7 +10,7 @@
 
 We are building a standout engineering artifact that simultaneously achieves:
 1. **Academic Excellence:** Maximum marks (20/20) under Ms. Shrilaxmi Gidd's rubric (CRUD persistence, dynamic data analytics/filtering, and AI integrated directly with filtered project data).
-2. **Career Signal:** A Tier-1 resume project for Software Engineering (SWE) and Machine Learning (ML) internships in the ₹15–35 Lakhs Per Annum (LPA) band.
+2. **Portfolio Grade:** A production-grade systems project showcasing high-performance full-stack web engineering, distributed ML pipelines, and real-time telemetry processing.
 
 To avoid the architectural failure patterns observed during our ASYNC '26 hackathon post-mortem (silent error masks, nine conflicting API clients, late-stage cosmetic refactors, and unintegrated parallel tracks), both teammates must adhere strictly to the following six operational rules.
 

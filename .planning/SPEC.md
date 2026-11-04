@@ -174,7 +174,7 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
 
 ---
 
-## 7. Architecture & Resume-Signal Justification
+## 7. System Architecture & Technical Trade-offs
 
 ```
 [Next.js 14 Web Workbench (TypeScript + Tailwind CSS)]
@@ -193,7 +193,7 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
   └── /api/v1/ai/diagnose  ──► Gemini Structured Context Analyzer (+ Offline Deterministic Fallback)
 ```
 
-| Architectural Choice | Why We Chose It | ₹15–35 LPA SWE/ML Interview Signal |
+| Architectural Choice | Why We Chose It | Engineering Trade-off & System Impact |
 | :--- | :--- | :--- |
 | **`uPlot` HTML5 Canvas** for Telemetry + **`Recharts`** for Stint Curves | $5,800\text{ m} \times 2\text{ drivers} \times 5\text{ channels} = 58,000$ points freezes SVG DOM (`Recharts`); Canvas renders in $< 15\text{ ms}$ at $60\text{ fps}$. | Demonstrates frontend rendering performance mastery (DOM SVG vs HTML5 Canvas memory/frame-time trade-offs). |
 | **Two-Tier OLTP (`SQLModel`) + OLAP (`Parquet`/`DuckDB`) Storage** | User CRUD (`RaceStrategy`, `TelemetryBookmark`) needs relational ACID transactions; multi-season lap filtering and ML inference need columnar scans. | Proves systems-level understanding of Online Transaction Processing (OLTP) vs Online Analytical Processing (OLAP). |
@@ -262,30 +262,3 @@ Every feature was audited against four gates: **(a) Serves the Wedge**, **(b) $<
 - [x] **AC-10:** Theme switcher supports `System` (default via `prefers-color-scheme`), `Dark`, and `Light` modes across all pages and the HTML5 telemetry canvas.
 - [x] **AC-11:** Every feature page (`/simulator`, `/telemetry`, `/analytics`) provides both a 3-Step Visual Welcome Card (with **"Load Demo Scenario"**) and an Interactive Step-by-Step Spotlight Tour.
 - [x] **AC-12:** Default views are visual-first and free of raw LaTeX/jargon clutter, while toggling **`Under the Hood: ON`** reveals the physics-normalized residual equation ($\tilde{T}_{i,l}$) and held-out `LightGBM` benchmark tables.
-
----
-
-## 11. Interview Narrative & Resume Bullets (₹15–35 LPA SWE / ML Band)
-
-Once all acceptance criteria pass, Arya and Aditya will use these exact, verifiable resume bullets (populated with the verified numbers from `backtest_metrics.json`):
-
-- **Resume Bullet 1 (ML Systems & Counterfactual Inference):**
-  *"Built a counterfactual Formula 1 pit-strategy simulator in Python (`FastAPI`, `LightGBM`) across `12,276+` green-flag laps (`2023–2025`), decoupling Newtonian fuel-burn physics ($\approx 0.033\text{ s/lap}$) from non-linear tyre wear via monotonic constraints and calibrated $\text{P10}/\text{P50}/\text{P90}$ quantile regression, cutting held-out race stint prediction error by `52.2%` over per-compound linear baselines (`0.135s` vs `0.283s` MAE, `79.6%` empirical P10–P90 coverage)."*
-- **Resume Bullet 2 (High-Frequency Telemetry & OLTP/OLAP Architecture):**
-  *"Architected a two-tier storage and visualization pipeline pairing `SQLModel` (`PostgreSQL`/`SQLite`) for strategy CRUD with columnar `Apache Parquet` caches and $\Delta d = 1.0\text{ m}$ spatial interpolation (`NumPy`), rendering `50,000+` synchronized telemetry points at `60 fps` in `Next.js 14` via HTML5 Canvas with `< 25 ms` p95 API latency."*
-- **Resume Bullet 3 (Full-Stack Analytics & Context-Grounded AI Engineering):**
-  *"Engineered a live-synced motorsport analytics workbench (`Jolpica` + `FastF1`) featuring multi-dimensional stint filtering, dirty-air traffic re-entry detection, and a tool-grounded `Gemini` AI Race Engineer (`ApexAI`) with deterministic offline fallback for real-time undercut/overcut diagnostics."*
-
----
-
-## 12. Socratic Interview & Decision Log (`brainstorming` + `gsd-spec-phase`)
-
-| Round | Phase / Perspective | Core Question & Conflict Surfaced | Locked Decision & Rationale |
-| :---: | :--- | :--- | :--- |
-| **1** | **Phase 1: Wedge & Target User** *(Researcher)* | Initial response proposed *"drivers' stats, team stats and session stats just like F1.com + more features"*, conflicting with the goal to kill the "everything F1" framing. |Issued critical pushback against building a generic F1.com clone. Reframed stats/filters as a unified context bar feeding the core strategy & telemetry workbench. |
-| **2** | **Phase 2: Competitor Audit** *(Simplifier)* | Team requested a mixture of telemetry, multi-page portal, and automatic race updates, assuming Antigravity could code everything effortlessly. | Executed live `firecrawl` audit (OpenF1, Jolpica, F1-Tempo, TracingInsights, RaceBox). Proved static stats and naive Monte Carlo loops are already solved; locked single `api.ts` guardrail and focused 85% of effort on backtested counterfactual simulation + $\Delta d = 1.0\text{ m}$ telemetry. |
-| **3** | **Phase 3A: ML Formulation & Split** *(Researcher)* | How to define the target variable, features, and split without conflating fuel weight with tyre wear or leaking intra-race data. | Locked **Option A**: Fuel-corrected green-flag pace residual $\tilde{T}_{i,l}$ ($\gamma_{\text{fuel}} \approx 0.033\text{ s/lap}$) trained on 2023–2025 dry laps using a strict **by-race holdout split**. |
-| **4** | **Phase 3B: Model Evaluation & Limits** *(Failure Analyst)* | How to prove `LightGBM` beats naive heuristics and prevent tree extrapolation / dirty-air confounding in counterfactuals. | Locked **Option A**: Benchmark against Naive Median and OLS Linear Compound Slope across Lap $\text{MAE}$, $\text{RMSE}$, and Cumulative Stint Error; output $\text{P10}/\text{P50}/\text{P90}$ quantile bands; enforce positive monotonicity on `tyre_life`; flag traffic re-entry ($< 1.5\text{ s}$) and out-of-distribution stint lengths. |
-| **5** | **Phase 4: Feature Triage** *(Boundary Keeper)* | Which candidate features pass the 4 tests (Wedge, $<60\text{ s}$ demo, 3-week build, Honesty). | Locked **5 MUSTs** (Dynamic Filtered Analytics, LightGBM Counterfactual Simulator, $\Delta d=1.0\text{ m}$ Telemetry, Strategy/Bookmark CRUD, Grounded `ApexAI`), **2 gated SHOULDs** (2D GPS Track Map, DuckDB Parquet SQL), and **4 permanent CUTs** (WebSocket 20-car replay, fake Monte Carlo, ChromaDB FIA PDF RAG, 3D landing pages). |
-| **6** | **Phase 5–7: Architecture, 48h Slice & Schedule** *(Seed Closer)* | How to prevent SVG lag, cold `FastF1` hangs, and TARS-style team merge collisions while protecting Nov 2–7 academic deadlines. | Locked `uPlot` Canvas + `Recharts`, Two-Tier `SQLModel` + `Parquet` storage, the **48-Hour First Vertical Slice** (`Parquet -> LightGBM -> FastAPI -> Next.js + Save CRUD`), the **Arya/Aditya domain split**, the `02–05 Nov` academic buffer, and the **`08-Nov 23:59 IST` 48-hour freeze**. |
-| **7** | **Phase 8: Multi-Page Visual UX, Dual Theme & Layman Onboarding Pivot** *(UX Architect / `impeccable`)* | Single-page scrolling workbench felt text-heavy and overwhelming ("rocket science") to non-F1 users, lacked Light Mode, and mixed landing content with deep tools. | Locked **Multi-Page App Router** (`/`, `/simulator`, `/telemetry`, `/analytics`), **Slide-Over Drawers** for `ApexAI` & `CRUD`, **System/Dark/Light Theme Toggle**, **Dual-Layer Beginner Tutorials** (3-Step Visual Welcome Card + Interactive Spotlight Tour), and the **`"Under the Hood"` Evaluator Toggle** (see [`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md)). |
