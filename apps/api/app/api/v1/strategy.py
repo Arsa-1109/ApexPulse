@@ -21,20 +21,14 @@ class StintSpec(BaseModel):
 
 
 class CounterfactualSimulateRequest(BaseModel):
-    year: int = Field(default=2024, ge=2018, le=2026)
-    grand_prix: str = Field(default="Monza", description="Grand Prix circuit name")
-    driver: str = Field(default="PIA", min_length=3, max_length=3)
-    actual_stints: List[StintSpec] = Field(
-        default_factory=lambda: [
-            StintSpec(stint_number=1, compound="MEDIUM", start_lap=1, end_lap=16),
-            StintSpec(stint_number=2, compound="HARD", start_lap=17, end_lap=38),
-            StintSpec(stint_number=3, compound="HARD", start_lap=39, end_lap=53),
-        ]
-    )
+    year: int = Field(default=2026, ge=2018, le=2026)
+    grand_prix: str = Field(default="Mexico City", description="Grand Prix circuit name")
+    driver: str = Field(default="NOR", min_length=3, max_length=3)
+    actual_stints: List[StintSpec] = Field(default_factory=list)
     counterfactual_stints: List[StintSpec] = Field(
         default_factory=lambda: [
-            StintSpec(stint_number=1, compound="MEDIUM", start_lap=1, end_lap=16),
-            StintSpec(stint_number=2, compound="HARD", start_lap=17, end_lap=53),
+            StintSpec(stint_number=1, compound="MEDIUM", start_lap=1, end_lap=24),
+            StintSpec(stint_number=2, compound="HARD", start_lap=25, end_lap=71),
         ]
     )
 
@@ -45,8 +39,9 @@ def simulate_strategy_endpoint(
 ) -> Dict[str, Any]:
     """
     Execute fuel-corrected LightGBM Quantile (P10/P50/P90) counterfactual pit-stop
-    strategy rollout with circuit pit-lane loss, dirty-air traffic re-entry
-    detection (< 1.5s), and out-of-distribution stint length warnings.
+    strategy rollout (1-Stop, 2-Stop, or 3-Stop) with circuit pit-lane loss,
+    pit-window track rejoin rival gap analysis (< 1.5s dirty air), stint comparison
+    summaries, and out-of-distribution stint length warnings.
     """
     try:
         actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]

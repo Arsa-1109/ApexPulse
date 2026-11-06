@@ -139,7 +139,8 @@ def get_dual_driver_comparison(
     try:
         cache_df = _get_cached_telemetry_df()
         gp_matches = cache_df[
-            cache_df["grand_prix"].str.lower() == (canonical_gp or grand_prix).strip().lower()
+            (cache_df["grand_prix"].str.lower() == (canonical_gp or grand_prix).strip().lower())
+            & (cache_df["year"] == int(year))
         ]
 
         d1_df = pd.DataFrame()

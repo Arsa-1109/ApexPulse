@@ -51,7 +51,7 @@ class RaceStrategyBase(SQLModel):
     name: Optional[str] = Field(default="Counterfactual Strategy Plan")
     driver: Optional[str] = Field(default="LEC")
     grand_prix: str = Field(index=True, description="Grand Prix name (e.g. Monza, Silverstone)")
-    year: int = Field(default=2024, index=True)
+    year: int = Field(default=2026, index=True)
     planned_stops: int = Field(default=1, ge=0, le=4)
     stints_config: str = Field(
         default="[]",
@@ -75,7 +75,7 @@ class RaceStrategyCreate(SQLModel):
     name: Optional[str] = "Counterfactual Strategy Plan"
     driver: Optional[str] = "LEC"
     grand_prix: str
-    year: int = 2024
+    year: int = 2026
     planned_stops: Optional[int] = None
     stints_config: Optional[str] = None
     stints: Optional[List[Dict[str, Any]]] = None
@@ -113,7 +113,7 @@ class RaceStrategyRead(RaceStrategyBase):
 # Telemetry Bookmark Models (CRUD)
 # ==========================================
 class TelemetryBookmarkBase(SQLModel):
-    session_id: str = Field(index=True, description="e.g. 2024-Monza-Qualifying")
+    session_id: str = Field(index=True, description="e.g. 2026-Mexico City-R")
     driver1: str = Field(description="3-letter driver code e.g. VER")
     driver2: str = Field(description="3-letter driver code e.g. LEC")
     corner_or_sector: str = Field(description="e.g. Turn 1 (Variante del Rettifilo)")
@@ -177,6 +177,7 @@ class StintsFilterState(BaseModel):
     year: Optional[int] = None
     grand_prix: Optional[str] = None
     driver: Optional[str] = None
+    team: Optional[str] = None
     compound: Optional[str] = None
     stint_number: Optional[int] = None
 
@@ -195,6 +196,7 @@ class FilteredStintItem(BaseModel):
     grand_prix: str
     year: int
     driver: str
+    team: str = "Unknown"
     stint_number: int
     compound: str
     lap_count: int
@@ -205,10 +207,30 @@ class FilteredStintItem(BaseModel):
     deg_slope_sec_per_lap: float
 
 
+class DegradationCurvePoint(BaseModel):
+    tyre_life: int
+    mean_lap_time: float
+    mean_residual_s: float
+    sample_count: int
+
+
+class DriverPaceItem(BaseModel):
+    driver: str
+    team: str
+    lap_count: int
+    median_lap_time: float
+    fastest_lap: float
+    iqr_lap_time: float
+    deg_slope_sec_per_lap: float
+    dominant_compound: str
+
+
 class StintsResponse(BaseModel):
     filters: StintsFilterState
     kpis: StintsKpiSummary
     stints: List[FilteredStintItem]
+    degradation_curves: Dict[str, List[DegradationCurvePoint]] = PydanticField(default_factory=dict)
+    driver_pace_summary: List[DriverPaceItem] = PydanticField(default_factory=list)
 
 
 # ==========================================

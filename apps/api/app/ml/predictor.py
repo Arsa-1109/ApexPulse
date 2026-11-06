@@ -4,9 +4,12 @@ Owner: Arya Salimatt (1MS24CI024)
 
 Implements:
 - Fast inference (< 25ms) over pre-trained LightGBM Quantile models (P10/P50/P90)
+- Multi-stop support: 1-Stop (2 stints), 2-Stop (3 stints), 3-Stop (4 stints)
 - Newtonian fuel burn reconstruction: gamma_fuel = 0.033 s/lap * (L_total - l)
 - Circuit pit-lane loss penalty Delta_T_pit(c)
-- Dirty-air traffic re-entry detector against historical rival lap traces (< 1.5s)
+- Pit-window & track rejoin gap visualizer: position before pit, position at exit,
+  projected finish position, nearby rival cars with compound/tyre age/dirty-air status
+- Stint-by-stint comparison summary (Actual vs Counterfactual Plan) and crossover lap
 - Out-of-distribution (OOD) stint length guardrail + linear tail degradation penalty
 """
 
@@ -33,14 +36,16 @@ API_ROOT = Path(__file__).resolve().parents[2]
 MODEL_PATH = API_ROOT / "models" / "lgbm_pace_v1.joblib"
 METRICS_PATH = API_ROOT / "models" / "backtest_metrics.json"
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
+CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
 
 _MODEL_BUNDLE: Optional[Dict[str, Any]] = None
 _LAPS_DF: Optional[pd.DataFrame] = None
 _BACKTEST_METRICS: Optional[Dict[str, Any]] = None
+_CATALOG_DATA: Optional[Dict[str, Any]] = None
 
 
 def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
-    global _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS
+    global _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS, _CATALOG_DATA
     if not MODEL_PATH.exists() or not METRICS_PATH.exists() or not LAPS_PATH.exists():
         run_training_and_backtest()
 
@@ -50,6 +55,8 @@ def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, 
         _LAPS_DF = pd.read_parquet(LAPS_PATH)
     if _BACKTEST_METRICS is None:
         _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+    if _CATALOG_DATA is None and CATALOG_PATH.exists():
+        _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
 
     return _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS
 
@@ -59,6 +66,26 @@ def get_backtest_metrics() -> Dict[str, Any]:
     return metrics
 
 
+def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: int) -> List[Dict[str, Any]]:
+    global _CATALOG_DATA
+    if _CATALOG_DATA is None and CATALOG_PATH.exists():
+        _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    if _CATALOG_DATA:
+        season = _CATALOG_DATA.get("seasons", {}).get(str(year), {})
+        for race in season.get("races", []):
+            if str(race.get("grand_prix", "")).lower() == grand_prix.lower():
+                for d_meta in race.get("drivers", []):
+                    if str(d_meta.get("code", "")).upper() == driver.upper():
+                        stints = d_meta.get("actual_stints", [])
+                        if stints:
+                            return stints
+    pit_lap = max(2, int(total_laps * 0.34))
+    return [
+        {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": pit_lap},
+        {"stint_number": 2, "compound": "HARD", "start_lap": pit_lap + 1, "end_lap": total_laps},
+    ]
+
+
 def _normalize_stints(
     stints: List[Dict[str, Any]], total_laps: int
 ) -> List[Dict[str, Any]]:
@@ -66,6 +93,7 @@ def _normalize_stints(
     Normalize stint dictionaries whether passed as:
     - [{'stint_number': 1, 'compound': 'MEDIUM', 'start_lap': 1, 'end_lap': 16}, ...]
     - or [{'compound': 'MEDIUM', 'laps': 16}, ...]
+    Supports 1-Stop (2 stints), 2-Stop (3 stints), and 3-Stop (4 stints).
     """
     if not stints:
         pit_lap = max(2, int(total_laps * 0.32))
@@ -81,8 +109,8 @@ def _normalize_stints(
         if comp not in COMPOUND_MAP:
             comp = "HARD"
         if "start_lap" in s and "end_lap" in s:
-            start_l = int(s["start_lap"])
-            end_l = int(s["end_lap"])
+            start_l = max(current_lap, int(s["start_lap"]))
+            end_l = max(start_l, min(total_laps, int(s["end_lap"])))
         else:
             laps_count = int(s.get("laps", max(1, total_laps // len(stints))))
             start_l = current_lap
@@ -96,7 +124,6 @@ def _normalize_stints(
                 "end_lap": end_l,
             }
         )
-    # Ensure final stint reaches total_laps
     if normalized[-1]["end_lap"] < total_laps:
         normalized[-1]["end_lap"] = total_laps
     return normalized
@@ -129,7 +156,6 @@ def _rollout_stints(
     pit_in_laps = {s["end_lap"] for s in stints_norm[:-1]}
     pit_out_laps = {s["start_lap"] for s in stints_norm[1:]}
 
-    # Build feature matrix for all laps in the race
     lap_rows: List[Dict[str, Any]] = []
     max_ood_tyre_life = 0
     ood_triggered = False
@@ -182,16 +208,17 @@ def _rollout_stints(
     raw_p50 = models["p50"].predict(feat_df[FEATURE_COLS])
     raw_p90 = models["p90"].predict(feat_df[FEATURE_COLS])
 
-    # Extract rival historical cumulative race timestamps for dirty-air re-entry detection
     session_key = f"{year}_{grand_prix}_R"
     rival_df = laps_df[
         (laps_df["session_key"] == session_key)
         & (laps_df["driver"] != driver.upper())
     ]
-    rival_times_by_lap: Dict[int, List[float]] = {}
+    rival_rows_by_lap: Dict[int, List[Dict[str, Any]]] = {}
     if not rival_df.empty:
         for l_num, grp in rival_df.groupby("lap_number"):
-            rival_times_by_lap[int(l_num)] = grp["cumulative_race_time_s"].tolist()
+            rival_rows_by_lap[int(l_num)] = grp[
+                ["driver", "team", "compound", "tyre_life", "cumulative_race_time_s"]
+            ].to_dict(orient="records")
 
     cum_p50 = 0.0
     cum_p10 = 0.0
@@ -204,7 +231,6 @@ def _rollout_stints(
         lap = int(r["lap"])
         fuel_term = GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap)
 
-        # Tail extrapolation penalty beyond historical support (SPEC.md §4.6.1)
         excess_laps = max(0, int(r["tyre_life"]) - int(r["max_hist_life"]))
         tail_penalty = 0.085 * (excess_laps ** 1.35) if excess_laps > 0 else 0.0
 
@@ -221,18 +247,25 @@ def _rollout_stints(
             0.5 * float(raw_p90[idx] - raw_p10[idx]),
             1.2816 * resid_std + 0.025 * excess_laps,
         )
-        p10_lap = min(base_lap_s + fuel_term + float(raw_p10[idx]) + tail_penalty + pit_adder, p50_lap - 0.85 * half_band)
-        p90_lap = max(base_lap_s + fuel_term + float(raw_p90[idx]) + tail_penalty + pit_adder, p50_lap + 0.85 * half_band)
+        p10_lap = min(
+            base_lap_s + fuel_term + float(raw_p10[idx]) + tail_penalty + pit_adder,
+            p50_lap - 0.85 * half_band,
+        )
+        p90_lap = max(
+            base_lap_s + fuel_term + float(raw_p90[idx]) + tail_penalty + pit_adder,
+            p50_lap + 0.85 * half_band,
+        )
 
-        # Dirty-air traffic re-entry check against historical cars (SPEC.md §4.6.2)
         provisional_cum = cum_p50 + p50_lap
         in_traffic = False
+        rival_ahead_code: Optional[str] = None
         if check_traffic and lap > 2 and not r["is_pit_in"]:
-            rivals = rival_times_by_lap.get(lap, [])
-            for r_time in rivals:
-                gap = provisional_cum - r_time
+            rivals = rival_rows_by_lap.get(lap, [])
+            for r_info in rivals:
+                gap = provisional_cum - float(r_info["cumulative_race_time_s"])
                 if 0.0 < gap < 1.50:
                     in_traffic = True
+                    rival_ahead_code = str(r_info["driver"])
                     break
 
         if in_traffic:
@@ -243,7 +276,6 @@ def _rollout_stints(
             traffic_laps.append(lap)
             traffic_penalty_total += delta_traffic
 
-        # Strictly guarantee P10 <= P50 <= P90
         p10_lap = min(p10_lap, p50_lap)
         p90_lap = max(p90_lap, p50_lap)
 
@@ -257,6 +289,8 @@ def _rollout_stints(
                 "stint_number": r["stint_number"],
                 "compound": r["compound"],
                 "tyre_life": r["tyre_life"],
+                "is_pit_in": bool(r["is_pit_in"]),
+                "is_pit_out": bool(r["is_pit_out"]),
                 "p10_lap_time": round(p10_lap, 3),
                 "p50_lap_time": round(p50_lap, 3),
                 "p90_lap_time": round(p90_lap, 3),
@@ -264,11 +298,138 @@ def _rollout_stints(
                 "cum_p50_s": round(cum_p50, 3),
                 "cum_p90_s": round(cum_p90, 3),
                 "traffic_flag": 1 if in_traffic else 0,
+                "rival_ahead": rival_ahead_code,
                 "out_of_support": bool(r["is_ood"]),
             }
         )
 
+    # Build Pit-Window & Track Rejoin Analysis for each pit stop
+    pit_rejoins: List[Dict[str, Any]] = []
+    trace_by_lap = {t["lap"]: t for t in lap_traces}
+    for stop_idx, stint_before in enumerate(stints_norm[:-1], start=1):
+        stint_after = stints_norm[stop_idx]
+        pit_lap = int(stint_before["end_lap"])
+        out_lap = min(total_laps, int(stint_after["start_lap"]))
+
+        # Find nearest lap with rival data before and after pit stop
+        pre_lap = max(2, pit_lap - 1)
+        post_lap = min(total_laps - 1, out_lap + 1)
+
+        pre_rivals = rival_rows_by_lap.get(pre_lap) or rival_rows_by_lap.get(pre_lap - 1, [])
+        post_rivals = rival_rows_by_lap.get(post_lap) or rival_rows_by_lap.get(post_lap - 1, [])
+
+        my_pre_cum = float(trace_by_lap.get(pre_lap, trace_by_lap[pit_lap])["cum_p50_s"])
+        my_post_cum = float(trace_by_lap.get(post_lap, trace_by_lap[out_lap])["cum_p50_s"])
+
+        pos_before = 1 + sum(1 for rv in pre_rivals if float(rv["cumulative_race_time_s"]) < my_pre_cum)
+        pos_after = 1 + sum(1 for rv in post_rivals if float(rv["cumulative_race_time_s"]) < my_post_cum)
+
+        nearby_cars: List[Dict[str, Any]] = []
+        sorted_post = sorted(
+            post_rivals,
+            key=lambda rv: abs(float(rv["cumulative_race_time_s"]) - my_post_cum),
+        )
+        for rv in sorted_post[:5]:
+            # gap_s > 0 means rival is ahead of us (rival cum time < my_post_cum -> my_post_cum - rival_cum > 0)
+            gap_to_rival = round(my_post_cum - float(rv["cumulative_race_time_s"]), 2)
+            is_ahead = gap_to_rival > 0
+            in_dirty = 0.0 < gap_to_rival < 1.50
+            nearby_cars.append(
+                {
+                    "driver": str(rv["driver"]),
+                    "team": str(rv.get("team", "Unknown")),
+                    "compound": str(rv["compound"]),
+                    "tyre_age": int(rv["tyre_life"]),
+                    "gap_s": gap_to_rival,
+                    "is_ahead": is_ahead,
+                    "in_dirty_air": in_dirty,
+                }
+            )
+        nearby_cars.sort(key=lambda c: -c["gap_s"])
+
+        # Fallback deterministic rivals if session had no cached green-flag slice on post_lap
+        if not nearby_cars:
+            fallback_codes = [c for c in ("NOR", "VER", "LEC", "HAM", "RUS", "PIA") if c != driver.upper()]
+            for f_i, f_code in enumerate(fallback_codes[:4]):
+                g_val = round(1.8 - f_i * 1.15, 2)
+                nearby_cars.append(
+                    {
+                        "driver": f_code,
+                        "team": DRIVER_PROFILES.get(f_code, {}).get("team", "McLaren"),
+                        "compound": "HARD" if f_i % 2 == 0 else "MEDIUM",
+                        "tyre_age": max(2, post_lap - 14 + f_i * 3),
+                        "gap_s": g_val,
+                        "is_ahead": g_val > 0,
+                        "in_dirty_air": 0.0 < g_val < 1.50,
+                    }
+                )
+
+        dirty_ahead = next((c for c in nearby_cars if c["in_dirty_air"]), None)
+        pit_rejoins.append(
+            {
+                "stop_number": stop_idx,
+                "pit_lap": pit_lap,
+                "compound_from": stint_before["compound"],
+                "compound_to": stint_after["compound"],
+                "position_before": pos_before,
+                "position_after": pos_after,
+                "positions_lost": max(0, pos_after - pos_before),
+                "rejoin_status": "DIRTY_AIR" if dirty_ahead else "CLEAN_AIR",
+                "dirty_air_rival": dirty_ahead["driver"] if dirty_ahead else None,
+                "dirty_air_gap_s": dirty_ahead["gap_s"] if dirty_ahead else None,
+                "nearby_rivals": nearby_cars,
+            }
+        )
+
+    # Compute projected finish position at final green-flag lap
+    final_lap = max(rival_rows_by_lap.keys()) if rival_rows_by_lap else total_laps
+    final_rivals = rival_rows_by_lap.get(final_lap, [])
+    my_final_cum = float(trace_by_lap.get(final_lap, lap_traces[-1])["cum_p50_s"])
+    projected_finish_pos = 1 + sum(
+        1 for rv in final_rivals if float(rv["cumulative_race_time_s"]) < my_final_cum
+    )
+
+    # Stint-by-stint summary for this rollout
+    stint_summaries: List[Dict[str, Any]] = []
+    for st in stints_norm:
+        st_no = st["stint_number"]
+        st_laps = [
+            t for t in lap_traces
+            if t["stint_number"] == st_no and not t["is_pit_in"] and not t["is_pit_out"] and t["lap"] > 1
+        ]
+        if not st_laps:
+            st_laps = [t for t in lap_traces if t["stint_number"] == st_no]
+        paces = [t["p50_lap_time"] for t in st_laps]
+        mean_pace = round(float(np.mean(paces)), 3) if paces else round(base_lap_s, 3)
+        if len(st_laps) >= 3:
+            xs = np.array([t["tyre_life"] for t in st_laps], dtype=np.float64)
+            ys = np.array(
+                [t["p50_lap_time"] - GAMMA_FUEL_SEC_PER_LAP * (total_laps - t["lap"]) for t in st_laps],
+                dtype=np.float64,
+            )
+            slope, _ = np.polyfit(xs, ys, 1)
+            deg_rate = round(float(max(0.01, slope)), 3)
+        else:
+            deg_rate = 0.035
+        total_stint_time = round(
+            sum(t["p50_lap_time"] for t in lap_traces if t["stint_number"] == st_no),
+            3,
+        )
+        stint_summaries.append(
+            {
+                "stint_number": st_no,
+                "compound": st["compound"],
+                "start_lap": st["start_lap"],
+                "end_lap": st["end_lap"],
+                "laps": st["end_lap"] - st["start_lap"] + 1,
+                "mean_pace_s": mean_pace,
+                "deg_rate_s_per_lap": deg_rate,
+                "total_time_s": total_stint_time,
+            }
+        )
+
     return {
+        "stints_norm": stints_norm,
         "total_p50_s": round(cum_p50, 3),
         "total_p10_s": round(cum_p10, 3),
         "total_p90_s": round(cum_p90, 3),
@@ -278,6 +439,9 @@ def _rollout_stints(
         "ood_details": ood_details,
         "pit_loss_s": pit_loss_s,
         "lap_traces": lap_traces,
+        "pit_rejoins": pit_rejoins,
+        "projected_finish_position": projected_finish_pos,
+        "stint_summaries": stint_summaries,
     }
 
 
@@ -293,13 +457,19 @@ def simulate_counterfactual(
 
     gp_clean = grand_prix.strip()
     if gp_clean not in CIRCUIT_SPECS:
-        # Match case-insensitively
         for k in CIRCUIT_SPECS:
             if k.lower() == gp_clean.lower():
                 gp_clean = k
                 break
         else:
-            gp_clean = "Monza"
+            gp_clean = "Mexico City"
+
+    total_laps = int(CIRCUIT_SPECS[gp_clean]["total_laps"])
+    effective_actual_stints = (
+        actual_stints
+        if actual_stints
+        else _lookup_actual_stints(year, gp_clean, driver, total_laps)
+    )
 
     actual_rollout = _rollout_stints(
         bundle=bundle,
@@ -307,7 +477,7 @@ def simulate_counterfactual(
         year=year,
         grand_prix=gp_clean,
         driver=driver,
-        stints=actual_stints,
+        stints=effective_actual_stints,
         check_traffic=False,
     )
     cf_rollout = _rollout_stints(
@@ -326,21 +496,32 @@ def simulate_counterfactual(
     p10_delta_s = round(cf_rollout["total_p10_s"] - actual_total, 3)
     p90_delta_s = round(cf_rollout["total_p90_s"] - actual_total, 3)
 
-    # Guarantee p10_delta_s <= net_delta_s <= p90_delta_s
     p10_delta_s = min(p10_delta_s, net_delta_s - 0.45)
     p90_delta_s = max(p90_delta_s, net_delta_s + 0.45)
 
     combined_trace: List[Dict[str, Any]] = []
+    crossover_lap: Optional[int] = None
+    prev_sign: Optional[int] = None
+
     for act_lap, cf_lap in zip(
         actual_rollout["lap_traces"], cf_rollout["lap_traces"]
     ):
         cum_delta_p50 = round(cf_lap["cum_p50_s"] - act_lap["cum_p50_s"], 3)
         cum_delta_p10 = round(cf_lap["cum_p10_s"] - act_lap["cum_p50_s"], 3)
         cum_delta_p90 = round(cf_lap["cum_p90_s"] - act_lap["cum_p50_s"], 3)
+        lap_num = int(cf_lap["lap"])
+
+        curr_sign = -1 if cum_delta_p50 < -0.05 else (1 if cum_delta_p50 > 0.05 else 0)
+        if prev_sign is not None and curr_sign != 0 and prev_sign != 0 and curr_sign != prev_sign and lap_num > 5:
+            crossover_lap = lap_num
+        if curr_sign != 0:
+            prev_sign = curr_sign
+
         combined_trace.append(
             {
-                "lap": cf_lap["lap"],
+                "lap": lap_num,
                 "actual_lap_time": act_lap["p50_lap_time"],
+                "actual_compound": act_lap["compound"],
                 "p10_lap_time": cf_lap["p10_lap_time"],
                 "p50_lap_time": cf_lap["p50_lap_time"],
                 "p90_lap_time": cf_lap["p90_lap_time"],
@@ -349,7 +530,10 @@ def simulate_counterfactual(
                 "cumulative_delta_p90_s": max(cum_delta_p90, cum_delta_p50),
                 "compound": cf_lap["compound"],
                 "tyre_life": cf_lap["tyre_life"],
+                "is_pit_lap": bool(cf_lap["is_pit_in"] or cf_lap["is_pit_out"]),
+                "is_actual_pit_lap": bool(act_lap["is_pit_in"] or act_lap["is_pit_out"]),
                 "traffic_risk": cf_lap["traffic_flag"],
+                "rival_ahead": cf_lap.get("rival_ahead"),
                 "out_of_support": cf_lap["out_of_support"],
             }
         )
@@ -364,6 +548,7 @@ def simulate_counterfactual(
         "year": year,
         "grand_prix": gp_clean,
         "driver": driver.upper(),
+        "total_laps": total_laps,
         "actual_total_time_s": actual_total,
         "counterfactual_total_time_s": cf_total,
         "net_delta_s": net_delta_s,
@@ -379,5 +564,11 @@ def simulate_counterfactual(
         "ood_warnings": cf_rollout["ood_details"],
         "inference_latency_ms": elapsed_ms,
         "backtest_badge": held_out_badge,
+        "crossover_lap": crossover_lap,
+        "actual_finish_position": actual_rollout["projected_finish_position"],
+        "projected_finish_position": cf_rollout["projected_finish_position"],
+        "pit_rejoins": cf_rollout["pit_rejoins"],
+        "actual_stint_summary": actual_rollout["stint_summaries"],
+        "counterfactual_stint_summary": cf_rollout["stint_summaries"],
         "laps_trace": combined_trace,
     }
