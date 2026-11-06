@@ -29,6 +29,7 @@ export interface StintConfig {
   compound: "SOFT" | "MEDIUM" | "HARD" | "INTERMEDIATE" | "WET";
   start_lap: number;
   end_lap: number;
+  laps?: number;
 }
 
 export interface RaceStrategyCreatePayload {
@@ -74,6 +75,7 @@ export interface CounterfactualSimPayload {
 export interface CounterfactualLapTrace {
   lap: number;
   actual_lap_time: number;
+  actual_compound?: string;
   p50_lap_time: number;
   p10_lap_time: number;
   p90_lap_time: number;
@@ -82,14 +84,53 @@ export interface CounterfactualLapTrace {
   cumulative_delta_p90_s?: number;
   compound?: string;
   tyre_life?: number;
+  is_pit_lap?: boolean;
+  is_actual_pit_lap?: boolean;
   traffic_risk: number;
+  rival_ahead?: string | null;
   out_of_support?: boolean;
+}
+
+export interface PitRejoinRival {
+  driver: string;
+  team: string;
+  compound: string;
+  tyre_age: number;
+  gap_s: number;
+  is_ahead: boolean;
+  in_dirty_air: boolean;
+}
+
+export interface PitRejoinStop {
+  stop_number: number;
+  pit_lap: number;
+  compound_from: string;
+  compound_to: string;
+  position_before: number;
+  position_after: number;
+  positions_lost: number;
+  rejoin_status: "DIRTY_AIR" | "CLEAN_AIR";
+  dirty_air_rival?: string | null;
+  dirty_air_gap_s?: number | null;
+  nearby_rivals: PitRejoinRival[];
+}
+
+export interface StintSummaryRow {
+  stint_number: number;
+  compound: string;
+  start_lap: number;
+  end_lap: number;
+  laps: number;
+  mean_pace_s: number;
+  deg_rate_s_per_lap: number;
+  total_time_s: number;
 }
 
 export interface CounterfactualSimResult {
   year?: number;
   driver: string;
   grand_prix: string;
+  total_laps?: number;
   actual_total_time_s: number;
   counterfactual_total_time_s: number;
   net_delta_s: number;
@@ -104,7 +145,56 @@ export interface CounterfactualSimResult {
   out_of_support_warning?: boolean;
   ood_warnings?: string[];
   inference_latency_ms?: number;
+  crossover_lap?: number | null;
+  actual_finish_position?: number;
+  projected_finish_position?: number;
+  pit_rejoins?: PitRejoinStop[];
+  actual_stint_summary?: StintSummaryRow[];
+  counterfactual_stint_summary?: StintSummaryRow[];
   laps_trace: CounterfactualLapTrace[];
+}
+
+export interface CatalogDriverEntry {
+  code: string;
+  name: string;
+  team: string;
+  grid?: number;
+  position?: number;
+  status?: string;
+  points?: number;
+  actual_stints?: StintConfig[];
+}
+
+export interface CatalogRaceEntry {
+  round: number;
+  grand_prix: string;
+  race_name: string;
+  circuit_id: string;
+  date: string;
+  completed: boolean;
+  total_laps: number;
+  pit_loss_s: number;
+  drivers: CatalogDriverEntry[];
+  teams: string[];
+}
+
+export interface CatalogSeasonEntry {
+  year: number;
+  races: CatalogRaceEntry[];
+  drivers: Array<{ code: string; name: string; team: string }>;
+  teams: string[];
+}
+
+export interface SessionCatalogResponse {
+  latest_race: {
+    year: number;
+    grand_prix: string;
+    round: number;
+    date: string;
+    race_name: string;
+  };
+  seasons: Record<string, CatalogSeasonEntry>;
+  all_drivers: Array<{ code: string; name: string; team: string }>;
 }
 
 export interface BacktestRaceEntry {
@@ -196,7 +286,6 @@ export interface TelemetryCompareResponse {
   lap_time_delta_seconds: number;
 }
 
-
 export interface DriverStanding {
   position: number;
   code: string;
@@ -225,6 +314,7 @@ export interface StintsFilterState {
   year?: number | null;
   grand_prix?: string | null;
   driver?: string | null;
+  team?: string | null;
   compound?: string | null;
   stint_number?: number | null;
 }
@@ -243,6 +333,7 @@ export interface FilteredStintItem {
   grand_prix: string;
   year: number;
   driver: string;
+  team?: string;
   stint_number: number;
   compound: string;
   lap_count: number;
@@ -253,10 +344,30 @@ export interface FilteredStintItem {
   deg_slope_sec_per_lap: number;
 }
 
+export interface DegradationCurvePoint {
+  tyre_life: number;
+  mean_lap_time: number;
+  mean_residual_s: number;
+  sample_count: number;
+}
+
+export interface DriverPaceItem {
+  driver: string;
+  team: string;
+  lap_count: number;
+  median_lap_time: number;
+  fastest_lap: number;
+  iqr_lap_time: number;
+  deg_slope_sec_per_lap: number;
+  dominant_compound: string;
+}
+
 export interface StintsResponse {
   filters: StintsFilterState;
   kpis: StintsKpiSummary;
   stints: FilteredStintItem[];
+  degradation_curves?: Record<string, DegradationCurvePoint[]>;
+  driver_pace_summary?: DriverPaceItem[];
 }
 
 export interface TelemetryBookmarkCreatePayload {
@@ -374,10 +485,6 @@ async function requestJson<T>(
 }
 
 export const apexApi = {
-  /**
-   * Health Probe
-   * Attempts /api/v1/health first, falling back to /health
-   */
   async checkHealth(): Promise<ApiResult<HealthResponse>> {
     const primary = await requestJson<HealthResponse>("/api/v1/health");
     if (primary.ok) return primary;
@@ -386,16 +493,14 @@ export const apexApi = {
     return primary;
   },
 
-  /**
-   * List saved strategies from SQLite / PostgreSQL
-   */
+  async getSessionCatalog(): Promise<ApiResult<SessionCatalogResponse>> {
+    return requestJson<SessionCatalogResponse>("/api/v1/analytics/catalog");
+  },
+
   async listStrategies(): Promise<ApiResult<RaceStrategyRead[]>> {
     return requestJson<RaceStrategyRead[]>("/api/v1/strategies/");
   },
 
-  /**
-   * Create a new counterfactual race strategy record
-   */
   async createStrategy(
     userId: string,
     payload: RaceStrategyCreatePayload
@@ -407,9 +512,6 @@ export const apexApi = {
     });
   },
 
-  /**
-   * Update an existing counterfactual race strategy record
-   */
   async updateStrategy(
     strategyId: string,
     payload: RaceStrategyUpdatePayload
@@ -420,18 +522,12 @@ export const apexApi = {
     });
   },
 
-  /**
-   * Delete a saved strategy record
-   */
   async deleteStrategy(strategyId: string): Promise<ApiResult<null>> {
     return requestJson<null>(`/api/v1/strategies/${encodeURIComponent(strategyId)}`, {
       method: "DELETE",
     });
   },
 
-  /**
-   * Simulate counterfactual stint scenario via LightGBM Quantile Regressor (REQ-03)
-   */
   async simulateStrategy(
     payload: CounterfactualSimPayload
   ): Promise<ApiResult<CounterfactualSimResult>> {
@@ -441,16 +537,10 @@ export const apexApi = {
     });
   },
 
-  /**
-   * Fetch held-out race backtest metrics & model calibration proof (REQ-02)
-   */
   async getBacktestMetrics(): Promise<ApiResult<BacktestMetricsResponse>> {
     return requestJson<BacktestMetricsResponse>("/api/v1/strategy/backtest");
   },
 
-  /**
-   * Fetch uniform 1.0m spatial telemetry comparison (REQ-04)
-   */
   async compareTelemetry(params: {
     year?: number;
     grand_prix: string;
@@ -459,7 +549,7 @@ export const apexApi = {
     driver2: string;
   }): Promise<ApiResult<TelemetryCompareResponse>> {
     const query = new URLSearchParams({
-      year: String(params.year ?? 2024),
+      year: String(params.year ?? 2026),
       grand_prix: params.grand_prix,
       session_type: params.session_type ?? "R",
       driver1: params.driver1,
@@ -468,9 +558,6 @@ export const apexApi = {
     return requestJson<TelemetryCompareResponse>(`/api/v1/telemetry/compare?${query}`);
   },
 
-  /**
-   * Request context-grounded strategic diagnosis from ApexAI (REQ-06)
-   */
   async diagnoseAI(payload: AiDiagnoseRequest): Promise<ApiResult<AiDiagnoseResponse>> {
     return requestJson<AiDiagnoseResponse>(
       "/api/v1/ai/diagnose",
@@ -481,74 +568,57 @@ export const apexApi = {
     );
   },
 
-  /**
-   * Fetch live driver & constructor standings (REQ-01)
-   */
-  async getStandings(year = 2024): Promise<ApiResult<StandingsResponse>> {
+  async getStandings(year = 2026): Promise<ApiResult<StandingsResponse>> {
     return requestJson<StandingsResponse>(`/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`);
   },
 
-  /**
-   * Multi-dimensional session stint filter & KPIs (REQ-01)
-   */
   async getStints(params: {
     year?: number;
     grand_prix?: string;
     driver?: string;
+    team?: string;
     compound?: string;
     stint_number?: number;
   }): Promise<ApiResult<StintsResponse>> {
     const query = new URLSearchParams();
-    if (params.year) query.set('year', String(params.year));
-    if (params.grand_prix && params.grand_prix !== 'All') query.set('gp', params.grand_prix);
-    if (params.driver && params.driver !== 'All') query.set('driver', params.driver);
-    if (params.compound && params.compound !== 'All') query.set('compound', params.compound);
-    if (params.stint_number) query.set('stint', String(params.stint_number));
+    if (params.year) query.set("year", String(params.year));
+    if (params.grand_prix && params.grand_prix !== "All") query.set("gp", params.grand_prix);
+    if (params.driver && params.driver !== "All") query.set("driver", params.driver);
+    if (params.team && params.team !== "All") query.set("team", params.team);
+    if (params.compound && params.compound !== "All") query.set("compound", params.compound);
+    if (params.stint_number) query.set("stint", String(params.stint_number));
     return requestJson<StintsResponse>(`/api/v1/analytics/stints?${query.toString()}`);
   },
 
-  /**
-   * List saved telemetry corner bookmarks (REQ-05)
-   */
   async listBookmarks(sessionId?: string): Promise<ApiResult<TelemetryBookmarkRead[]>> {
-    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
+    const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
     return requestJson<TelemetryBookmarkRead[]>(`/api/v1/bookmarks/${query}`);
   },
 
-  /**
-   * Create a new telemetry corner bookmark (REQ-05)
-   */
   async createBookmark(
     userId: string,
     payload: TelemetryBookmarkCreatePayload
   ): Promise<ApiResult<TelemetryBookmarkRead>> {
     const query = new URLSearchParams({ user_id: userId }).toString();
     return requestJson<TelemetryBookmarkRead>(`/api/v1/bookmarks/?${query}`, {
-      method: 'POST',
+      method: "POST",
       body: JSON.stringify(payload),
     });
   },
 
-  /**
-   * Update a saved telemetry corner bookmark (REQ-05)
-   */
   async updateBookmark(
     bookmarkId: string,
     payload: TelemetryBookmarkUpdatePayload
   ): Promise<ApiResult<TelemetryBookmarkRead>> {
     return requestJson<TelemetryBookmarkRead>(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, {
-      method: 'PUT',
+      method: "PUT",
       body: JSON.stringify(payload),
     });
   },
 
-  /**
-   * Delete a saved telemetry corner bookmark (REQ-05)
-   */
   async deleteBookmark(bookmarkId: string): Promise<ApiResult<null>> {
     return requestJson<null>(`/api/v1/bookmarks/${encodeURIComponent(bookmarkId)}`, {
-      method: 'DELETE',
+      method: "DELETE",
     });
   },
-
 };
