@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { PitRejoinAnalysis } from "@/lib/api";
+import { PitRejoinStop } from "@/lib/api";
 import { DRIVER_LIST, getTeamColor } from "@/lib/racing";
 import { TyreRing } from "@/components/visual/TyreRing";
 
@@ -19,14 +19,14 @@ export function TrafficStrip({
   trafficLaps: number[];
   pitLaps: number[];
   penaltyS: number;
-  pitRejoins?: PitRejoinAnalysis[];
+  pitRejoins?: PitRejoinStop[];
   actualFinishPosition?: number;
   projectedFinishPosition?: number;
   driver?: string;
 }) {
   const [selectedStopIdx, setSelectedStopIdx] = useState(0);
   const safeIdx = Math.min(selectedStopIdx, Math.max(0, pitRejoins.length - 1));
-  const activeRejoin: PitRejoinAnalysis | undefined = pitRejoins[safeIdx];
+  const activeRejoin: PitRejoinStop | undefined = pitRejoins[safeIdx];
 
   const dirty = trafficLaps.length > 0;
   const trafficSet = new Set(trafficLaps);
@@ -34,6 +34,15 @@ export function TrafficStrip({
 
   const driverMeta = DRIVER_LIST.find((d) => d.code === driver);
   const driverColor = getTeamColor(driverMeta?.team);
+
+  const isCleanAir = activeRejoin ? activeRejoin.rejoin_status === "CLEAN_AIR" : !dirty;
+  const posBefore = activeRejoin?.position_before ?? Math.max(1, actualFinishPosition - 1);
+  const posAfter = activeRejoin?.position_after ?? Math.min(20, actualFinishPosition + 3);
+  const rivalsAhead = activeRejoin?.nearby_rivals?.filter((r) => r.is_ahead) ?? [];
+  const rivalsBehind = activeRejoin?.nearby_rivals?.filter((r) => !r.is_ahead) ?? [];
+  const carAhead = activeRejoin?.dirty_air_rival ?? rivalsAhead[0]?.driver ?? "Rival";
+  const gapAhead = activeRejoin?.dirty_air_gap_s ?? rivalsAhead[0]?.gap_s ?? 2.1;
+  const gapBehind = rivalsBehind[0]?.gap_s ? Math.abs(rivalsBehind[0].gap_s) : 1.8;
 
   const posDelta = actualFinishPosition - projectedFinishPosition;
 
@@ -93,22 +102,12 @@ export function TrafficStrip({
           )}
           <span
             className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold ${
-              activeRejoin
-                ? activeRejoin.clean_air
-                  ? "bg-gain/15 text-gain"
-                  : "bg-warn/15 text-warn"
-                : dirty
-                  ? "bg-warn/15 text-warn"
-                  : "bg-gain/15 text-gain"
+              isCleanAir ? "bg-gain/15 text-gain" : "bg-warn/15 text-warn"
             }`}
           >
-            {activeRejoin
-              ? activeRejoin.clean_air
-                ? `Clean Air · ${activeRejoin.gap_ahead_s.toFixed(2)}s gap`
-                : `Dirty Air · +${activeRejoin.gap_ahead_s.toFixed(2)}s behind ${activeRejoin.car_ahead}`
-              : dirty
-                ? "Dirty Air · gap < 1.5s"
-                : "Clean Air · gap > 1.5s"}
+            {isCleanAir
+              ? `Clean Air · ${gapAhead.toFixed(2)}s gap`
+              : `Dirty Air · +${gapAhead.toFixed(2)}s behind ${carAhead}`}
           </span>
         </div>
       </figcaption>
@@ -121,7 +120,7 @@ export function TrafficStrip({
           </span>
           <div className="flex items-baseline gap-1.5">
             <span className="font-display text-xl font-extrabold tabular-nums text-ink">
-              P{activeRejoin?.position_before_pit ?? Math.max(1, actualFinishPosition - 1)}
+              P{posBefore}
             </span>
             <span className="font-mono text-[10px] text-ink-2">
               Lap {activeRejoin?.pit_lap ?? pitLaps[0] ?? 16}
@@ -134,14 +133,14 @@ export function TrafficStrip({
           <div className="flex items-baseline gap-1.5">
             <span
               className={`font-display text-xl font-extrabold tabular-nums ${
-                activeRejoin && !activeRejoin.clean_air ? "text-warn" : "text-ink"
+                !isCleanAir ? "text-warn" : "text-ink"
               }`}
             >
-              P{activeRejoin?.position_after_pit ?? Math.min(20, actualFinishPosition + 3)}
+              P{posAfter}
             </span>
             <span className="font-mono text-[10px] text-muted">
               {activeRejoin
-                ? `−${Math.max(0, activeRejoin.position_after_pit - activeRejoin.position_before_pit)} pos`
+                ? `−${activeRejoin.positions_lost} pos`
                 : "in traffic"}
             </span>
           </div>
@@ -198,11 +197,11 @@ export function TrafficStrip({
             </div>
 
             {/* Rivals Behind (left side: 5% to 44%) */}
-            {activeRejoin.rivals_behind.slice(0, 2).map((rival, idx) => {
+            {rivalsBehind.slice(0, 2).map((rival, idx) => {
               const clampedGap = Math.min(3.8, Math.max(0.4, Math.abs(rival.gap_s)));
               const leftPct = Math.max(6, 50 - (clampedGap / 4.0) * 44);
               const rivalMeta = DRIVER_LIST.find((d) => d.code === rival.driver);
-              const rColor = getTeamColor(rivalMeta?.team);
+              const rColor = getTeamColor(rivalMeta?.team ?? rival.team);
               return (
                 <div
                   key={`behind-${rival.driver}-${idx}`}
@@ -239,17 +238,17 @@ export function TrafficStrip({
                 YOU · {driver}
               </span>
               <span className="mt-0.5 font-mono text-[9px] font-bold text-ink">
-                P{activeRejoin.position_after_pit} EXIT
+                P{posAfter} EXIT
               </span>
             </div>
 
             {/* Rivals Ahead (right side: 54% to 94%) */}
-            {activeRejoin.rivals_ahead.slice(0, 2).map((rival, idx) => {
+            {rivalsAhead.slice(0, 2).map((rival, idx) => {
               const clampedGap = Math.min(3.8, Math.max(0.35, Math.abs(rival.gap_s)));
               const leftPct = Math.min(93, 50 + (clampedGap / 4.0) * 44);
               const inWake = clampedGap < 1.5;
               const rivalMeta = DRIVER_LIST.find((d) => d.code === rival.driver);
-              const rColor = getTeamColor(rivalMeta?.team);
+              const rColor = getTeamColor(rivalMeta?.team ?? rival.team);
               return (
                 <div
                   key={`ahead-${rival.driver}-${idx}`}
@@ -280,56 +279,56 @@ export function TrafficStrip({
 
           {/* Direct Rival Breakdown Cards (Car Ahead vs Car Behind) */}
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            {activeRejoin.rivals_ahead[0] && (
+            {rivalsAhead[0] && (
               <div
                 className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
-                  !activeRejoin.clean_air
+                  !isCleanAir
                     ? "border-warn/40 bg-warn/10"
                     : "border-hairline bg-canvas/60"
                 }`}
               >
                 <div className="flex items-center gap-2">
-                  <TyreRing compound={activeRejoin.rivals_ahead[0].compound} size={22} />
+                  <TyreRing compound={rivalsAhead[0].compound} size={22} />
                   <div className="flex flex-col">
                     <span className="font-mono text-xs font-bold text-ink">
-                      Ahead: {activeRejoin.rivals_ahead[0].driver}{" "}
+                      Ahead: {rivalsAhead[0].driver}{" "}
                       <span className="font-normal text-ink-2">
-                        (P{activeRejoin.rivals_ahead[0].position})
+                        ({rivalsAhead[0].team})
                       </span>
                     </span>
                     <span className="font-mono text-[10px] text-muted">
-                      {activeRejoin.rivals_ahead[0].compound} · {activeRejoin.rivals_ahead[0].tyre_age}L old
+                      {rivalsAhead[0].compound} · {rivalsAhead[0].tyre_age}L old
                     </span>
                   </div>
                 </div>
                 <span
                   className={`font-mono text-xs font-bold tabular-nums ${
-                    !activeRejoin.clean_air ? "text-warn" : "text-gain"
+                    !isCleanAir ? "text-warn" : "text-gain"
                   }`}
                 >
-                  +{activeRejoin.gap_ahead_s.toFixed(2)}s
+                  +{gapAhead.toFixed(2)}s
                 </span>
               </div>
             )}
 
-            {activeRejoin.rivals_behind[0] && (
+            {rivalsBehind[0] && (
               <div className="flex items-center justify-between rounded-xl border border-hairline bg-canvas/60 px-3 py-2">
                 <div className="flex items-center gap-2">
-                  <TyreRing compound={activeRejoin.rivals_behind[0].compound} size={22} />
+                  <TyreRing compound={rivalsBehind[0].compound} size={22} />
                   <div className="flex flex-col">
                     <span className="font-mono text-xs font-bold text-ink">
-                      Behind: {activeRejoin.rivals_behind[0].driver}{" "}
+                      Behind: {rivalsBehind[0].driver}{" "}
                       <span className="font-normal text-ink-2">
-                        (P{activeRejoin.rivals_behind[0].position})
+                        ({rivalsBehind[0].team})
                       </span>
                     </span>
                     <span className="font-mono text-[10px] text-muted">
-                      {activeRejoin.rivals_behind[0].compound} · {activeRejoin.rivals_behind[0].tyre_age}L old
+                      {rivalsBehind[0].compound} · {rivalsBehind[0].tyre_age}L old
                     </span>
                   </div>
                 </div>
                 <span className="font-mono text-xs font-bold tabular-nums text-ink-2">
-                  −{activeRejoin.gap_behind_s.toFixed(2)}s
+                  −{gapBehind.toFixed(2)}s
                 </span>
               </div>
             )}

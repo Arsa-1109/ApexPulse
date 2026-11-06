@@ -103,16 +103,21 @@ export function TelemetryCanvas() {
   }, []);
 
   const seasonRaces = useMemo(() => {
-    return catalog?.seasons?.[String(seasonYear)] ?? null;
+    const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
+    const map: Record<string, import("@/lib/api").CatalogRaceEntry> = {};
+    for (const r of list) {
+      map[r.grand_prix] = r;
+    }
+    return map;
   }, [catalog, seasonYear]);
 
   const currentRaceEntry = useMemo(() => {
-    return seasonRaces?.[grandPrix] ?? null;
+    return seasonRaces[grandPrix] ?? null;
   }, [seasonRaces, grandPrix]);
 
   // Enforce valid race and participating drivers when season or race changes
   useEffect(() => {
-    if (!seasonRaces) {
+    if (!catalog?.seasons?.[String(seasonYear)]) {
       if (seasonYear === 2026 && UPCOMING_2026_RACES.has(grandPrix)) {
         setGrandPrix(LATEST_RACE.grandPrix);
       }
@@ -133,16 +138,16 @@ export function TelemetryCanvas() {
     if (activeDrivers.length >= 2) {
       let nextD1 = driver1;
       let nextD2 = driver2;
-      if (!activeDrivers.includes(nextD1)) {
-        nextD1 = activeDrivers.find((d) => d !== nextD2) ?? activeDrivers[0];
+      if (!activeDrivers.some((d) => d.code === nextD1)) {
+        nextD1 = activeDrivers.find((d) => d.code !== nextD2)?.code ?? activeDrivers[0].code;
         setDriver1(nextD1);
       }
-      if (!activeDrivers.includes(nextD2) || nextD2 === nextD1) {
-        nextD2 = activeDrivers.find((d) => d !== nextD1) ?? activeDrivers[1];
+      if (!activeDrivers.some((d) => d.code === nextD2) || nextD2 === nextD1) {
+        nextD2 = activeDrivers.find((d) => d.code !== nextD1)?.code ?? activeDrivers[1].code;
         setDriver2(nextD2);
       }
     }
-  }, [seasonRaces, seasonYear, grandPrix, driver1, driver2]);
+  }, [catalog, seasonRaces, seasonYear, grandPrix, driver1, driver2]);
 
   // Fetch telemetry comparison from backend
   useEffect(() => {
@@ -218,7 +223,7 @@ export function TelemetryCanvas() {
 
   const buildDriverOptions = (otherDriver: string): SelectOption[] => {
     const participatingSet = currentRaceEntry?.drivers
-      ? new Set(currentRaceEntry.drivers)
+      ? new Set(currentRaceEntry.drivers.map((d) => d.code))
       : null;
 
     return DRIVER_LIST.map((d) => {
@@ -408,14 +413,15 @@ export function TelemetryCanvas() {
 
   // Compute cursor position on F1CircuitMap from hovered distance ratio
   const pathPoints = useMemo(() => parsePathCoords(circuit.svgPath), [circuit.svgPath]);
-  const cursorPoint = useMemo((): [number, number] | null => {
+  const cursorPoint = useMemo((): { x: number; y: number } | null => {
     if (pathPoints.length === 0) return null;
     const ratio = totalSamples > 1 ? clampedHover / (totalSamples - 1) : 0;
     const ptIdx = Math.min(
       pathPoints.length - 1,
       Math.max(0, Math.round(ratio * (pathPoints.length - 1)))
     );
-    return pathPoints[ptIdx];
+    const pt = pathPoints[ptIdx];
+    return pt ? { x: pt[0], y: pt[1] } : null;
   }, [pathPoints, clampedHover, totalSamples]);
 
   // Compute authentic corner-by-corner apex speeds and time deltas
@@ -737,13 +743,13 @@ export function TelemetryCanvas() {
                 </p>
               </div>
               <span className="rounded-full border border-hairline bg-well px-2.5 py-1 font-mono text-[11px] text-ink-2">
-                {circuit.lengthKm.toFixed(3)} km · {corners.length} Corners
+                {(circuit.lengthM / 1000).toFixed(3)} km · {corners.length} Corners
               </span>
             </div>
 
             <F1CircuitMap
               circuit={circuit}
-              selectedCornerIdx={nearestCornerIdx}
+              activeCornerIdx={nearestCornerIdx}
               onSelectCorner={(idx) => {
                 setSelectedCornerIdx(idx);
                 if (corners[idx]) {

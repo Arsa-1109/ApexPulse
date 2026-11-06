@@ -13,7 +13,7 @@ export type SeasonYear = (typeof SEASON_YEARS)[number];
 
 export const LATEST_RACE = {
   year: 2026 as SeasonYear,
-  grandPrix: "Mexico City",
+  grandPrix: "Mexico City" as GrandPrixName,
   round: 19,
   date: "2026-11-01",
   raceName: "Mexico City Grand Prix",

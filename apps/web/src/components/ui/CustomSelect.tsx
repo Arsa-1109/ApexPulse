@@ -13,6 +13,8 @@ export interface CustomSelectOption {
   disabledReason?: string;
 }
 
+export type SelectOption = CustomSelectOption;
+
 export interface CustomSelectProps {
   label?: string;
   value: string;
@@ -21,6 +23,7 @@ export interface CustomSelectProps {
   placeholder?: string;
   searchable?: boolean;
   className?: string;
+  accentClassName?: string;
   id?: string;
 }
 
@@ -32,6 +35,7 @@ export function CustomSelect({
   placeholder = "Select option",
   searchable,
   className = "",
+  accentClassName = "",
   id,
 }: CustomSelectProps) {
   const autoId = useId();
@@ -169,7 +173,7 @@ export function CustomSelect({
           open
             ? "border-accent bg-surface ring-2 ring-accent/20"
             : "border-hairline-strong bg-well hover:border-ink-2/40"
-        }`}
+        } ${accentClassName}`}
       >
         <span className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
           {selectedOption?.colorDot && (

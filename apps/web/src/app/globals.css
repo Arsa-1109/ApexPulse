@@ -109,12 +109,13 @@
   }
 }
 
-/* Pit-Wall Background Grid Motif */
+/* Pit-Wall Ambient Surface Motif */
 .bg-telemetry-grid {
-  background-size: 32px 32px;
-  background-image:
-    linear-gradient(to right, rgb(var(--c-line) / 0.05) 1px, transparent 1px),
-    linear-gradient(to bottom, rgb(var(--c-line) / 0.05) 1px, transparent 1px);
+  background-image: radial-gradient(
+    ellipse 80% 50% at 50% -15%,
+    rgb(var(--c-accent) / 0.06),
+    transparent 70%
+  );
 }
 
 /* Double-Bezel (Doppelrand) Hardware Enclosures — theme aware */

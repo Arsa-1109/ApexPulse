@@ -154,20 +154,25 @@ export function CounterfactualSimulator() {
 
   // Catalog lookup for current season & race
   const seasonRaces = useMemo(() => {
-    return catalog?.seasons?.[String(seasonYear)] ?? null;
+    const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
+    const map: Record<string, import("@/lib/api").CatalogRaceEntry> = {};
+    for (const r of list) {
+      map[r.grand_prix] = r;
+    }
+    return map;
   }, [catalog, seasonYear]);
 
   const currentRaceEntry = useMemo(() => {
-    return seasonRaces?.[grandPrix] ?? null;
+    return seasonRaces[grandPrix] ?? null;
   }, [seasonRaces, grandPrix]);
 
   const totalLaps = currentRaceEntry?.total_laps || spec.totalLaps;
 
   // Actual stints for the selected driver in this race (from catalog or circuit default)
   const actualStints: StintConfig[] = useMemo(() => {
-    const fromCatalog = currentRaceEntry?.actual_stints?.[driver];
-    if (fromCatalog && fromCatalog.length > 0) {
-      return fromCatalog;
+    const drvMeta = currentRaceEntry?.drivers?.find((d) => d.code === driver);
+    if (drvMeta?.actual_stints && drvMeta.actual_stints.length > 0) {
+      return drvMeta.actual_stints;
     }
     return spec.actualStints;
   }, [currentRaceEntry, driver, spec.actualStints]);
@@ -204,8 +209,8 @@ export function CounterfactualSimulator() {
     }
     const activeRace = seasonRaces[grandPrix];
     if (activeRace && activeRace.completed && activeRace.drivers.length > 0) {
-      if (!activeRace.drivers.includes(driver)) {
-        setDriver(activeRace.drivers[0]);
+      if (!activeRace.drivers.some((d) => d.code === driver)) {
+        setDriver(activeRace.drivers[0].code);
       }
     }
   }, [seasonRaces, seasonYear, grandPrix, driver]);
@@ -259,7 +264,9 @@ export function CounterfactualSimulator() {
           ? !raceMeta.completed
           : seasonYear === 2026 && UPCOMING_2026_RACES.has(gp);
       const driverParticipated =
-        raceMeta !== undefined ? raceMeta.drivers.includes(driver) : !isUpcoming;
+        raceMeta !== undefined
+          ? raceMeta.drivers.some((d) => d.code === driver)
+          : !isUpcoming;
 
       const disabled = isUpcoming || !driverParticipated;
       const disabledReason = isUpcoming
@@ -271,7 +278,7 @@ export function CounterfactualSimulator() {
       return {
         value: gp,
         label: `${seasonYear} ${gp}`,
-        sublabel: `${cSpec.totalLaps} laps · Pit loss ${cSpec.pitLoss}s`,
+        sublabel: `${cSpec.totalLaps} laps · Pit loss ${cSpec.pitLossS}s`,
         badge:
           seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
             ? "LATEST"
@@ -284,7 +291,7 @@ export function CounterfactualSimulator() {
 
   const driverOptions: SelectOption[] = useMemo(() => {
     const participatingSet = currentRaceEntry?.drivers
-      ? new Set(currentRaceEntry.drivers)
+      ? new Set(currentRaceEntry.drivers.map((d) => d.code))
       : null;
 
     return DRIVER_LIST.map((d) => {
@@ -345,7 +352,7 @@ export function CounterfactualSimulator() {
   const trafficLaps = sim?.traffic_laps ?? [];
   const pitSummaryLabel = activePitLaps.map((l) => `L${l}`).join(", ");
   const stintCompoundSequence = counterfactualStints
-    .map((s) => COMPOUNDS[s.compound as Compound3]?.short ?? s.compound[0])
+    .map((s) => COMPOUNDS[s.compound as Compound3]?.letter ?? s.compound[0])
     .join(" → ");
 
   const verdict = (() => {
@@ -406,7 +413,7 @@ export function CounterfactualSimulator() {
       };
     } else {
       // Lap-by-Lap Pace mode: Actual vs Simulated P50 (filtering out huge pit-in outliers > base+12s for y-scale clarity)
-      const basePaces = traces.flatMap((t) => [t.actual_lap_s, t.simulated_lap_s]);
+      const basePaces = traces.flatMap((t) => [t.actual_lap_time, t.p50_lap_time]);
       const sorted = [...basePaces].sort((a, b) => a - b);
       const minVal = Math.floor((sorted[0] ?? 78) - 0.8);
       const p90Pace = sorted[Math.floor(sorted.length * 0.92)] ?? minVal + 6;
@@ -417,11 +424,11 @@ export function CounterfactualSimulator() {
         return 184 - ((clamped - minVal) / span) * 154;
       };
 
-      const actualPts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.actual_lap_s).toFixed(1)}`);
-      const simPts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.simulated_lap_s).toFixed(1)}`);
-      const p10Pts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.p10_lap_s).toFixed(1)}`);
+      const actualPts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.actual_lap_time).toFixed(1)}`);
+      const simPts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.p50_lap_time).toFixed(1)}`);
+      const p10Pts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.p10_lap_time).toFixed(1)}`);
       const p90Pts = traces
-        .map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.p90_lap_s).toFixed(1)}`)
+        .map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.p90_lap_time).toFixed(1)}`)
         .reverse();
 
       const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => {
@@ -1023,19 +1030,19 @@ export function CounterfactualSimulator() {
                       {hoveredTrace.lap} / {totalLaps}
                     </span>
                     <span className="ml-1.5 text-[10px] text-ink-2">
-                      ({hoveredTrace.compound} · {hoveredTrace.tyre_age}L)
+                      ({hoveredTrace.compound} · {hoveredTrace.tyre_life ?? 0}L)
                     </span>
                   </div>
                   <div>
                     <span className="text-muted">ACTUAL </span>
                     <span className="font-semibold tabular-nums text-ink">
-                      {hoveredTrace.actual_lap_s.toFixed(3)}s
+                      {hoveredTrace.actual_lap_time.toFixed(3)}s
                     </span>
                   </div>
                   <div>
                     <span className="text-muted">PLAN P50 </span>
                     <span className="font-semibold tabular-nums text-accent">
-                      {hoveredTrace.simulated_lap_s.toFixed(3)}s
+                      {hoveredTrace.p50_lap_time.toFixed(3)}s
                     </span>
                   </div>
                   <div>
@@ -1309,7 +1316,7 @@ export function CounterfactualSimulator() {
                             </span>
                           </td>
                           <td className="px-3 py-2 text-ink-2">
-                            L{s.start_lap}–L{s.end_lap} ({s.lap_count}L)
+                            L{s.start_lap}–L{s.end_lap} ({s.laps}L)
                           </td>
                           <td className="px-3 py-2">{s.mean_pace_s.toFixed(3)}s</td>
                           <td className="px-3 py-2 text-ink-2">+{s.deg_rate_s_per_lap.toFixed(3)}s/L</td>
@@ -1345,7 +1352,7 @@ export function CounterfactualSimulator() {
                             </span>
                           </td>
                           <td className="px-3 py-2 text-ink-2">
-                            L{s.start_lap}–L{s.end_lap} ({s.lap_count}L)
+                            L{s.start_lap}–L{s.end_lap} ({s.laps}L)
                           </td>
                           <td className="px-3 py-2 font-semibold">{s.mean_pace_s.toFixed(3)}s</td>
                           <td className="px-3 py-2 text-ink-2">+{s.deg_rate_s_per_lap.toFixed(3)}s/L</td>

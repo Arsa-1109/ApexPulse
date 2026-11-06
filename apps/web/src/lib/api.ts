@@ -115,6 +115,8 @@ export interface PitRejoinStop {
   nearby_rivals: PitRejoinRival[];
 }
 
+export type PitRejoinAnalysis = PitRejoinStop;
+
 export interface StintSummaryRow {
   stint_number: number;
   compound: string;

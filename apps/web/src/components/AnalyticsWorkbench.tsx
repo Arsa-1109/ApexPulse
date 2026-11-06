@@ -124,7 +124,12 @@ export function AnalyticsWorkbench() {
   }, [seasonYear]);
 
   const seasonRaces = useMemo(() => {
-    return catalog?.seasons?.[String(seasonYear)] ?? null;
+    const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
+    const map: Record<string, import("@/lib/api").CatalogRaceEntry> = {};
+    for (const r of list) {
+      map[r.grand_prix] = r;
+    }
+    return map;
   }, [catalog, seasonYear]);
 
   // Enforce participation rules when season, gp, or team changes
@@ -133,17 +138,17 @@ export function AnalyticsWorkbench() {
       setGp(LATEST_RACE.grandPrix);
       return;
     }
-    if (gp !== "All" && seasonRaces) {
+    if (gp !== "All" && catalog?.seasons?.[String(seasonYear)]) {
       const raceMeta = seasonRaces[gp];
       if (raceMeta && !raceMeta.completed) {
         setGp(LATEST_RACE.grandPrix);
         return;
       }
-      if (driver !== "All" && raceMeta && !raceMeta.drivers.includes(driver)) {
+      if (driver !== "All" && raceMeta && !raceMeta.drivers.some((d) => d.code === driver)) {
         setDriver("All");
       }
     }
-  }, [seasonYear, gp, driver, seasonRaces]);
+  }, [seasonYear, gp, driver, seasonRaces, catalog]);
 
   // Query backend stints + degradation curves + driver pace summary
   useEffect(() => {
@@ -200,7 +205,9 @@ export function AnalyticsWorkbench() {
           ? !raceMeta.completed
           : seasonYear === 2026 && UPCOMING_2026_RACES.has(g);
       const driverDidRace =
-        driver === "All" || !raceMeta ? true : raceMeta.drivers.includes(driver);
+        driver === "All" || !raceMeta
+          ? true
+          : raceMeta.drivers.some((d) => d.code === driver);
 
       const disabled = isUpcoming || !driverDidRace;
       const disabledReason = isUpcoming
@@ -212,7 +219,7 @@ export function AnalyticsWorkbench() {
       return {
         value: g,
         label: `${seasonYear} ${g}`,
-        sublabel: `${spec.totalLaps} laps · Pit loss ${spec.pitLoss}s`,
+        sublabel: `${spec.totalLaps} laps · Pit loss ${spec.pitLossS}s`,
         badge:
           seasonYear === LATEST_RACE.year && g === LATEST_RACE.grandPrix
             ? "LATEST"
@@ -242,7 +249,7 @@ export function AnalyticsWorkbench() {
   const driverOptions: SelectOption[] = useMemo(() => {
     const participatingSet =
       gp !== "All" && seasonRaces?.[gp]?.drivers
-        ? new Set(seasonRaces[gp].drivers)
+        ? new Set(seasonRaces[gp].drivers.map((d) => d.code))
         : null;
 
     const allDrv: SelectOption = {
@@ -330,18 +337,22 @@ export function AnalyticsWorkbench() {
 
   // Build Multi-Compound Tyre Degradation SVG Chart geometry
   const degChart = useMemo(() => {
-    const curves = stintsData?.degradation_curves ?? [];
-    if (curves.length === 0) return null;
+    const curvesMap = stintsData?.degradation_curves ?? {};
+    const softPts = [...(curvesMap["SOFT"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
+    const medPts = [...(curvesMap["MEDIUM"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
+    const hardPts = [...(curvesMap["HARD"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
+    const allPts = [...softPts, ...medPts, ...hardPts];
+    if (allPts.length === 0) return null;
 
-    const byCompound: Record<Compound3, typeof curves> = {
-      SOFT: curves.filter((c) => c.compound === "SOFT").sort((a, b) => a.tyre_age - b.tyre_age),
-      MEDIUM: curves.filter((c) => c.compound === "MEDIUM").sort((a, b) => a.tyre_age - b.tyre_age),
-      HARD: curves.filter((c) => c.compound === "HARD").sort((a, b) => a.tyre_age - b.tyre_age),
+    const byCompound = {
+      SOFT: softPts,
+      MEDIUM: medPts,
+      HARD: hardPts,
     };
 
-    const maxAge = Math.max(25, ...curves.map((c) => c.tyre_age));
-    const vals = curves.map((c) =>
-      degMetric === "residual" ? c.mean_residual_s : c.mean_lap_time_s
+    const maxAge = Math.max(25, ...allPts.map((c) => c.tyre_life));
+    const vals = allPts.map((c) =>
+      degMetric === "residual" ? c.mean_residual_s : c.mean_lap_time
     );
     const minY = Math.min(...vals) - 0.15;
     const maxY = Math.max(...vals) + 0.25;
@@ -350,14 +361,14 @@ export function AnalyticsWorkbench() {
     const toX = (age: number) => 46 + ((age - 1) / Math.max(1, maxAge - 1)) * 568;
     const toY = (v: number) => 186 - ((v - minY) / spanY) * 156;
 
-    const buildPath = (pts: typeof curves) => {
+    const buildPath = (pts: typeof allPts) => {
       if (pts.length === 0) return "";
       return (
         "M " +
         pts
           .map((p) => {
-            const val = degMetric === "residual" ? p.mean_residual_s : p.mean_lap_time_s;
-            return `${toX(p.tyre_age).toFixed(1)},${toY(val).toFixed(1)}`;
+            const val = degMetric === "residual" ? p.mean_residual_s : p.mean_lap_time;
+            return `${toX(p.tyre_life).toFixed(1)},${toY(val).toFixed(1)}`;
           })
           .join(" L ")
       );
@@ -556,10 +567,9 @@ export function AnalyticsWorkbench() {
 
       {/* Clean Tabbed StandingsBoard (Drivers | Constructors) */}
       <StandingsBoard
-        standings={standings}
-        seasonYear={seasonYear}
-        onSeasonChange={setSeasonYear}
-        loading={standingsLoading}
+        year={seasonYear}
+        onYearChange={setSeasonYear}
+        initialData={standings}
       />
 
       {/* Step 1 — Clean, Uncluttered Filter Bar with Team-Wise & Driver CustomSelect */}
@@ -1058,10 +1068,10 @@ export function AnalyticsWorkbench() {
 
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
               {stintsData.driver_pace_summary.slice(0, 14).map((d, idx) => {
-                const fastestMedian = stintsData.driver_pace_summary![0].median_lap_s;
-                const gapToLeader = d.median_lap_s - fastestMedian;
+                const fastestMedian = stintsData.driver_pace_summary![0].median_lap_time;
+                const gapToLeader = d.median_lap_time - fastestMedian;
                 const tColor = getTeamColor(d.team);
-                const iqrWidthPct = Math.min(100, Math.max(12, (d.iqr_lap_s / 1.8) * 100));
+                const iqrWidthPct = Math.min(100, Math.max(12, (d.iqr_lap_time / 1.8) * 100));
 
                 return (
                   <div
@@ -1087,7 +1097,7 @@ export function AnalyticsWorkbench() {
                         <div className="mt-1 flex items-center gap-2">
                           <div
                             className="h-1.5 w-20 overflow-hidden rounded-full bg-canvas"
-                            title={`Lap consistency IQR: ±${d.iqr_lap_s.toFixed(3)}s`}
+                            title={`Lap consistency IQR: ±${d.iqr_lap_time.toFixed(3)}s`}
                           >
                             <div
                               className="h-full rounded-full"
@@ -1098,16 +1108,16 @@ export function AnalyticsWorkbench() {
                             />
                           </div>
                           <span className="font-mono text-[10px] tabular-nums text-muted">
-                            IQR ±{d.iqr_lap_s.toFixed(2)}s · {d.lap_count}L
+                            IQR ±{d.iqr_lap_time.toFixed(2)}s · {d.lap_count}L
                           </span>
                         </div>
                       </div>
                     </div>
 
                     <div className="flex shrink-0 items-center gap-3 font-mono text-xs tabular-nums">
-                      <TyreRing compound={d.primary_compound} size={20} />
+                      <TyreRing compound={d.dominant_compound} size={20} />
                       <div className="flex flex-col items-end">
-                        <span className="font-bold text-ink">{d.median_lap_s.toFixed(3)}s</span>
+                        <span className="font-bold text-ink">{d.median_lap_time.toFixed(3)}s</span>
                         <span
                           className={`text-[10px] ${
                             idx === 0 ? "font-semibold text-gain" : "text-ink-2"
