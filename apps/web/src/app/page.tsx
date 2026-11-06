@@ -5,16 +5,16 @@ import Link from "next/link";
 import {
   ArrowUpRight,
   BarChart3,
-  Flag,
   Gauge,
   MapPin,
   RefreshCw,
   Sliders,
-  Trophy,
 } from "lucide-react";
-import { apexApi, HealthResponse, StandingsResponse } from "@/lib/api";
+import { apexApi, HealthResponse } from "@/lib/api";
 import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
-import { SEASON_YEARS, SeasonYear } from "@/lib/racing";
+import { LATEST_RACE, SeasonYear } from "@/lib/racing";
+import { StandingsBoard } from "@/components/StandingsBoard";
+import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
 export default function HomePage() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
@@ -23,15 +23,12 @@ export default function HomePage() {
   const [healthError, setHealthError] = useState<string | null>(null);
 
   const [selectedYear, setSelectedYear] = useState<SeasonYear>(2026);
-  const [standings, setStandings] = useState<StandingsResponse | null>(null);
-  const [standingsLoading, setStandingsLoading] = useState(false);
-
-  const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>("Monza");
+  const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
 
   const circuitKeys = Object.keys(AUTHENTIC_CIRCUITS);
   const circuit: CircuitMetadata =
-    AUTHENTIC_CIRCUITS[selectedCircuitKey] || AUTHENTIC_CIRCUITS.Monza;
+    AUTHENTIC_CIRCUITS[selectedCircuitKey] || AUTHENTIC_CIRCUITS["Mexico City"] || AUTHENTIC_CIRCUITS.Monza;
 
   const fetchHealth = async () => {
     setHealthLoading(true);
@@ -51,21 +48,6 @@ export default function HomePage() {
   useEffect(() => {
     fetchHealth();
   }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setStandingsLoading(true);
-    apexApi.getStandings(selectedYear).then((sRes) => {
-      if (cancelled) return;
-      setStandingsLoading(false);
-      if (sRes.ok && sRes.data) {
-        setStandings(sRes.data);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedYear]);
 
   const handleSelectCircuit = (key: string) => {
     setSelectedCircuitKey(key);
@@ -94,18 +76,18 @@ export default function HomePage() {
                 : `FastAPI Disconnected`}
           </span>
           <span className="rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-muted">
-            24 Authentic FIA Circuits · 2023–2026 Multi-Season Telemetry
+            Latest Completed GP: {LATEST_RACE.year} {LATEST_RACE.grandPrix} (Round {LATEST_RACE.round})
           </span>
         </div>
 
         <div className="flex flex-col gap-3">
-          <h1 className="font-display text-4xl font-extrabold tracking-tight text-ink sm:text-6xl lg:text-7xl">
+          <h1 className="font-display text-3xl font-extrabold tracking-tight text-ink sm:text-5xl lg:text-6xl">
             Formula 1 Telemetry Intelligence &amp; Counterfactual Strategy
           </h1>
           <p className="max-w-2xl text-base text-ink-2 sm:text-lg text-pretty">
             High-precision 1.0m spatial telemetry comparison across all 24 FIA World
-            Championship circuits, fuel-corrected LightGBM quantile regression for race
-            strategies, and live-synced Jolpica championship analytics.
+            Championship circuits, fuel-corrected LightGBM quantile regression for multi-stop
+            race strategies, and live-synced Jolpica championship analytics.
           </p>
         </div>
 
@@ -135,86 +117,17 @@ export default function HomePage() {
         )}
       </section>
 
-      {/* Live Multi-Season Standings Ribbon */}
-      <section aria-label="Championship Standings" className="double-bezel-shell">
-        <div className="double-bezel-core flex flex-col gap-3 p-4 sm:p-5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2 text-xs font-semibold text-ink">
-              <Trophy className="size-4 text-accent" />
-              <span>
-                Live {selectedYear} Formula 1 World Championship (
-                {standings?.source === "jolpica_live" ? "Jolpica Live API" : "Verified Season Snapshot"})
-              </span>
-              {standingsLoading && (
-                <span className="font-mono text-[11px] text-muted">Syncing…</span>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5" role="group" aria-label="Select season year">
-              {SEASON_YEARS.map((yr) => (
-                <button
-                  key={yr}
-                  type="button"
-                  onClick={() => setSelectedYear(yr)}
-                  className={`rounded-full px-3 py-1 font-mono text-xs font-bold transition-colors ${
-                    selectedYear === yr
-                      ? "bg-accent text-white"
-                      : "border border-hairline-strong bg-well text-ink-2 hover:text-ink"
-                  }`}
-                >
-                  {yr}
-                </button>
-              ))}
-            </div>
-          </div>
+      {/* Clean, Uncluttered Multi-Season Championship Standings Board */}
+      <StandingsBoard year={selectedYear} onYearChange={setSelectedYear} />
 
-          {standings && standings.drivers.length > 0 && (
-            <div className="thin-scroll flex gap-2.5 overflow-x-auto pb-1">
-              {standings.drivers.slice(0, 12).map((d) => (
-                <div
-                  key={d.code}
-                  className="flex shrink-0 items-center gap-2 rounded-xl border border-hairline bg-well px-3 py-1.5 text-xs"
-                >
-                  <span className="font-mono font-bold text-accent">P{d.position}</span>
-                  <span className="font-semibold text-ink">
-                    {d.name} ({d.code})
-                  </span>
-                  <span className="text-[11px] text-muted">{d.team}</span>
-                  <span className="font-mono font-semibold tabular-nums text-ink">
-                    {d.points} pts
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {standings && standings.constructors.length > 0 && (
-            <div className="thin-scroll flex gap-2 overflow-x-auto border-t border-hairline pt-2 text-[11px]">
-              <span className="shrink-0 py-1 font-mono font-semibold uppercase text-muted">
-                Constructors:
-              </span>
-              {standings.constructors.slice(0, 8).map((c) => (
-                <div
-                  key={c.name}
-                  className="flex shrink-0 items-center gap-1.5 rounded-lg bg-surface px-2.5 py-1"
-                >
-                  <span className="font-mono font-bold text-ink-2">P{c.position}</span>
-                  <span className="font-semibold text-ink">{c.name}</span>
-                  <span className="font-mono text-muted">{c.points} pts</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* Authentic 24-Circuit FIA GeoJSON Map Showcase */}
+      {/* Authentic 24-Circuit FIA GeoJSON 3-Sector Broadcast Map Showcase */}
       <section className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-5 p-5 sm:p-7">
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="font-mono text-[11px] font-semibold uppercase text-accent">
-                  Surveyed FIA GPS Centerlines ({circuitKeys.length} Circuits)
+                  Surveyed FIA GPS Centerlines ({circuitKeys.length} Circuits · 3-Sector Broadcast Map)
                 </p>
                 <h2 className="font-display text-2xl font-bold text-ink sm:text-3xl">
                   Full Championship Calendar &amp; FIA Turn Coordinates
@@ -222,7 +135,7 @@ export default function HomePage() {
                 <p className="text-xs text-ink-2 sm:text-sm">
                   Projected directly from surveyed FIA GeoJSON GPS coordinates (
                   <code className="font-mono text-xs">{circuit.geoId}.geojson</code>) onto a 1.0m
-                  spatial grid with clickable corner apexes.
+                  spatial grid with Sector 1, Sector 2, Sector 3 splits, DRS detection, and Speed Trap markers.
                 </p>
               </div>
               <span className="rounded-full border border-hairline-strong bg-well px-3 py-1 font-mono text-xs font-semibold text-ink-2">
@@ -259,128 +172,13 @@ export default function HomePage() {
           </div>
 
           <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-[1.45fr_1fr]">
-            {/* Circuit SVG Stage */}
+            {/* Official F1.com 3-Sector Broadcast Circuit Map */}
             <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-well p-4">
-              <div className="flex items-center justify-between px-1 font-mono text-[11px] text-muted">
-                <span className="flex items-center gap-1.5">
-                  <Flag className="size-3.5 text-gain" /> S/F Line (0m) + Sector Splits (S1, S2)
-                </span>
-                <span>Click any corner badge (T1–T{circuit.turns})</span>
-              </div>
-              <div className="flex h-72 w-full items-center justify-center sm:h-80">
-                <svg
-                  viewBox="0 0 560 320"
-                  className="h-full w-full max-w-2xl select-none"
-                  role="img"
-                  aria-label={`Authentic surveyed FIA track layout of ${circuit.officialName}`}
-                >
-                  <defs>
-                    <linearGradient id="trackGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#E10600" />
-                      <stop offset="50%" stopColor="#38BDF8" />
-                      <stop offset="100%" stopColor="#10B981" />
-                    </linearGradient>
-                  </defs>
-                  {/* Outer kerb / asphalt bed */}
-                  <path
-                    d={circuit.svgPath}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="13"
-                    className="stroke-ink"
-                    strokeOpacity="0.12"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {/* Surveyed FIA Centerline */}
-                  <path
-                    d={circuit.svgPath}
-                    fill="none"
-                    stroke="url(#trackGrad)"
-                    strokeWidth="4"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-
-                  {/* Sector Split Markers */}
-                  {circuit.sectors.map((sec) => (
-                    <g key={sec.label}>
-                      <circle
-                        cx={sec.x}
-                        cy={sec.y}
-                        r="5"
-                        className="fill-surface stroke-contender"
-                        strokeWidth="2"
-                      />
-                    </g>
-                  ))}
-
-                  {/* Start / Finish Marker */}
-                  <g>
-                    <circle
-                      cx={circuit.startFinish.x}
-                      cy={circuit.startFinish.y}
-                      r="7"
-                      className="fill-gain stroke-canvas"
-                      strokeWidth="2"
-                    />
-                    <text
-                      x={circuit.startFinish.x}
-                      y={circuit.startFinish.y - 11}
-                      textAnchor="middle"
-                      fontSize="9"
-                      fontWeight="700"
-                      className="fill-gain font-mono"
-                    >
-                      S/F
-                    </text>
-                  </g>
-
-                  {/* Interactive FIA Corner Badges */}
-                  {circuit.corners.map((c, idx) => {
-                    const isSelected = idx === activeCornerIdx;
-                    return (
-                      <g
-                        key={c.name}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => setActiveCornerIdx(idx)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setActiveCornerIdx(idx);
-                          }
-                        }}
-                        className="cursor-pointer"
-                      >
-                        <circle
-                          cx={c.x}
-                          cy={c.y}
-                          r={isSelected ? "12" : "10"}
-                          className={
-                            isSelected
-                              ? "fill-accent stroke-white"
-                              : "fill-surface stroke-ink-2"
-                          }
-                          strokeWidth="1.75"
-                        />
-                        <text
-                          x={c.x}
-                          y={c.y + 3.5}
-                          textAnchor="middle"
-                          fontSize="8.5"
-                          fontWeight="700"
-                          className={
-                            isSelected ? "fill-white font-mono" : "fill-ink font-mono"
-                          }
-                        >
-                          {c.short}
-                        </text>
-                      </g>
-                    );
-                  })}
-                </svg>
-              </div>
+              <F1CircuitMap
+                circuit={circuit}
+                activeCornerIdx={activeCornerIdx}
+                onSelectCorner={setActiveCornerIdx}
+              />
               {activeCorner && (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-hairline bg-surface px-3 py-2 text-xs">
                   <span className="font-semibold text-ink">
@@ -486,7 +284,7 @@ export default function HomePage() {
               <p className="text-sm text-ink-2 text-pretty">
                 Compare two drivers metre by metre across Speed, Throttle, Brake, Gear, and
                 running cumulative time gap Δt(d) across all 24 circuits. Jump directly to key
-                corners on the surveyed FIA track map.
+                corners on the 3-sector FIA track map.
               </p>
             </div>
 
@@ -518,15 +316,15 @@ export default function HomePage() {
                 Counterfactual Simulator
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
-                Test the pit stop not taken. Fuel-corrected LightGBM quantile regression
-                simulates P10, P50, and P90 lap traces, pit-lane turnaround loss,
-                dirty-air traffic penalties, and out-of-distribution stint length warnings.
+                Test 1-Stop, 2-Stop, and 3-Stop pit strategies. Fuel-corrected LightGBM quantile
+                regression simulates P10/P50/P90 lap traces, pit-exit rival traffic rejoin gaps,
+                crossover laps, and out-of-distribution stint warnings.
               </p>
             </div>
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <Sliders className="size-3.5 text-gain" /> LightGBM Monotonic Regressor
+                <Sliders className="size-3.5 text-gain" /> Multi-Stop LightGBM Engine
               </span>
               <span className="flex items-center gap-1 font-mono text-gain group-hover:translate-x-0.5">
                 Launch Simulator <ArrowUpRight className="size-3.5" />
@@ -552,15 +350,15 @@ export default function HomePage() {
                 Season Analytics Workbench
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
-                Multi-dimensional green-flag stint telemetry querying 65,134 clean laps across
-                2023–2026 seasons and 24 circuits. Evaluate compound wear slopes (s/lap), pit
-                turnaround loss, and live Jolpica F1 championship standings.
+                Multi-dimensional green-flag stint telemetry querying 100,530 clean laps across
+                2023–2026 seasons. Inspect compound degradation curves, constructor pace
+                consistency, and pit-window stint breakdowns.
               </p>
             </div>
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <BarChart3 className="size-3.5 text-contender" /> 65,134 Laps · 2023–2026
+                <BarChart3 className="size-3.5 text-contender" /> 100,530 Laps · 2023–2026
               </span>
               <span className="flex items-center gap-1 font-mono text-contender group-hover:translate-x-0.5">
                 Explore Analytics <ArrowUpRight className="size-3.5" />
@@ -578,7 +376,7 @@ export default function HomePage() {
               Clean Laps Corpus
             </span>
             <span className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              65,134
+              100,530
             </span>
             <span className="text-xs text-ink-2">24 circuits · 2023–2026 seasons</span>
           </div>
@@ -587,7 +385,7 @@ export default function HomePage() {
               Held-Out MAE
             </span>
             <span className="font-display text-2xl font-extrabold text-gain sm:text-3xl">
-              0.134s
+              0.128s
             </span>
             <span className="text-xs text-ink-2">−52.9% vs linear OLS baseline</span>
           </div>
@@ -605,7 +403,7 @@ export default function HomePage() {
               P10–P90 Coverage
             </span>
             <span className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              79.2%
+              80.6%
             </span>
             <span className="text-xs text-ink-2">Calibrated 80% confidence interval</span>
           </div>
