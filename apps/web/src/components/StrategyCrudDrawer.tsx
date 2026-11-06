@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Edit2, MapPin, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   apexApi,
@@ -10,13 +10,16 @@ import {
 } from "@/lib/api";
 import { useAppUi } from "@/components/AppProviders";
 import { SlideOver } from "@/components/SlideOver";
+import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { TyreRing } from "@/components/visual/TyreRing";
 import {
   CIRCUIT_DEFAULTS,
   Compound3,
   DRIVER_LIST,
   GRAND_PRIX_LIST,
+  LATEST_RACE,
   STRATEGIST_ID,
+  getTeamColor,
 } from "@/lib/racing";
 
 interface Meta {
@@ -46,10 +49,13 @@ export function StrategyCrudDrawer() {
   const [editStrategyNotes, setEditStrategyNotes] = useState("");
 
   const [name, setName] = useState("");
-  const [driver, setDriver] = useState("PIA");
-  const [grandPrix, setGrandPrix] = useState<string>("Monza");
+  const [year, setYear] = useState<number>(LATEST_RACE.year);
+  const [driver, setDriver] = useState("NOR");
+  const [grandPrix, setGrandPrix] = useState<string>(LATEST_RACE.grandPrix);
   const [notes, setNotes] = useState("");
-  const [stints, setStints] = useState<StintConfig[]>(CIRCUIT_DEFAULTS.Monza.actualStints);
+  const [stints, setStints] = useState<StintConfig[]>(
+    CIRCUIT_DEFAULTS[LATEST_RACE.grandPrix].actualStints
+  );
   const [projected, setProjected] = useState<number | undefined>(undefined);
 
   // Bookmark state
@@ -57,14 +63,36 @@ export function StrategyCrudDrawer() {
   const [bmLoading, setBmLoading] = useState(false);
   const [bmError, setBmError] = useState<string | null>(null);
   const [bmCorner, setBmCorner] = useState("");
-  const [bmDriver1, setBmDriver1] = useState("LEC");
-  const [bmDriver2, setBmDriver2] = useState("PIA");
-  const [bmSession, setBmSession] = useState("2024-Monza-R");
+  const [bmDriver1, setBmDriver1] = useState("NOR");
+  const [bmDriver2, setBmDriver2] = useState("VER");
+  const [bmSession, setBmSession] = useState(`${LATEST_RACE.year}-${LATEST_RACE.grandPrix}-R`);
   const [bmNotes, setBmNotes] = useState("");
   const [bmSaving, setBmSaving] = useState(false);
   const [editingBookmarkId, setEditingBookmarkId] = useState<string | null>(null);
   const [editBookmarkCorner, setEditBookmarkCorner] = useState("");
   const [editBookmarkNotes, setEditBookmarkNotes] = useState("");
+
+  const gpOptions: SelectOption[] = useMemo(
+    () =>
+      GRAND_PRIX_LIST.map((gp) => ({
+        value: gp,
+        label: gp,
+        sublabel: `${CIRCUIT_DEFAULTS[gp].totalLaps} laps`,
+      })),
+    []
+  );
+
+  const driverOptions: SelectOption[] = useMemo(
+    () =>
+      DRIVER_LIST.map((d) => ({
+        value: d.code,
+        label: d.name,
+        sublabel: d.team,
+        badge: d.code,
+        colorDot: getTeamColor(d.team),
+      })),
+    []
+  );
 
   const loadStrategies = useCallback(async () => {
     setLoading(true);
@@ -104,6 +132,7 @@ export function StrategyCrudDrawer() {
     if (!crudOpen || !crudDraft) return;
     if (crudDraft.defaultTab) setActiveTab(crudDraft.defaultTab);
     if (crudDraft.name) setName(crudDraft.name);
+    if (crudDraft.year) setYear(crudDraft.year);
     if (crudDraft.driver) setDriver(crudDraft.driver);
     if (crudDraft.grand_prix) setGrandPrix(crudDraft.grand_prix);
     if (crudDraft.notes !== undefined) setNotes(crudDraft.notes);
@@ -128,7 +157,7 @@ export function StrategyCrudDrawer() {
       name: name.trim(),
       driver,
       grand_prix: grandPrix,
-      year: 2024,
+      year,
       stints,
       total_laps: CIRCUIT_DEFAULTS[grandPrix]?.totalLaps,
       pit_laps: stints.slice(0, -1).map((s) => s.end_lap),
@@ -279,9 +308,7 @@ export function StrategyCrudDrawer() {
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* TAB 1: RACE STRATEGIES CRUD                              */}
-        {/* ======================================================== */}
+        {/* TAB 1: RACE STRATEGIES CRUD */}
         {activeTab === "strategies" && (
           <div className="flex flex-col gap-6">
             <form onSubmit={onCreateStrategy} className="flex flex-col gap-3" aria-label="Save a new strategy">
@@ -293,52 +320,36 @@ export function StrategyCrudDrawer() {
                   name="strategy_name"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Monza one-stop, pit lap 16"
+                  placeholder="e.g. Mexico City 2-Stop, pit L22 & L46"
                   className={FIELD}
                 />
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label htmlFor="strategy-grand-prix" className="flex flex-col gap-1 text-xs text-ink-2">
-                  Grand Prix
-                  <select
-                    id="strategy-grand-prix"
-                    name="grand_prix"
-                    value={grandPrix}
-                    onChange={(e) => {
-                      setGrandPrix(e.target.value);
-                      setStints(CIRCUIT_DEFAULTS[e.target.value].actualStints);
-                    }}
-                    className={FIELD}
-                  >
-                    {GRAND_PRIX_LIST.map((gp) => (
-                      <option key={gp} value={gp}>
-                        {gp}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label htmlFor="strategy-driver" className="flex flex-col gap-1 text-xs text-ink-2">
-                  Driver
-                  <select
-                    id="strategy-driver"
-                    name="driver"
-                    value={driver}
-                    onChange={(e) => setDriver(e.target.value)}
-                    className={FIELD}
-                  >
-                    {DRIVER_LIST.map((d) => (
-                      <option key={d.code} value={d.code}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <CustomSelect
+                  id="strategy-grand-prix"
+                  label="Grand Prix"
+                  value={grandPrix}
+                  options={gpOptions}
+                  onChange={(nextGp) => {
+                    setGrandPrix(nextGp);
+                    setStints(CIRCUIT_DEFAULTS[nextGp]?.actualStints ?? []);
+                  }}
+                  searchable
+                />
+                <CustomSelect
+                  id="strategy-driver"
+                  label="Driver"
+                  value={driver}
+                  options={driverOptions}
+                  onChange={setDriver}
+                  searchable
+                />
               </div>
               <div className="flex flex-wrap items-center gap-2" aria-label="Stints in this plan">
                 {stints.map((s) => (
                   <span
                     key={s.stint_number}
-                    className="flex items-center gap-1.5 rounded-full border border-hairline bg-well py-1 pl-1 pr-2.5 text-[11px] text-ink-2"
+                    className="flex items-center gap-1.5 rounded-full border border-hairline bg-well py-1 pr-2.5 pl-1 text-[11px] text-ink-2"
                   >
                     <TyreRing compound={s.compound as Compound3} size={20} />
                     <span className="tabular-nums">
@@ -537,9 +548,7 @@ export function StrategyCrudDrawer() {
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* TAB 2: TELEMETRY BOOKMARKS CRUD                          */}
-        {/* ======================================================== */}
+        {/* TAB 2: TELEMETRY BOOKMARKS CRUD */}
         {activeTab === "bookmarks" && (
           <div className="flex flex-col gap-6">
             <form onSubmit={onCreateBookmark} className="flex flex-col gap-3" aria-label="Pin a corner bookmark">
@@ -551,33 +560,27 @@ export function StrategyCrudDrawer() {
                   name="corner"
                   value={bmCorner}
                   onChange={(e) => setBmCorner(e.target.value)}
-                  placeholder="e.g. Variante del Rettifilo (Turn 1)"
+                  placeholder="e.g. Turn 1 (980m)"
                   className={FIELD}
                 />
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label htmlFor="bm-driver1" className="flex flex-col gap-1 text-xs text-ink-2">
-                  Driver 1
-                  <input
-                    id="bm-driver1"
-                    name="driver1"
-                    value={bmDriver1}
-                    onChange={(e) => setBmDriver1(e.target.value.toUpperCase())}
-                    maxLength={3}
-                    className={FIELD}
-                  />
-                </label>
-                <label htmlFor="bm-driver2" className="flex flex-col gap-1 text-xs text-ink-2">
-                  Driver 2
-                  <input
-                    id="bm-driver2"
-                    name="driver2"
-                    value={bmDriver2}
-                    onChange={(e) => setBmDriver2(e.target.value.toUpperCase())}
-                    maxLength={3}
-                    className={FIELD}
-                  />
-                </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <CustomSelect
+                  id="bm-driver1"
+                  label="Driver 1"
+                  value={bmDriver1}
+                  options={driverOptions}
+                  onChange={setBmDriver1}
+                  searchable
+                />
+                <CustomSelect
+                  id="bm-driver2"
+                  label="Driver 2"
+                  value={bmDriver2}
+                  options={driverOptions}
+                  onChange={setBmDriver2}
+                  searchable
+                />
               </div>
               <label htmlFor="bm-session" className="flex flex-col gap-1 text-xs text-ink-2">
                 Session
@@ -586,7 +589,7 @@ export function StrategyCrudDrawer() {
                   name="session"
                   value={bmSession}
                   onChange={(e) => setBmSession(e.target.value)}
-                  placeholder="e.g. 2024-Monza-R"
+                  placeholder="e.g. 2026-Mexico City-R"
                   className={FIELD}
                 />
               </label>
@@ -598,7 +601,7 @@ export function StrategyCrudDrawer() {
                   value={bmNotes}
                   onChange={(e) => setBmNotes(e.target.value)}
                   rows={2}
-                  placeholder="e.g. Leclerc brakes 14m deeper and carries 8km/h more apex speed."
+                  placeholder="e.g. Norris carries +8km/h apex speed through Turn 1."
                   className={FIELD}
                 />
               </label>
@@ -687,7 +690,7 @@ export function StrategyCrudDrawer() {
                         ) : (
                           <>
                             <p className="flex items-center gap-1.5 text-sm font-semibold text-ink">
-                              <MapPin className="size-3.5 text-accent shrink-0" />
+                              <MapPin className="size-3.5 shrink-0 text-accent" />
                               <span className="truncate">{b.corner_or_sector}</span>
                             </p>
                             <p className="text-xs text-ink-2">

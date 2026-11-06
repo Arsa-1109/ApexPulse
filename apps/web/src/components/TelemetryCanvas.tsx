@@ -1,44 +1,29 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
-import { apexApi, TelemetryCompareResponse, TelemetrySamplePoint } from "@/lib/api";
+import {
+  apexApi,
+  SessionCatalogResponse,
+  TelemetryCompareResponse,
+  TelemetrySamplePoint,
+} from "@/lib/api";
 import { AUTHENTIC_CIRCUITS } from "@/lib/circuits";
-import { DRIVER_LIST, GRAND_PRIX_LIST, CIRCUIT_DEFAULTS, SEASON_YEARS, SeasonYear } from "@/lib/racing";
+import {
+  CIRCUIT_DEFAULTS,
+  DRIVER_LIST,
+  GRAND_PRIX_LIST,
+  LATEST_RACE,
+  SEASON_YEARS,
+  SeasonYear,
+  UPCOMING_2026_RACES,
+  getTeamColor,
+} from "@/lib/racing";
 import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
 import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
-
-const CIRCUIT_CORNERS: Record<string, Array<{ name: string; short: string; distM: number }>> = {
-  Monza: [
-    { name: "T1 Rettifilo", short: "T1", distM: 920 },
-    { name: "T4 Roggia", short: "T4", distM: 1940 },
-    { name: "T7 Lesmo 2", short: "T7", distM: 2880 },
-    { name: "T8–10 Ascari", short: "T8", distM: 4120 },
-    { name: "T11 Parabolica", short: "T11", distM: 5280 },
-  ],
-  Bahrain: [
-    { name: "T1 Michael", short: "T1", distM: 680 },
-    { name: "T4 Braking", short: "T4", distM: 1450 },
-    { name: "T9–10 Hairpin", short: "T9", distM: 2550 },
-    { name: "T12 Sweep", short: "T12", distM: 3780 },
-    { name: "T14–15 Final", short: "T14", distM: 4950 },
-  ],
-  Silverstone: [
-    { name: "T3 Village", short: "T3", distM: 750 },
-    { name: "T6 Brooklands", short: "T6", distM: 1620 },
-    { name: "T9 Copse", short: "T9", distM: 2950 },
-    { name: "T10–14 Maggotts", short: "T10", distM: 4210 },
-    { name: "T16 Vale", short: "T16", distM: 5320 },
-  ],
-  Melbourne: [
-    { name: "T1 Jones", short: "T1", distM: 850 },
-    { name: "T3 Whiteford", short: "T3", distM: 1680 },
-    { name: "T6 Marina", short: "T6", distM: 2750 },
-    { name: "T9–10 Chicane", short: "T9", distM: 3950 },
-    { name: "T13 Ascari", short: "T13", distM: 5120 },
-  ],
-};
+import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
+import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
 const CANVAS_PALETTE = {
   dark: {
@@ -69,18 +54,30 @@ const CANVAS_H = 430;
 const PAD_L = 52;
 const PAD_R = 14;
 
-const SELECT = "rounded-xl border border-hairline-strong bg-well px-3 py-2 text-sm text-ink";
+function parsePathCoords(svgPath: string): Array<[number, number]> {
+  const tokens = svgPath.match(/-?\d+(?:\.\d+)?/g);
+  if (!tokens || tokens.length < 4) return [];
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    pts.push([ parseFloat(tokens[i]), parseFloat(tokens[i + 1]) ]);
+  }
+  return pts;
+}
 
 export function TelemetryCanvas() {
   const { openAi, openCrud } = useAppUi();
   const { resolvedTheme } = useTheme();
 
-  const [seasonYear, setSeasonYear] = useState<SeasonYear>(2024);
-  const [grandPrix, setGrandPrix] = useState<string>("Monza");
-  const [driver1, setDriver1] = useState<string>("LEC");
-  const [driver2, setDriver2] = useState<string>("PIA");
+  // Default to the latest completed race (2026 Mexico City)
+  const [seasonYear, setSeasonYear] = useState<SeasonYear>(LATEST_RACE.year);
+  const [grandPrix, setGrandPrix] = useState<string>(LATEST_RACE.grandPrix);
+  const [driver1, setDriver1] = useState<string>("NOR");
+  const [driver2, setDriver2] = useState<string>("VER");
+  const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
+
   const [telemetryData, setTelemetryData] = useState<TelemetryCompareResponse | null>(null);
-  const [hoverIndex, setHoverIndex] = useState<number>(2880);
+  const [hoverIndex, setHoverIndex] = useState<number>(850);
+  const [selectedCornerIdx, setSelectedCornerIdx] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [roundtripMs, setRoundtripMs] = useState(0);
   const [httpStatus, setHttpStatus] = useState(0);
@@ -92,6 +89,62 @@ export function TelemetryCanvas() {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const requestId = useRef(0);
 
+  // Load session catalog for participation enforcement
+  useEffect(() => {
+    let cancelled = false;
+    apexApi.getSessionCatalog().then((res) => {
+      if (!cancelled && res.ok && res.data) {
+        setCatalog(res.data);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const seasonRaces = useMemo(() => {
+    return catalog?.seasons?.[String(seasonYear)] ?? null;
+  }, [catalog, seasonYear]);
+
+  const currentRaceEntry = useMemo(() => {
+    return seasonRaces?.[grandPrix] ?? null;
+  }, [seasonRaces, grandPrix]);
+
+  // Enforce valid race and participating drivers when season or race changes
+  useEffect(() => {
+    if (!seasonRaces) {
+      if (seasonYear === 2026 && UPCOMING_2026_RACES.has(grandPrix)) {
+        setGrandPrix(LATEST_RACE.grandPrix);
+      }
+      return;
+    }
+    const raceInfo = seasonRaces[grandPrix];
+    if (!raceInfo || !raceInfo.completed) {
+      const completedGps = GRAND_PRIX_LIST.filter((gp) => seasonRaces[gp]?.completed);
+      const fallbackGp = completedGps.includes(LATEST_RACE.grandPrix)
+        ? LATEST_RACE.grandPrix
+        : completedGps[completedGps.length - 1] ?? "Monza";
+      if (fallbackGp !== grandPrix) {
+        setGrandPrix(fallbackGp);
+        return;
+      }
+    }
+    const activeDrivers = seasonRaces[grandPrix]?.drivers ?? [];
+    if (activeDrivers.length >= 2) {
+      let nextD1 = driver1;
+      let nextD2 = driver2;
+      if (!activeDrivers.includes(nextD1)) {
+        nextD1 = activeDrivers.find((d) => d !== nextD2) ?? activeDrivers[0];
+        setDriver1(nextD1);
+      }
+      if (!activeDrivers.includes(nextD2) || nextD2 === nextD1) {
+        nextD2 = activeDrivers.find((d) => d !== nextD1) ?? activeDrivers[1];
+        setDriver2(nextD2);
+      }
+    }
+  }, [seasonRaces, seasonYear, grandPrix, driver1, driver2]);
+
+  // Fetch telemetry comparison from backend
   useEffect(() => {
     const id = ++requestId.current;
     const timer = window.setTimeout(async () => {
@@ -118,13 +171,89 @@ export function TelemetryCanvas() {
     return () => window.clearTimeout(timer);
   }, [seasonYear, grandPrix, driver1, driver2, retryTick]);
 
+  const circuit = AUTHENTIC_CIRCUITS[grandPrix] ?? AUTHENTIC_CIRCUITS["Mexico City"];
+  const corners = circuit.corners;
+
   const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
   const d2Samples = useMemo(() => telemetryData?.driver2.telemetry ?? [], [telemetryData]);
   const totalSamples = d1Samples.length;
   const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
   const activeD1 = d1Samples[clampedHover];
   const activeD2 = d2Samples[clampedHover];
-  const corners = AUTHENTIC_CIRCUITS[grandPrix]?.corners || CIRCUIT_CORNERS[grandPrix] || CIRCUIT_CORNERS.Monza;
+
+  // Build CustomSelect options
+  const seasonOptions: SelectOption[] = useMemo(
+    () =>
+      SEASON_YEARS.map((yr) => ({
+        value: String(yr),
+        label: `${yr} Season`,
+        sublabel: yr === 2026 ? "Current · 20/24 Races Run" : "24 Completed Races",
+        badge: yr === 2026 ? "LIVE" : undefined,
+      })),
+    []
+  );
+
+  const raceOptions: SelectOption[] = useMemo(() => {
+    return GRAND_PRIX_LIST.map((gp) => {
+      const cSpec = CIRCUIT_DEFAULTS[gp];
+      const raceMeta = seasonRaces?.[gp];
+      const isUpcoming =
+        raceMeta !== undefined
+          ? !raceMeta.completed
+          : seasonYear === 2026 && UPCOMING_2026_RACES.has(gp);
+
+      return {
+        value: gp,
+        label: `${seasonYear} ${gp}`,
+        sublabel: `${cSpec.lengthM.toLocaleString()}m · ${AUTHENTIC_CIRCUITS[gp]?.corners.length ?? 14} corners`,
+        badge:
+          seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
+            ? "LATEST"
+            : undefined,
+        disabled: isUpcoming,
+        disabledReason: isUpcoming ? "Upcoming" : undefined,
+      };
+    });
+  }, [seasonYear, seasonRaces]);
+
+  const buildDriverOptions = (otherDriver: string): SelectOption[] => {
+    const participatingSet = currentRaceEntry?.drivers
+      ? new Set(currentRaceEntry.drivers)
+      : null;
+
+    return DRIVER_LIST.map((d) => {
+      const didRace = participatingSet ? participatingSet.has(d.code) : true;
+      const isSameAsOther = d.code === otherDriver;
+      const disabled = !didRace || isSameAsOther;
+      const disabledReason = !didRace
+        ? `Did not race ${seasonYear} ${grandPrix}`
+        : isSameAsOther
+          ? "Selected in other slot"
+          : undefined;
+
+      return {
+        value: d.code,
+        label: d.name,
+        sublabel: d.team,
+        badge: d.code,
+        colorDot: getTeamColor(d.team),
+        disabled,
+        disabledReason,
+      };
+    });
+  };
+
+  const driver1Options = useMemo(
+    () => buildDriverOptions(driver2),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentRaceEntry, seasonYear, grandPrix, driver2]
+  );
+
+  const driver2Options = useMemo(
+    () => buildDriverOptions(driver1),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentRaceEntry, seasonYear, grandPrix, driver1]
+  );
 
   // Track the canvas wrapper width so the plot stays crisp on resize.
   useEffect(() => {
@@ -152,12 +281,26 @@ export function TelemetryCanvas() {
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, width, CANVAS_H);
 
+    // Dynamic delta scale so cumulative delta never clips
+    let maxAbsDelta = 0.45;
+    for (let i = 0; i < d2Samples.length; i += 8) {
+      const absD = Math.abs(d2Samples[i]?.DeltaTime ?? 0);
+      if (absD > maxAbsDelta) maxAbsDelta = absD;
+    }
+    const deltaBound = Math.ceil((maxAbsDelta + 0.1) * 10) / 10;
+
     const tracks = [
-      { label: "SPEED (km/h)", top: 10, h: 95, min: 70, max: 360 },
+      { label: "SPEED (km/h)", top: 10, h: 95, min: 65, max: 360 },
       { label: "THROTTLE (%)", top: 115, h: 65, min: 0, max: 105 },
       { label: "BRAKE (bar)", top: 190, h: 65, min: 0, max: 105 },
       { label: "GEAR (1–8)", top: 265, h: 60, min: 1, max: 8 },
-      { label: "CUMULATIVE Δt(d) (s)", top: 335, h: 80, min: -0.6, max: 0.6 },
+      {
+        label: `CUMULATIVE Δt(d) (±${deltaBound.toFixed(1)}s)`,
+        top: 335,
+        h: 80,
+        min: -deltaBound,
+        max: deltaBound,
+      },
     ];
 
     const plotW = width - PAD_L - PAD_R;
@@ -222,7 +365,7 @@ export function TelemetryCanvas() {
     const hoverX = PAD_L + (clampedHover / Math.max(1, n - 1)) * plotW;
     ctx.save();
     ctx.strokeStyle = pal.crosshair;
-    ctx.globalAlpha = 0.8;
+    ctx.globalAlpha = 0.85;
     ctx.lineWidth = 1.25;
     ctx.beginPath();
     ctx.moveTo(hoverX, 10);
@@ -245,6 +388,13 @@ export function TelemetryCanvas() {
     if (idx !== null) setHoverIndex(idx);
   };
 
+  const onTouchScrub = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    if (e.touches.length > 0) {
+      const idx = indexFromClientX(e.touches[0].clientX);
+      if (idx !== null) setHoverIndex(idx);
+    }
+  };
+
   const onKeyDown = (e: React.KeyboardEvent<HTMLCanvasElement>) => {
     const stepM = e.shiftKey ? 100 : 10;
     if (e.key === "ArrowRight") {
@@ -256,87 +406,91 @@ export function TelemetryCanvas() {
     }
   };
 
-  // 2D GPS map: segments coloured by who is faster, with clickable corner markers.
-  const map = useMemo(() => {
-    const W = 640;
-    const H = 380;
-    const pad = 36;
+  // Compute cursor position on F1CircuitMap from hovered distance ratio
+  const pathPoints = useMemo(() => parsePathCoords(circuit.svgPath), [circuit.svgPath]);
+  const cursorPoint = useMemo((): [number, number] | null => {
+    if (pathPoints.length === 0) return null;
+    const ratio = totalSamples > 1 ? clampedHover / (totalSamples - 1) : 0;
+    const ptIdx = Math.min(
+      pathPoints.length - 1,
+      Math.max(0, Math.round(ratio * (pathPoints.length - 1)))
+    );
+    return pathPoints[ptIdx];
+  }, [pathPoints, clampedHover, totalSamples]);
+
+  // Compute authentic corner-by-corner apex speeds and time deltas
+  const cornerMarks = useMemo(() => {
+    if (d1Samples.length === 0 || d2Samples.length === 0) return [];
     const n = d1Samples.length;
-    if (n === 0) return null;
-    let minX = Infinity,
-      maxX = -Infinity,
-      minY = Infinity,
-      maxY = -Infinity;
-    for (let i = 0; i < n; i += 4) {
-      const x = d1Samples[i].X ?? 0;
-      const y = d1Samples[i].Y ?? 0;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-    const spanX = maxX - minX;
-    const spanY = maxY - minY;
-    if (spanX < 1 && spanY < 1) return { W, H, hasGps: false as const };
-    const scale = Math.min((W - pad * 2) / Math.max(1, spanX), (H - pad * 2) / Math.max(1, spanY));
-    const offX = (W - spanX * scale) / 2;
-    const offY = (H - spanY * scale) / 2;
-    const proj = (i: number): [number, number] => {
-      const s = d1Samples[Math.min(n - 1, i)];
-      return [offX + ((s.X ?? 0) - minX) * scale, offY + (maxY - (s.Y ?? 0)) * scale];
-    };
-
-    const stride = 12;
-    const runs: Array<{ color: "d1" | "d2"; pts: string[] }> = [];
-    for (let i = 0; i < n; i += stride) {
-      const j = Math.min(n - 1, i + stride);
-      let s1 = 0;
-      let s2 = 0;
-      for (let k = i; k <= j; k++) {
-        s1 += d1Samples[k].Speed;
-        s2 += d2Samples[k].Speed;
-      }
-      const color = s1 >= s2 ? "d1" : "d2";
-      const [x0, y0] = proj(i);
-      const [x1, y1] = proj(j);
-      const last = runs[runs.length - 1];
-      if (last && last.color === color) last.pts.push(`${x1.toFixed(1)},${y1.toFixed(1)}`);
-      else runs.push({ color, pts: [`${x0.toFixed(1)},${y0.toFixed(1)}`, `${x1.toFixed(1)},${y1.toFixed(1)}`] });
-    }
-
-    const cornerMarks = corners.map((c) => {
-      const idx = Math.min(n - 1, c.distM);
-      const [x, y] = proj(idx);
+    return corners.map((c, idx) => {
+      const sampleIdx = Math.min(n - 1, Math.max(0, c.distM));
       let min1 = Infinity;
       let min2 = Infinity;
-      for (let k = Math.max(0, idx - 60); k <= Math.min(n - 1, idx + 60); k++) {
-        min1 = Math.min(min1, d1Samples[k].Speed);
-        min2 = Math.min(min2, d2Samples[k].Speed);
+      for (let k = Math.max(0, sampleIdx - 55); k <= Math.min(n - 1, sampleIdx + 55); k++) {
+        if (d1Samples[k].Speed < min1) min1 = d1Samples[k].Speed;
+        if (d2Samples[k].Speed < min2) min2 = d2Samples[k].Speed;
       }
-      const leader = min1 >= min2 ? "d1" : "d2";
-      return { ...c, x, y, leader: leader as "d1" | "d2", gap: Math.abs(min1 - min2), apex1: min1, apex2: min2 };
-    });
+      const entryIdx = Math.max(0, sampleIdx - 80);
+      const exitIdx = Math.min(n - 1, sampleIdx + 80);
+      const cornerDeltaS =
+        (d2Samples[exitIdx]?.DeltaTime ?? 0) - (d2Samples[entryIdx]?.DeltaTime ?? 0);
+      const speedDiff = min1 - min2;
+      const leader: "d1" | "d2" =
+        Math.abs(speedDiff) >= 0.5
+          ? speedDiff >= 0
+            ? "d1"
+            : "d2"
+          : cornerDeltaS >= 0
+            ? "d1"
+            : "d2";
 
-    return { W, H, hasGps: true as const, runs, cornerMarks, proj };
+      return {
+        ...c,
+        idx,
+        leader,
+        gapKmh: Math.max(1, Math.abs(speedDiff)),
+        apex1: Math.round(min1),
+        apex2: Math.round(min2),
+        cornerDeltaS,
+      };
+    });
   }, [d1Samples, d2Samples, corners]);
 
-  const cursor = map && map.hasGps ? map.proj(clampedHover) : null;
+  // Sync selectedCornerIdx with nearest corner to clampedHover
+  const nearestCornerIdx = useMemo(() => {
+    if (corners.length === 0) return 0;
+    let bestIdx = 0;
+    let bestDist = Infinity;
+    corners.forEach((c, idx) => {
+      const d = Math.abs(c.distM - clampedHover);
+      if (d < bestDist) {
+        bestDist = d;
+        bestIdx = idx;
+      }
+    });
+    return bestIdx;
+  }, [corners, clampedHover]);
+
+  const nearestCorner = corners[nearestCornerIdx] ?? {
+    name: "Turn 1",
+    short: "T1",
+    distM: 800,
+    x: 0,
+    y: 0,
+  };
 
   const lap1 = telemetryData?.driver1.lap_time;
   const lap2 = telemetryData?.driver2.lap_time;
   const headline =
     lap1 !== undefined && lap2 !== undefined && Math.abs(lap1 - lap2) > 0.0005
-      ? `${lap1 < lap2 ? driver1 : driver2} is ${Math.abs(lap1 - lap2).toFixed(3)} seconds quicker over the lap.`
+      ? `${lap1 < lap2 ? driver1 : driver2} is ${Math.abs(lap1 - lap2).toFixed(3)}s quicker over ${seasonYear} ${grandPrix} (${lap1.toFixed(3)}s vs ${lap2.toFixed(3)}s).`
       : "The two laps are level.";
-
-  const nearestCorner = corners && corners.length > 0
-    ? corners.reduce((best, c) => Math.abs(c.distM - clampedHover) < Math.abs(best.distM - clampedHover) ? c : best)
-    : { name: "Turn 1", short: "T1", distM: 800 };
 
   useRegisterPageContext({
     route: "/telemetry",
-    label: `Telemetry: ${driver1} vs ${driver2} at ${grandPrix}`,
+    label: `Telemetry: ${driver1} vs ${driver2} at ${seasonYear} ${grandPrix}`,
     summary: {
+      year: seasonYear,
       grand_prix: grandPrix,
       driver_1: driver1,
       driver_2: driver2,
@@ -344,17 +498,18 @@ export function TelemetryCanvas() {
       lap_time_2_s: lap2 ?? null,
       cursor_distance_m: clampedHover,
       nearest_corner: nearestCorner.name,
-      speed_at_cursor_kmh: { [driver1]: activeD1?.Speed ?? null, [driver2]: activeD2?.Speed ?? null },
+      speed_at_cursor_kmh: {
+        [driver1]: activeD1?.Speed ?? null,
+        [driver2]: activeD2?.Speed ?? null,
+      },
       source: apiError ? "local_1m_buffer" : (telemetryData?.source ?? "fastapi"),
     },
     chips: [
-      `Where is ${driver1} faster than ${driver2} on this lap?`,
-      `Who brakes later at ${nearestCorner.name}?`,
-      "Why does the time gap grow in this section?",
+      `Where is ${driver1} faster than ${driver2} on this ${grandPrix} lap?`,
+      `Who carries more apex speed through ${nearestCorner.name}?`,
+      "Explain the speed delta across Sector 1, Sector 2, and Sector 3.",
     ],
   });
-
-
 
   const saveBookmark = () =>
     openCrud({
@@ -364,7 +519,7 @@ export function TelemetryCanvas() {
       bookmarkDriver2: driver2,
       bookmarkSession: `${seasonYear}-${grandPrix}-R`,
       bookmarkNotes: `Telemetry bookmark: ${nearestCorner.name} (${clampedHover}m). ${headline}`,
-      name: `${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
+      name: `${seasonYear} ${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
       driver: driver1,
       grand_prix: grandPrix,
       year: seasonYear,
@@ -378,12 +533,15 @@ export function TelemetryCanvas() {
     <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 pb-24 sm:px-6 lg:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-2">
-          <p className="font-mono text-[11px] font-semibold uppercase text-accent">1.0m telemetry</p>
+          <p className="font-mono text-[11px] font-semibold uppercase text-accent">
+            1.0m Spatial Telemetry &amp; 3-Sector Track Analysis
+          </p>
           <h1 className="font-display text-3xl font-extrabold text-balance text-ink sm:text-5xl">
             Where is the lap won?
           </h1>
           <p className="max-w-xl text-base text-ink-2 text-pretty">
-            Compare two drivers metre by metre. Click a corner on the map to jump straight to it.
+            Compare two drivers metre by metre across Sector 1, Sector 2, and Sector 3. Click any
+            numbered corner badge on the circuit map to jump straight to that apex.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -391,54 +549,79 @@ export function TelemetryCanvas() {
             routeKey="telemetry"
             heading="Compare two drivers in 3 steps"
             onLoadDemo={() => {
-              setSeasonYear(2024);
-              setGrandPrix("Monza");
-              setDriver1("LEC");
-              setDriver2("PIA");
-              setHoverIndex(4120);
+              setSeasonYear(LATEST_RACE.year);
+              setGrandPrix(LATEST_RACE.grandPrix);
+              setDriver1("NOR");
+              setDriver2("VER");
+              setHoverIndex(980);
             }}
             cards={[
               {
                 title: "Pick Two Drivers",
-                text: "Choose who to compare on the same track and race.",
+                text: "Choose any two drivers who competed in the selected Grand Prix.",
                 visual: (
                   <div className="flex items-center gap-2 font-mono text-sm font-bold">
-                    <span className="rounded-full bg-accent px-2.5 py-1 text-white">LEC</span>
+                    <span className="rounded-full bg-accent px-2.5 py-1 text-white">NOR</span>
                     <span className="text-muted">vs</span>
-                    <span className="rounded-full bg-contender px-2.5 py-1 text-white">PIA</span>
+                    <span className="rounded-full bg-contender px-2.5 py-1 text-white">VER</span>
                   </div>
                 ),
               },
               {
-                title: "Tap a Corner",
-                text: "Click any corner on the map to jump straight to that turn.",
+                title: "Tap a Corner Badge",
+                text: "Click any 01–20 corner badge on the 3-sector F1 map to jump to that turn.",
                 visual: (
-                  <svg viewBox="0 0 80 50" className="h-14 w-24">
-                    <path d="M8 38 C8 10 40 6 52 14 S74 36 60 42 S12 48 8 38Z" fill="none" className="stroke-ink-2" strokeWidth="5" strokeLinecap="round" />
-                    <circle cx="52" cy="14" r="6" className="fill-accent" />
-                  </svg>
+                  <div className="flex items-center gap-1.5 font-mono text-xs font-bold">
+                    <span className="rounded-full bg-[#E10600] px-2 py-0.5 text-white">S1</span>
+                    <span className="rounded-full bg-[#00C3FF] px-2 py-0.5 text-slate-950">S2</span>
+                    <span className="rounded-full bg-[#F5C400] px-2 py-0.5 text-slate-950">S3</span>
+                  </div>
                 ),
               },
               {
-                title: "Read the Traces",
-                text: "Hover the graphs to see who brakes later and gets on the gas first.",
+                title: "Scrub the 5-Channel Traces",
+                text: "Hover or touch-drag across the graphs to inspect speed, throttle, brake, gear, and Δt.",
                 visual: (
                   <svg viewBox="0 0 80 40" className="h-12 w-24">
-                    <path d="M2 30 C20 4 30 34 46 14 S70 6 78 10" fill="none" className="stroke-accent" strokeWidth="2.5" />
-                    <path d="M2 32 C20 8 30 36 46 18 S70 10 78 14" fill="none" className="stroke-contender" strokeWidth="2.5" />
+                    <path
+                      d="M2 30 C20 4 30 34 46 14 S70 6 78 10"
+                      fill="none"
+                      className="stroke-accent"
+                      strokeWidth="2.5"
+                    />
+                    <path
+                      d="M2 32 C20 8 30 36 46 18 S70 10 78 14"
+                      fill="none"
+                      className="stroke-contender"
+                      strokeWidth="2.5"
+                    />
                   </svg>
                 ),
               },
             ]}
             tour={[
-              { step: 1, title: "Driver pair", text: "Pick two drivers to compare head-to-head on the same track." },
-              { step: 2, title: "Track map & corners", text: "Click any corner on the track map to jump straight to that turn." },
-              { step: 3, title: "Speed & pedal traces", text: "Hover across the graphs to see who brakes later, gets on the gas earlier, and gains time." },
+              {
+                step: 1,
+                title: "Session & driver pair",
+                text: "Pick the season, Grand Prix, and two drivers to compare head-to-head.",
+              },
+              {
+                step: 2,
+                title: "3-Sector map & corner apexes",
+                text: "Click any corner badge on the F1 circuit map or corner list to jump straight to that turn.",
+              },
+              {
+                step: 3,
+                title: "Synchronized 5-channel traces",
+                text: "Hover or touch-drag across the traces to see who brakes later and carries more apex speed.",
+              },
             ]}
           />
           <button
             type="button"
-            onClick={() => openAi(`Where is ${driver1} faster than ${driver2} on this lap?`)}
+            onClick={() =>
+              openAi(`Where is ${driver1} faster than ${driver2} on this ${seasonYear} ${grandPrix} lap?`)
+            }
             className="flex items-center gap-1.5 rounded-full border border-hairline-strong bg-well px-3 py-1.5 text-xs font-semibold text-ink hover:border-accent/60"
           >
             <Bot className="size-4" aria-hidden="true" />
@@ -463,7 +646,7 @@ export function TelemetryCanvas() {
           <span className="flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             <span className="text-pretty">
-              FastAPI offline ({apiError}). Showing the local 1.0m buffer instead of real laps.
+              FastAPI offline ({apiError}). Showing the local 1.0m buffer instead of live parquet laps.
             </span>
           </span>
           <button
@@ -477,229 +660,204 @@ export function TelemetryCanvas() {
         </div>
       )}
 
-      {/* Step 1 — driver pair */}
+      {/* Step 1 — Season, Grand Prix, Driver 1 & Driver 2 with CustomSelect */}
       <div data-tour-step="1" className="double-bezel-shell">
-        <div className="double-bezel-core flex flex-wrap items-end gap-4 p-4 sm:p-5">
-          <label htmlFor="telemetry-year" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
-            Season
-            <select
+        <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <CustomSelect
               id="telemetry-year"
-              name="telemetry_year"
-              value={seasonYear}
-              onChange={(e) => setSeasonYear(Number(e.target.value) as SeasonYear)}
-              className={SELECT}
-            >
-              {SEASON_YEARS.map((yr) => (
-                <option key={yr} value={yr}>
-                  {yr} Season
-                </option>
-              ))}
-            </select>
-          </label>
-          <label htmlFor="telemetry-race" className="flex flex-col gap-1.5 text-xs font-semibold text-ink-2">
-            Grand Prix ({GRAND_PRIX_LIST.length} Circuits)
-            <select
+              label="Season"
+              value={String(seasonYear)}
+              options={seasonOptions}
+              onChange={(v) => setSeasonYear(Number(v) as SeasonYear)}
+            />
+            <CustomSelect
               id="telemetry-race"
-              name="telemetry_race"
+              label={`Grand Prix (${GRAND_PRIX_LIST.length} Circuits)`}
               value={grandPrix}
-              onChange={(e) => setGrandPrix(e.target.value)}
-              className={SELECT}
-            >
-              {GRAND_PRIX_LIST.map((gp) => (
-                <option key={gp} value={gp}>
-                  {seasonYear} {gp} ({CIRCUIT_DEFAULTS[gp].lengthM.toLocaleString()}m)
-                </option>
-              ))}
-            </select>
-          </label>
-          <label htmlFor="telemetry-driver-1" className="flex flex-col gap-1.5 text-xs font-semibold text-accent">
-            Driver 1 (red)
-            <select
+              options={raceOptions}
+              onChange={(gp) => {
+                setGrandPrix(gp);
+                setSelectedCornerIdx(0);
+                setHoverIndex(AUTHENTIC_CIRCUITS[gp]?.corners[0]?.distM ?? 800);
+              }}
+              searchable
+            />
+            <CustomSelect
               id="telemetry-driver-1"
-              name="driver_1"
+              label="Driver 1 (Red Trace)"
               value={driver1}
-              onChange={(e) => setDriver1(e.target.value)}
-              className={`${SELECT} !border-accent/50`}
-            >
-              {DRIVER_LIST.map((d) => (
-                <option key={d.code} value={d.code} disabled={d.code === driver2}>
-                  {d.name} ({d.code})
-                </option>
-              ))}
-            </select>
-          </label>
-          <label htmlFor="telemetry-driver-2" className="flex flex-col gap-1.5 text-xs font-semibold text-contender">
-            Driver 2 (blue)
-            <select
+              options={driver1Options}
+              onChange={setDriver1}
+              searchable
+              accentClassName="!border-accent/50"
+            />
+            <CustomSelect
               id="telemetry-driver-2"
-              name="driver_2"
+              label="Driver 2 (Cyan Trace)"
               value={driver2}
-              onChange={(e) => setDriver2(e.target.value)}
-              className={`${SELECT} !border-contender/50`}
-            >
-              {DRIVER_LIST.map((d) => (
-                <option key={d.code} value={d.code} disabled={d.code === driver1}>
-                  {d.name} ({d.code})
-                </option>
-              ))}
-            </select>
-          </label>
-          <p className="ml-auto max-w-sm text-sm font-semibold text-ink text-pretty" role="status">
-            {loading ? "Loading laps…" : headline}
-          </p>
-        </div>
-      </div>
+              options={driver2Options}
+              onChange={setDriver2}
+              searchable
+              accentClassName="!border-contender/50"
+            />
+          </div>
 
-      {/* Step 2 — map */}
-      <div data-tour-step="2" className="double-bezel-shell">
-        <div className="double-bezel-core grid grid-cols-1 gap-5 p-4 sm:p-6 lg:grid-cols-[1.6fr_1fr]">
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-ink">{grandPrix} circuit map</h2>
-              <ul className="flex items-center gap-4 text-[11px] text-ink-2">
-                <li className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-5 rounded-full bg-accent" /> {driver1} faster here
-                </li>
-                <li className="flex items-center gap-1.5">
-                  <span className="h-1.5 w-5 rounded-full bg-contender" /> {driver2} faster here
-                </li>
-              </ul>
-            </div>
-            <div className="rounded-2xl border border-hairline bg-well p-2">
-              {map && map.hasGps ? (
-                <svg
-                  viewBox={`0 0 ${map.W} ${map.H}`}
-                  className="h-auto w-full"
-                  role="group"
-                  aria-label={`${grandPrix} circuit map coloured by which driver is faster. Use the corner buttons to jump around the lap.`}
-                >
-                  <polyline
-                    points={map.runs.flatMap((r) => r.pts).join(" ")}
-                    fill="none"
-                    className="stroke-ink"
-                    strokeOpacity="0.12"
-                    strokeWidth="18"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  {map.runs.map((r, i) => (
-                    <polyline
-                      key={i}
-                      points={r.pts.join(" ")}
-                      fill="none"
-                      className={r.color === "d1" ? "stroke-accent" : "stroke-contender"}
-                      strokeWidth="7"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    />
-                  ))}
-                  {map.cornerMarks.map((c) => {
-                    const active = Math.abs(clampedHover - c.distM) < 120;
-                    return (
-                      <g
-                        key={c.name}
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Jump to ${c.name}`}
-                        onClick={() => setHoverIndex(c.distM)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            setHoverIndex(c.distM);
-                          }
-                        }}
-                        className="cursor-pointer outline-none [&:focus-visible>circle]:stroke-accent"
-                      >
-                        <circle
-                          cx={c.x}
-                          cy={c.y}
-                          r="15"
-                          className={active ? "fill-ink" : "fill-surface"}
-                          stroke="currentColor"
-                          strokeWidth="2"
-                          style={{ color: "rgb(var(--c-ink))" }}
-                        />
-                        <text
-                          x={c.x}
-                          y={c.y + 4}
-                          textAnchor="middle"
-                          fontSize="11"
-                          fontWeight="700"
-                          className={active ? "fill-canvas" : "fill-ink"}
-                        >
-                          {c.short}
-                        </text>
-                      </g>
-                    );
-                  })}
-                  {cursor && (
-                    <circle
-                      cx={cursor[0]}
-                      cy={cursor[1]}
-                      r="8"
-                      className="fill-canvas stroke-ink"
-                      strokeWidth="3"
-                      pointerEvents="none"
-                    />
-                  )}
-                </svg>
-              ) : (
-                <div className="flex h-56 items-center justify-center rounded-xl text-sm text-ink-2">
-                  {loading ? "Loading circuit…" : "No GPS channel in this session."}
-                </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
+            <p className="text-sm font-semibold text-ink text-pretty" role="status">
+              {loading ? "Loading 1.0m telemetry channels…" : headline}
+            </p>
+            <div className="flex items-center gap-3 font-mono text-xs tabular-nums">
+              {lap1 !== undefined && (
+                <span className="rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 font-bold text-accent">
+                  {driver1}: {lap1.toFixed(3)}s
+                </span>
+              )}
+              {lap2 !== undefined && (
+                <span className="rounded-lg border border-contender/40 bg-contender/10 px-2.5 py-1 font-bold text-contender">
+                  {driver2}: {lap2.toFixed(3)}s
+                </span>
               )}
             </div>
           </div>
+        </div>
+      </div>
+
+      {/* Step 2 — Authentic 3-Sector F1 Circuit Map & Corner-by-Corner Apex Breakdown */}
+      <div data-tour-step="2" className="double-bezel-shell">
+        <div className="double-bezel-core grid grid-cols-1 gap-5 p-4 sm:p-6 lg:grid-cols-[1.55fr_1fr]">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">
+                  {circuit.officialName} · 3-Sector Broadcast Map
+                </h2>
+                <p className="font-mono text-[11px] text-ink-2">
+                  Cursor at {clampedHover}m · Nearest apex: {nearestCorner.name} ({nearestCorner.distM}m)
+                </p>
+              </div>
+              <span className="rounded-full border border-hairline bg-well px-2.5 py-1 font-mono text-[11px] text-ink-2">
+                {circuit.lengthKm.toFixed(3)} km · {corners.length} Corners
+              </span>
+            </div>
+
+            <F1CircuitMap
+              circuit={circuit}
+              selectedCornerIdx={nearestCornerIdx}
+              onSelectCorner={(idx) => {
+                setSelectedCornerIdx(idx);
+                if (corners[idx]) {
+                  setHoverIndex(corners[idx].distM);
+                }
+              }}
+              cursorPoint={cursorPoint}
+            />
+          </div>
 
           <div className="flex flex-col gap-3">
-            <h2 className="text-sm font-semibold text-ink">Corner by corner</h2>
-            <ul className="flex flex-col gap-2">
-              {(map && map.hasGps ? map.cornerMarks : []).map((c) => {
-                const active = Math.abs(clampedHover - c.distM) < 120;
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-ink">
+                Corner-by-Corner Apex Speed &amp; Delta
+              </h2>
+              <span className="font-mono text-[11px] text-muted">
+                {corners.length} FIA Turns
+              </span>
+            </div>
+
+            <ul className="thin-scroll flex max-h-[26rem] flex-col gap-2 overflow-y-auto pr-1">
+              {cornerMarks.map((c) => {
+                const active = c.idx === nearestCornerIdx;
                 const leaderCode = c.leader === "d1" ? driver1 : driver2;
+                const cornerNum = String(c.idx + 1).padStart(2, "0");
                 return (
-                  <li key={c.name}>
+                  <li key={`${c.name}-${c.idx}`}>
                     <button
                       type="button"
-                      onClick={() => setHoverIndex(c.distM)}
+                      onClick={() => {
+                        setSelectedCornerIdx(c.idx);
+                        setHoverIndex(c.distM);
+                      }}
                       aria-pressed={active}
                       className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
-                        active ? "border-ink bg-well" : "border-hairline hover:border-hairline-strong"
+                        active
+                          ? "border-accent bg-accent/10"
+                          : "border-hairline bg-well/40 hover:border-hairline-strong"
                       }`}
                     >
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-semibold text-ink">{c.name}</span>
-                        <span className="font-mono text-[11px] tabular-nums text-muted">{c.distM}m</span>
-                      </span>
-                      <span
-                        className={`shrink-0 rounded-full bg-well px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${dominanceColor(c.leader)}`}
-                      >
-                        {leaderCode} +{c.gap.toFixed(0)} km/h
-                      </span>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          className={`flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-xs font-extrabold ${
+                            active
+                              ? "bg-accent text-white"
+                              : "border border-hairline-strong bg-canvas text-ink"
+                          }`}
+                        >
+                          {cornerNum}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-semibold text-ink">
+                            {c.name}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-muted">
+                            {c.distM}m · Apex {driver1} {c.apex1} vs {driver2} {c.apex2} km/h
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end">
+                        <span
+                          className={`rounded-full bg-well px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums ${dominanceColor(
+                            c.leader
+                          )}`}
+                        >
+                          {leaderCode} +{c.gapKmh.toFixed(0)} km/h
+                        </span>
+                        <span className="mt-0.5 font-mono text-[10px] tabular-nums text-ink-2">
+                          Δt {c.cornerDeltaS >= 0 ? "+" : ""}
+                          {c.cornerDeltaS.toFixed(3)}s
+                        </span>
+                      </div>
                     </button>
                   </li>
                 );
               })}
             </ul>
             <p className="text-xs text-ink-2 text-pretty">
-              The badge shows who carries more speed through the middle of each corner.
+              Each badge compares minimum apex speed (`km/h`) and net corner sector delta (`Δt`)
+              between <span className="font-semibold text-accent">{driver1}</span> and{" "}
+              <span className="font-semibold text-contender">{driver2}</span>.
             </p>
           </div>
         </div>
       </div>
 
-      {/* Step 3 — synchronized traces */}
+      {/* Step 3 — Synchronized 5-channel traces with touch + pointer scrubbing */}
       <div data-tour-step="3" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {[
               { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
-              { label: "Speed", value: `${activeD1?.Speed ?? 0} / ${activeD2?.Speed ?? 0}`, tone: "pair" },
-              { label: "Throttle %", value: `${activeD1?.Throttle ?? 0} / ${activeD2?.Throttle ?? 0}`, tone: "pair" },
-              { label: "Brake", value: `${activeD1?.Brake ?? 0} / ${activeD2?.Brake ?? 0}`, tone: "pair" },
-              { label: "Gear", value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`, tone: "pair" },
               {
-                label: "Gap Δt",
+                label: "Speed (km/h)",
+                value: `${activeD1?.Speed ?? 0} / ${activeD2?.Speed ?? 0}`,
+                tone: "pair",
+              },
+              {
+                label: "Throttle %",
+                value: `${activeD1?.Throttle ?? 0} / ${activeD2?.Throttle ?? 0}`,
+                tone: "pair",
+              },
+              {
+                label: "Brake",
+                value: `${activeD1?.Brake ?? 0} / ${activeD2?.Brake ?? 0}`,
+                tone: "pair",
+              },
+              {
+                label: "Gear",
+                value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`,
+                tone: "pair",
+              },
+              {
+                label: `Cum. Gap (${driver2} vs ${driver1})`,
                 value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
                 tone: "gain",
               },
@@ -718,7 +876,8 @@ export function TelemetryCanvas() {
           </div>
           <p className="text-[11px] text-muted">
             Readouts show <span className="font-semibold text-accent">{driver1}</span> /{" "}
-            <span className="font-semibold text-contender">{driver2}</span>. Hover the graph or use ← → keys (Shift = 100m).
+            <span className="font-semibold text-contender">{driver2}</span>. Hover, touch-drag, or
+            use ← → keys (Shift = 100m).
           </p>
 
           <div ref={wrapRef} className="overflow-hidden rounded-2xl border border-hairline-strong">
@@ -727,6 +886,8 @@ export function TelemetryCanvas() {
               tabIndex={0}
               onPointerMove={onPointerMove}
               onPointerDown={onPointerMove}
+              onTouchStart={onTouchScrub}
+              onTouchMove={onTouchScrub}
               onKeyDown={onKeyDown}
               style={{ height: CANVAS_H }}
               className="block w-full cursor-crosshair touch-pan-y"
@@ -745,16 +906,24 @@ export function TelemetryCanvas() {
               <sup>d</sup> (1/v<sub>2</sub>(s) − 1/v<sub>1</sub>(s)) ds
             </p>
             <p className="text-xs text-ink-2 text-pretty">
-              Both laps are resampled onto the same 1-metre grid, so the time gap is a running integral
-              of inverse speed and traces line up exactly.
+              Both laps are resampled onto the same 1-metre grid, so the time gap is a running
+              integral of inverse speed and traces line up exactly across all corners.
             </p>
           </div>
           <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-hairline bg-well p-4 font-mono text-xs">
             {[
               ["Source", telemetryData?.source ?? "—"],
-              ["Samples", `${(telemetryData?.samples_count ?? totalSamples).toLocaleString()} @ ${telemetryData?.step_meters ?? 1.0}m`],
+              [
+                "Samples",
+                `${(telemetryData?.samples_count ?? totalSamples).toLocaleString()} @ ${telemetryData?.step_meters ?? 1.0}m`,
+              ],
               ["Round trip", `${roundtripMs}ms (HTTP ${httpStatus || "—"})`],
-              ["Server latency", telemetryData?.latency_ms !== undefined ? `${telemetryData.latency_ms}ms` : "not reported"],
+              [
+                "Server latency",
+                telemetryData?.latency_ms !== undefined
+                  ? `${telemetryData.latency_ms}ms`
+                  : "not reported",
+              ],
             ].map(([k, v]) => (
               <div key={k} className="flex flex-col">
                 <dt className="text-muted">{k}</dt>
@@ -764,7 +933,8 @@ export function TelemetryCanvas() {
           </dl>
         </div>
         <p className="font-mono text-[11px] text-muted">
-          GET /api/v1/telemetry/compare · {apiError ? "offline, local buffer in use" : "live"} · Parquet cache latency is shown only when the API reports it.
+          GET /api/v1/telemetry/compare · {apiError ? "offline, local buffer in use" : "live"} ·
+          Parquet cache filtered by ({seasonYear}, {grandPrix}, {driver1} vs {driver2}).
         </p>
       </UnderTheHoodPanel>
 
