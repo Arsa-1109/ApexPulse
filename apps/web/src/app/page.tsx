@@ -9,11 +9,11 @@ import {
   MapPin,
   RefreshCw,
   Sliders,
+  Trophy,
 } from "lucide-react";
 import { apexApi, HealthResponse } from "@/lib/api";
 import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
-import { LATEST_RACE, SeasonYear } from "@/lib/racing";
-import { StandingsBoard } from "@/components/StandingsBoard";
+import { LATEST_RACE } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
 export default function HomePage() {
@@ -22,7 +22,6 @@ export default function HomePage() {
   const [healthLatency, setHealthLatency] = useState(0);
   const [healthError, setHealthError] = useState<string | null>(null);
 
-  const [selectedYear, setSelectedYear] = useState<SeasonYear>(2026);
   const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
 
@@ -117,8 +116,6 @@ export default function HomePage() {
         )}
       </section>
 
-      {/* Clean, Uncluttered Multi-Season Championship Standings Board */}
-      <StandingsBoard year={selectedYear} onYearChange={setSelectedYear} />
 
       {/* Authentic 24-Circuit FIA GeoJSON 3-Sector Broadcast Map Showcase */}
       <section className="double-bezel-shell">
@@ -263,8 +260,8 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* The 3 Core Workbenches */}
-      <section aria-label="Platform Workbenches" className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      {/* Core Platform Workbenches */}
+      <section aria-label="Platform Workbenches" className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
         {/* Card 1: 1.0m Telemetry Canvas */}
         <Link
           href="/telemetry"
@@ -362,6 +359,39 @@ export default function HomePage() {
               </span>
               <span className="flex items-center gap-1 font-mono text-contender group-hover:translate-x-0.5">
                 Explore Analytics <ArrowUpRight className="size-3.5" />
+              </span>
+            </div>
+          </article>
+        </Link>
+
+        {/* Card 4: Championship Standings */}
+        <Link
+          href="/standings"
+          className="group double-bezel-shell block transition-all duration-200 hover:-translate-y-1"
+        >
+          <article className="double-bezel-core flex h-full flex-col justify-between gap-6 p-6">
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between">
+                <span className="rounded-full bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-accent">
+                  Championship
+                </span>
+                <span className="font-mono text-xs text-muted">2023–2026</span>
+              </div>
+              <h3 className="font-display text-2xl font-bold text-ink">
+                Standings Board
+              </h3>
+              <p className="text-sm text-ink-2 text-pretty">
+                Clean, live-synced Drivers and Constructors classification tables across
+                all 24 drivers and 11 teams with wins, points, and team accent styling.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
+              <span className="flex items-center gap-1.5 font-mono text-muted">
+                <Trophy className="size-3.5 text-accent" /> Jolpica Live F1 API
+              </span>
+              <span className="flex items-center gap-1 font-mono text-accent group-hover:translate-x-0.5">
+                View Standings <ArrowUpRight className="size-3.5" />
               </span>
             </div>
           </article>

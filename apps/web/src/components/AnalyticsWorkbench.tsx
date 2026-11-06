@@ -16,7 +16,6 @@ import {
   BacktestMetricsResponse,
   RaceStrategyRead,
   SessionCatalogResponse,
-  StandingsResponse,
   StintsResponse,
 } from "@/lib/api";
 import {
@@ -35,7 +34,6 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
-import { StandingsBoard } from "@/components/StandingsBoard";
 import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { TyreRing } from "@/components/visual/TyreRing";
@@ -70,9 +68,6 @@ export function AnalyticsWorkbench() {
   const [strategiesErr, setStrategiesErr] = useState<string | null>(null);
   const [strategiesLoaded, setStrategiesLoaded] = useState(false);
 
-  const [standings, setStandings] = useState<StandingsResponse | null>(null);
-  const [standingsLoading, setStandingsLoading] = useState(false);
-  const [standingsErr, setStandingsErr] = useState<string | null>(null);
 
   const [stintsData, setStintsData] = useState<StintsResponse | null>(null);
   const [stintsErr, setStintsErr] = useState<string | null>(null);
@@ -104,24 +99,6 @@ export function AnalyticsWorkbench() {
     };
   }, []);
 
-  // Load championship standings when seasonYear changes
-  useEffect(() => {
-    let cancelled = false;
-    setStandingsLoading(true);
-    apexApi.getStandings(seasonYear).then((sd) => {
-      if (cancelled) return;
-      setStandingsLoading(false);
-      if (sd.ok && sd.data) {
-        setStandings(sd.data);
-        setStandingsErr(null);
-      } else {
-        setStandingsErr(sd.error ?? "Championship standings unavailable");
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [seasonYear]);
 
   const seasonRaces = useMemo(() => {
     const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
@@ -565,12 +542,6 @@ export function AnalyticsWorkbench() {
         </div>
       </header>
 
-      {/* Clean Tabbed StandingsBoard (Drivers | Constructors) */}
-      <StandingsBoard
-        year={seasonYear}
-        onYearChange={setSeasonYear}
-        initialData={standings}
-      />
 
       {/* Step 1 — Clean, Uncluttered Filter Bar with Team-Wise & Driver CustomSelect */}
       <div data-tour-step="1" className="double-bezel-shell">
@@ -718,7 +689,7 @@ export function AnalyticsWorkbench() {
         </div>
       </div>
 
-      {(backtestErr || strategiesErr || stintsErr || standingsErr) && (
+      {(backtestErr || strategiesErr || stintsErr) && (
         <div
           role="alert"
           className="flex items-start gap-2 rounded-2xl border border-warn/40 bg-warn/10 px-4 py-3 text-sm text-warn"
@@ -729,7 +700,6 @@ export function AnalyticsWorkbench() {
               backtestErr && `Model accuracy: ${backtestErr}`,
               strategiesErr && `Saved plans: ${strategiesErr}`,
               stintsErr && `Stint analytics: ${stintsErr}`,
-              standingsErr && `Standings: ${standingsErr}`,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -1282,7 +1252,6 @@ export function AnalyticsWorkbench() {
           {JSON.stringify(filterSummary, null, 2)}
         </pre>
         <p className="font-mono text-[11px] tabular-nums text-muted">
-          GET /api/v1/analytics/standings · {standings ? `live (${standings.source})` : "unavailable"}{" "}
           · GET /api/v1/analytics/stints · {stintsData ? `live · ${stintsMs}ms` : "unavailable"} · GET
           /api/v1/strategy/backtest · {backtest ? `live · ${backtestMs}ms` : "unavailable"} · GET
           /api/v1/strategies/ · {strategiesLoaded && !strategiesErr ? "live" : "unavailable"}.

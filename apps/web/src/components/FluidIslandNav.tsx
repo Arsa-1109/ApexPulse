@@ -9,6 +9,7 @@ import { Bot, Bookmark, Menu, Monitor, Moon, Sun, Wrench, X } from "lucide-react
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
+  { href: "/standings", label: "Standings" },
   { href: "/simulator", label: "Simulator" },
   { href: "/telemetry", label: "Telemetry" },
   { href: "/analytics", label: "Analytics" },
