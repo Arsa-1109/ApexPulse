@@ -30,6 +30,13 @@ export interface StintConfig {
   start_lap: number;
   end_lap: number;
   laps?: number;
+  initial_tyre_age?: number;
+}
+
+export interface CautionWindowSpec {
+  caution_type: "VSC" | "SC";
+  start_lap: number;
+  end_lap: number;
 }
 
 export interface RaceStrategyCreatePayload {
@@ -70,6 +77,7 @@ export interface CounterfactualSimPayload {
   driver: string;
   actual_stints: StintConfig[];
   counterfactual_stints: StintConfig[];
+  caution_windows?: CautionWindowSpec[];
 }
 
 export interface CounterfactualLapTrace {
@@ -126,6 +134,7 @@ export interface StintSummaryRow {
   mean_pace_s: number;
   deg_rate_s_per_lap: number;
   total_time_s: number;
+  initial_tyre_age?: number;
 }
 
 export interface CounterfactualSimResult {
@@ -153,6 +162,7 @@ export interface CounterfactualSimResult {
   pit_rejoins?: PitRejoinStop[];
   actual_stint_summary?: StintSummaryRow[];
   counterfactual_stint_summary?: StintSummaryRow[];
+  caution_windows?: CautionWindowSpec[];
   laps_trace: CounterfactualLapTrace[];
 }
 
@@ -249,6 +259,69 @@ export interface TelemetrySamplePoint {
   DeltaTime: number;
   X?: number;
   Y?: number;
+  DRS?: number;
+  AeroMode?: "X" | "Z";
+  BatterySoC?: number;
+}
+
+export interface DriverLapOption {
+  lap_number: number;
+  lap_time_s: number;
+  compound: string;
+  tyre_life: number;
+  stint_number: number;
+  is_personal_best: boolean;
+}
+
+export interface TelemetryLapsResponse {
+  year: number;
+  grand_prix: string;
+  drivers: Record<string, DriverLapOption[]>;
+}
+
+export interface RaceTracePoint {
+  lap: number;
+  gap_to_ref_s: number;
+  lap_time_s: number;
+  compound: string;
+  tyre_life: number;
+  is_pit_lap: boolean;
+}
+
+export interface RaceTraceDriverSeries {
+  driver: string;
+  team: string;
+  final_gap_s: number;
+  laps: RaceTracePoint[];
+}
+
+export interface RaceTraceResponse {
+  year: number;
+  grand_prix: string;
+  total_laps: number;
+  ref_lap_time_s: number;
+  series: RaceTraceDriverSeries[];
+}
+
+export interface SectorMatrixRow {
+  driver: string;
+  team: string;
+  compound: string;
+  best_s1_s: number;
+  best_s2_s: number;
+  best_s3_s: number;
+  ideal_lap_s: number;
+  actual_best_s: number;
+  unclaimed_s: number;
+  is_purple_s1?: boolean;
+  is_purple_s2?: boolean;
+  is_purple_s3?: boolean;
+}
+
+export interface SectorMatrixResponse {
+  year: number;
+  grand_prix: string;
+  drivers: SectorMatrixRow[];
 }
 
 export interface TelemetryCompareResponse {
@@ -262,6 +335,7 @@ export interface TelemetryCompareResponse {
     lap_time: number;
     compound: string;
     samples: number;
+    lap_number?: number | null;
     telemetry: TelemetrySamplePoint[];
   };
   driver2: {
@@ -269,6 +343,7 @@ export interface TelemetryCompareResponse {
     lap_time: number;
     compound: string;
     samples: number;
+    lap_number?: number | null;
     telemetry: TelemetrySamplePoint[];
   };
   channels?: {
@@ -281,6 +356,12 @@ export interface TelemetryCompareResponse {
     driver2_brake: number[];
     driver1_gear: number[];
     driver2_gear: number[];
+    driver1_drs?: number[];
+    driver2_drs?: number[];
+    driver1_aero?: ("X" | "Z")[];
+    driver2_aero?: ("X" | "Z")[];
+    driver1_soc?: number[];
+    driver2_soc?: number[];
     delta_time_s: number[];
     track_x: number[];
     track_y: number[];
@@ -549,6 +630,8 @@ export const apexApi = {
     session_type?: string;
     driver1: string;
     driver2: string;
+    driver1_lap?: number | null;
+    driver2_lap?: number | null;
   }): Promise<ApiResult<TelemetryCompareResponse>> {
     const query = new URLSearchParams({
       year: String(params.year ?? 2026),
@@ -556,8 +639,51 @@ export const apexApi = {
       session_type: params.session_type ?? "R",
       driver1: params.driver1,
       driver2: params.driver2,
+    });
+    if (params.driver1_lap !== undefined && params.driver1_lap !== null) {
+      query.set("driver1_lap", String(params.driver1_lap));
+    }
+    if (params.driver2_lap !== undefined && params.driver2_lap !== null) {
+      query.set("driver2_lap", String(params.driver2_lap));
+    }
+    return requestJson<TelemetryCompareResponse>(`/api/v1/telemetry/compare?${query.toString()}`);
+  },
+
+  async getTelemetryLaps(params: {
+    year: number;
+    grand_prix: string;
+    driver1: string;
+    driver2: string;
+  }): Promise<ApiResult<TelemetryLapsResponse>> {
+    const query = new URLSearchParams({
+      year: String(params.year),
+      grand_prix: params.grand_prix,
+      driver1: params.driver1,
+      driver2: params.driver2,
     }).toString();
-    return requestJson<TelemetryCompareResponse>(`/api/v1/telemetry/compare?${query}`);
+    return requestJson<TelemetryLapsResponse>(`/api/v1/telemetry/laps?${query}`);
+  },
+
+  async getRaceTrace(params: {
+    year: number;
+    grand_prix: string;
+  }): Promise<ApiResult<RaceTraceResponse>> {
+    const query = new URLSearchParams({
+      year: String(params.year),
+      gp: params.grand_prix,
+    }).toString();
+    return requestJson<RaceTraceResponse>(`/api/v1/analytics/race-trace?${query}`);
+  },
+
+  async getSectorMatrix(params: {
+    year: number;
+    grand_prix: string;
+  }): Promise<ApiResult<SectorMatrixResponse>> {
+    const query = new URLSearchParams({
+      year: String(params.year),
+      gp: params.grand_prix,
+    }).toString();
+    return requestJson<SectorMatrixResponse>(`/api/v1/analytics/sector-matrix?${query}`);
   },
 
   async diagnoseAI(payload: AiDiagnoseRequest): Promise<ApiResult<AiDiagnoseResponse>> {

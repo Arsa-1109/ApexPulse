@@ -15,6 +15,9 @@ import {
   apexApi,
   BacktestMetricsResponse,
   RaceStrategyRead,
+  RaceTraceResponse,
+  SectorMatrixResponse,
+  SectorMatrixRow,
   SessionCatalogResponse,
   StintsResponse,
 } from "@/lib/api";
@@ -54,6 +57,13 @@ export function AnalyticsWorkbench() {
   const [compound, setCompound] = useState<Cmp>("All");
   const [stintNum, setStintNum] = useState<number | "All">("All");
 
+  // Tab switcher state (Degradation & Pace | Worm Chart | Sector Matrix)
+  const [activeTab, setActiveTab] = useState<"degradation" | "racetrace" | "sectors">("degradation");
+  const [raceTraceData, setRaceTraceData] = useState<RaceTraceResponse | null>(null);
+  const [sectorMatrixData, setSectorMatrixData] = useState<SectorMatrixResponse | null>(null);
+  const [hiddenWormDrivers, setHiddenWormDrivers] = useState<Set<string>>(new Set());
+  const [sectorSortField, setSectorSortField] = useState<"actual" | "ideal" | "unclaimed">("ideal");
+
   // Chart & table interactive controls
   const [degMetric, setDegMetric] = useState<"residual" | "laptime">("residual");
   const [sortField, setSortField] = useState<SortField>("mean_lap_time");
@@ -67,7 +77,6 @@ export function AnalyticsWorkbench() {
   const [strategies, setStrategies] = useState<RaceStrategyRead[]>([]);
   const [strategiesErr, setStrategiesErr] = useState<string | null>(null);
   const [strategiesLoaded, setStrategiesLoaded] = useState(false);
-
 
   const [stintsData, setStintsData] = useState<StintsResponse | null>(null);
   const [stintsErr, setStintsErr] = useState<string | null>(null);
@@ -127,19 +136,26 @@ export function AnalyticsWorkbench() {
     }
   }, [seasonYear, gp, driver, seasonRaces, catalog]);
 
-  // Query backend stints + degradation curves + driver pace summary
+  // Query backend stints + degradation curves + race trace + sector matrix
   useEffect(() => {
     let cancelled = false;
     (async () => {
       setStintsLoading(true);
-      const res = await apexApi.getStints({
-        year: seasonYear,
-        grand_prix: gp,
-        driver,
-        team,
-        compound,
-        stint_number: stintNum === "All" ? undefined : stintNum,
-      });
+      const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+
+      const [res, rt, sm] = await Promise.all([
+        apexApi.getStints({
+          year: seasonYear,
+          grand_prix: gp,
+          driver,
+          team,
+          compound,
+          stint_number: stintNum === "All" ? undefined : stintNum,
+        }),
+        apexApi.getRaceTrace({ year: seasonYear, grand_prix: targetGp }),
+        apexApi.getSectorMatrix({ year: seasonYear, grand_prix: targetGp }),
+      ]);
+
       if (cancelled) return;
       setStintsLoading(false);
       setStintsMs(res.measured_roundtrip_ms);
@@ -148,6 +164,13 @@ export function AnalyticsWorkbench() {
         setStintsErr(null);
       } else {
         setStintsErr(res.error ?? "Filtered stints query failed");
+      }
+
+      if (rt.ok && rt.data) {
+        setRaceTraceData(rt.data);
+      }
+      if (sm.ok && sm.data) {
+        setSectorMatrixData(sm.data);
       }
     })();
     return () => {
@@ -765,8 +788,62 @@ export function AnalyticsWorkbench() {
         ))}
       </section>
 
-      {/* Deep Analysis Section 1: Tyre Compound Degradation Curves + Compound Slope Breakdown */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.55fr_1fr]">
+      {/* 3-Way Segmented Tabs Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-2">
+        <div
+          role="tablist"
+          aria-label="Analytics deep-dive perspectives"
+          className="flex items-center gap-1 rounded-2xl border border-hairline bg-well p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "degradation"}
+            onClick={() => setActiveTab("degradation")}
+            className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
+              activeTab === "degradation"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            Degradation &amp; Pace IQR
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "racetrace"}
+            onClick={() => setActiveTab("racetrace")}
+            className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
+              activeTab === "racetrace"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            Race Trace (Worm Chart)
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "sectors"}
+            onClick={() => setActiveTab("sectors")}
+            className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
+              activeTab === "sectors"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            Ideal Lap &amp; Sector Matrix
+          </button>
+        </div>
+        <span className="font-mono text-xs text-muted">
+          Active Circuit: <span className="font-semibold text-ink">{gp === "All" ? LATEST_RACE.grandPrix : gp}</span>
+        </span>
+      </div>
+
+      {activeTab === "degradation" && (
+        <>
+          {/* Deep Analysis Section 1: Tyre Compound Degradation Curves + Compound Slope Breakdown */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1.55fr_1fr]">
         <section
           aria-label="Tyre degradation curve by tyre age"
           className="double-bezel-shell"
@@ -1100,6 +1177,439 @@ export function AnalyticsWorkbench() {
                   </div>
                 );
               })}
+            </div>
+          </div>
+        </section>
+      )}
+        </>
+      )}
+
+      {/* Tab 2: Race Trace Worm Chart */}
+      {activeTab === "racetrace" && (
+        <section aria-label="Race trace worm chart" className="double-bezel-shell">
+          <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">
+                  Full-Field Race Trace (&ldquo;Worm Chart&rdquo;) · Cumulative Pace vs Winner
+                </h2>
+                <p className="text-xs text-ink-2">
+                  Cumulative gap to winner&apos;s average lap time ({raceTraceData?.ref_lap_time_s.toFixed(3) ?? "—"}s) across Laps 1..{raceTraceData?.total_laps ?? 50} · Higher on chart = further ahead on track
+                </p>
+              </div>
+              <span className="rounded-full border border-hairline bg-well px-3 py-1 font-mono text-[11px] text-ink-2">
+                {raceTraceData?.series?.length ?? 0} Cars Tracked
+              </span>
+            </div>
+
+            {/* Driver Toggle Pills */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-muted mr-1 font-mono">Filter Drivers:</span>
+              {(raceTraceData?.series ?? []).slice(0, 10).map((s) => {
+                const hidden = hiddenWormDrivers.has(s.driver);
+                const tColor = getTeamColor(s.team);
+                return (
+                  <button
+                    key={s.driver}
+                    type="button"
+                    onClick={() => {
+                      setHiddenWormDrivers((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(s.driver)) next.delete(s.driver);
+                        else next.add(s.driver);
+                        return next;
+                      });
+                    }}
+                    className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-bold transition-all ${
+                      hidden
+                        ? "border-hairline bg-well/30 text-muted opacity-50"
+                        : "border-hairline-strong bg-well text-ink shadow-xs"
+                    }`}
+                  >
+                    <span
+                      className="size-2 rounded-full"
+                      style={{ backgroundColor: tColor }}
+                    />
+                    <span>{s.driver}</span>
+                    <span className="text-[10px] tabular-nums font-normal text-muted">
+                      {s.final_gap_s >= 0 ? "+" : ""}{s.final_gap_s.toFixed(1)}s
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* SVG Worm Chart */}
+            {raceTraceData && raceTraceData.series.length > 0 ? (() => {
+              const totalLaps = Math.max(10, raceTraceData.total_laps);
+              const visibleSeries = raceTraceData.series.filter((s) => !hiddenWormDrivers.has(s.driver)).slice(0, 10);
+              
+              let minGap = -20;
+              let maxGap = 10;
+              for (const s of visibleSeries) {
+                for (const pt of s.laps) {
+                  if (pt.gap_to_ref_s < minGap) minGap = pt.gap_to_ref_s;
+                  if (pt.gap_to_ref_s > maxGap) maxGap = pt.gap_to_ref_s;
+                }
+              }
+              minGap = Math.floor(minGap / 10) * 10 - 5;
+              maxGap = Math.ceil(maxGap / 10) * 10 + 5;
+              const gapRange = maxGap - minGap || 1;
+
+              const padL = 54;
+              const padR = 24;
+              const padT = 20;
+              const padB = 250;
+              const plotW = 680 - padL - padR;
+              const plotH = padB - padT;
+
+              const toX = (lap: number) => padL + ((lap - 1) / Math.max(1, totalLaps - 1)) * plotW;
+              const toY = (gap: number) => padB - ((gap - minGap) / gapRange) * plotH;
+
+              const zeroY = toY(0);
+
+              const lapTicks = [];
+              const lapStep = totalLaps > 50 ? 10 : 5;
+              for (let l = lapStep; l <= totalLaps; l += lapStep) {
+                lapTicks.push(l);
+              }
+
+              const gapTicks = [];
+              const gapStep = gapRange > 100 ? 25 : gapRange > 50 ? 15 : 10;
+              for (let g = Math.ceil(minGap / gapStep) * gapStep; g <= maxGap; g += gapStep) {
+                gapTicks.push(g);
+              }
+
+              return (
+                <div className="overflow-hidden rounded-2xl border border-hairline bg-[#09090E] p-2">
+                  <svg
+                    viewBox="0 0 680 280"
+                    className="h-auto w-full select-none"
+                    role="img"
+                    aria-label="Race trace worm chart plotting cumulative gap to reference pace"
+                  >
+                    {/* Gap horizontal gridlines */}
+                    {gapTicks.map((g) => {
+                      const y = toY(g);
+                      return (
+                        <g key={g}>
+                          <line
+                            x1={padL}
+                            x2={680 - padR}
+                            y1={y}
+                            y2={y}
+                            stroke="rgba(255,255,255,0.08)"
+                            strokeDasharray="2 3"
+                          />
+                          <text
+                            x={padL - 8}
+                            y={y + 3}
+                            textAnchor="end"
+                            fill="#94A3B8"
+                            fontSize="8.5"
+                            className="font-mono tabular-nums"
+                          >
+                            {g > 0 ? "+" : ""}{g}s
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Lap vertical gridlines */}
+                    {lapTicks.map((l) => {
+                      const x = toX(l);
+                      return (
+                        <g key={l}>
+                          <line
+                            x1={x}
+                            x2={x}
+                            y1={padT}
+                            y2={padB}
+                            stroke="rgba(255,255,255,0.06)"
+                          />
+                          <text
+                            x={x}
+                            y={padB + 14}
+                            textAnchor="middle"
+                            fill="#94A3B8"
+                            fontSize="8.5"
+                            className="font-mono tabular-nums"
+                          >
+                            L{l}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Zero Reference Baseline */}
+                    {zeroY >= padT && zeroY <= padB && (
+                      <g>
+                        <line
+                          x1={padL}
+                          x2={680 - padR}
+                          y1={zeroY}
+                          y2={zeroY}
+                          stroke="#10B981"
+                          strokeWidth="1.5"
+                          strokeDasharray="4 4"
+                          strokeOpacity="0.8"
+                        />
+                        <text
+                          x={padL + 6}
+                          y={zeroY - 5}
+                          fill="#10B981"
+                          fontSize="8.5"
+                          className="font-mono font-bold"
+                        >
+                          Winner Reference Pace (0.0s)
+                        </text>
+                      </g>
+                    )}
+
+                    {/* Series Lines & Pit Markers */}
+                    {visibleSeries.map((s) => {
+                      const tColor = getTeamColor(s.team);
+                      const pathStr = s.laps
+                        .map((pt, idx) => `${idx === 0 ? "M" : "L"} ${toX(pt.lap).toFixed(1)},${toY(pt.gap_to_ref_s).toFixed(1)}`)
+                        .join(" ");
+
+                      return (
+                        <g key={s.driver}>
+                          <path
+                            d={pathStr}
+                            fill="none"
+                            stroke={tColor}
+                            strokeWidth="2.2"
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
+                          />
+                          {/* Pit Stop Dots */}
+                          {s.laps.filter((pt) => pt.is_pit_lap).map((pt) => (
+                            <circle
+                              key={`pit-${s.driver}-${pt.lap}`}
+                              cx={toX(pt.lap)}
+                              cy={toY(pt.gap_to_ref_s)}
+                              r="3.5"
+                              fill={pt.compound === "SOFT" ? "#E10600" : pt.compound === "MEDIUM" ? "#F5B800" : "#E2E8F0"}
+                              stroke="#09090E"
+                              strokeWidth="1.5"
+                            />
+                          ))}
+                          {/* Driver Code Label at Final Lap */}
+                          {s.laps.length > 0 && (
+                            <text
+                              x={toX(s.laps[s.laps.length - 1].lap) + 4}
+                              y={toY(s.laps[s.laps.length - 1].gap_to_ref_s) + 3}
+                              fill={tColor}
+                              fontSize="8"
+                              fontWeight="bold"
+                              className="font-mono"
+                            >
+                              {s.driver}
+                            </text>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
+              );
+            })() : (
+              <div className="flex h-48 items-center justify-center rounded-2xl bg-well text-xs text-muted">
+                Loading race trace worm chart data…
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2 font-mono text-[11px] text-ink-2">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#E10600]" /> Soft Pit
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#F5B800]" /> Medium Pit
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="size-2 rounded-full bg-[#E2E8F0]" /> Hard Pit
+                </span>
+              </div>
+              <span className="text-muted">Pit circles denote in/out lap compound changeover</span>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Tab 3: Ideal Lap & Sector Matrix */}
+      {activeTab === "sectors" && (
+        <section aria-label="Ideal lap and sector matrix" className="double-bezel-shell">
+          <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-semibold text-ink">
+                  Theoretical Ideal Lap vs Actual Fastest Lap &amp; Sector Execution Matrix
+                </h2>
+                <p className="text-xs text-ink-2">
+                  Theoretical Best = min(S1) + min(S2) + min(S3) · Purple pill = overall session-fastest sector · Green = personal best
+                </p>
+              </div>
+              <div className="flex items-center gap-1 rounded-xl border border-hairline bg-well p-0.5 font-mono text-xs">
+                <span className="px-2 text-muted text-[11px]">Sort By:</span>
+                <button
+                  type="button"
+                  onClick={() => setSectorSortField("ideal")}
+                  className={`rounded-lg px-2 py-1 font-semibold transition-colors ${
+                    sectorSortField === "ideal" ? "bg-accent text-white" : "text-ink-2 hover:text-ink"
+                  }`}
+                >
+                  Ideal Lap
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectorSortField("actual")}
+                  className={`rounded-lg px-2 py-1 font-semibold transition-colors ${
+                    sectorSortField === "actual" ? "bg-accent text-white" : "text-ink-2 hover:text-ink"
+                  }`}
+                >
+                  Actual Best
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSectorSortField("unclaimed")}
+                  className={`rounded-lg px-2 py-1 font-semibold transition-colors ${
+                    sectorSortField === "unclaimed" ? "bg-accent text-white" : "text-ink-2 hover:text-ink"
+                  }`}
+                >
+                  Unclaimed (ms)
+                </button>
+              </div>
+            </div>
+
+            {/* Sector Matrix Table */}
+            {sectorMatrixData && sectorMatrixData.drivers.length > 0 ? (() => {
+              const sortedDrivers = [...sectorMatrixData.drivers].sort((a, b) => {
+                if (sectorSortField === "ideal") return a.ideal_lap_s - b.ideal_lap_s;
+                if (sectorSortField === "actual") return a.actual_best_s - b.actual_best_s;
+                return b.unclaimed_s - a.unclaimed_s;
+              });
+
+              return (
+                <div className="thin-scroll overflow-x-auto rounded-2xl border border-hairline">
+                  <table className="w-full min-w-[50rem] text-left text-xs">
+                    <thead className="bg-well font-mono text-[10px] uppercase text-muted">
+                      <tr>
+                        <th className="px-3.5 py-2.5 font-semibold">Pos</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Driver &amp; Team</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Compound</th>
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Best Sector 1</th>
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Best Sector 2</th>
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Best Sector 3</th>
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Ideal Lap</th>
+                        <th className="px-3.5 py-2.5 font-semibold text-right">Actual Best</th>
+                        <th className="px-3.5 py-2.5 font-semibold">Unclaimed Potential</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-hairline font-mono text-ink">
+                      {sortedDrivers.map((r, idx) => {
+                        const tColor = getTeamColor(r.team);
+                        const unclaimedMs = Math.round(r.unclaimed_s * 1000);
+                        const unclaimedBarWidth = Math.min(100, Math.max(6, (unclaimedMs / 420) * 100));
+
+                        return (
+                          <tr key={r.driver} className="hover:bg-well/30 transition-colors">
+                            <td className="px-3.5 py-2.5 font-bold tabular-nums text-muted">{idx + 1}</td>
+                            <td className="px-3.5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className="h-3 w-1 rounded-full"
+                                  style={{ backgroundColor: tColor }}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-bold text-ink">{r.driver}</span>
+                                <span className="text-[11px] text-muted font-sans truncate max-w-[8rem]">
+                                  {r.team}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-3.5 py-2.5">
+                              <span className="inline-flex items-center gap-1.5">
+                                <TyreRing compound={r.compound} size={18} />
+                                <span className="text-[11px] text-ink-2">{r.compound}</span>
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right tabular-nums">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-bold ${
+                                  r.is_purple_s1
+                                    ? "bg-purple-600 text-white"
+                                    : "bg-gain/15 text-gain"
+                                }`}
+                              >
+                                {r.best_s1_s.toFixed(3)}s
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right tabular-nums">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-bold ${
+                                  r.is_purple_s2
+                                    ? "bg-purple-600 text-white"
+                                    : "bg-gain/15 text-gain"
+                                }`}
+                              >
+                                {r.best_s2_s.toFixed(3)}s
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right tabular-nums">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-bold ${
+                                  r.is_purple_s3
+                                    ? "bg-purple-600 text-white"
+                                    : "bg-gain/15 text-gain"
+                                }`}
+                              >
+                                {r.best_s3_s.toFixed(3)}s
+                              </span>
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-bold text-ink tabular-nums">
+                              {r.ideal_lap_s.toFixed(3)}s
+                            </td>
+                            <td className="px-3.5 py-2.5 text-right font-bold text-accent tabular-nums">
+                              {r.actual_best_s.toFixed(3)}s
+                            </td>
+                            <td className="px-3.5 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <div className="h-2 w-24 overflow-hidden rounded-full bg-well">
+                                  <div
+                                    className="h-full rounded-full bg-warn"
+                                    style={{ width: `${unclaimedBarWidth}%` }}
+                                  />
+                                </div>
+                                <span className="tabular-nums font-semibold text-warn text-[11px]">
+                                  +{unclaimedMs}ms
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })() : (
+              <div className="flex h-48 items-center justify-center rounded-2xl bg-well text-xs text-muted">
+                Loading ideal lap and sector matrix data…
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2 font-mono text-[11px] text-ink-2">
+              <div className="flex items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-3 rounded-xs bg-purple-600" /> Session Purple Best
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-3 rounded-xs bg-emerald-500" /> Personal Green Best
+                </span>
+              </div>
+              <span className="text-muted">Unclaimed delta shows execution gap between ideal and actual lap</span>
             </div>
           </div>
         </section>

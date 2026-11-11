@@ -39,29 +39,84 @@ function buildMultiStopStints(
   pit2: number,
   pit3: number,
   compounds: [Compound3, Compound3, Compound3, Compound3],
-  totalLaps: number
+  totalLaps: number,
+  initialAges: [number, number, number, number] = [0, 0, 0, 0]
 ): StintConfig[] {
   const p1 = Math.max(4, Math.min(pit1, totalLaps - stopCount * 3));
   if (stopCount === 1) {
     return [
-      { stint_number: 1, compound: compounds[0], start_lap: 1, end_lap: p1 },
-      { stint_number: 2, compound: compounds[1], start_lap: p1 + 1, end_lap: totalLaps },
+      {
+        stint_number: 1,
+        compound: compounds[0],
+        start_lap: 1,
+        end_lap: p1,
+        initial_tyre_age: initialAges[0],
+      },
+      {
+        stint_number: 2,
+        compound: compounds[1],
+        start_lap: p1 + 1,
+        end_lap: totalLaps,
+        initial_tyre_age: initialAges[1],
+      },
     ];
   }
   const p2 = Math.max(p1 + 4, Math.min(pit2, totalLaps - (stopCount === 3 ? 6 : 3)));
   if (stopCount === 2) {
     return [
-      { stint_number: 1, compound: compounds[0], start_lap: 1, end_lap: p1 },
-      { stint_number: 2, compound: compounds[1], start_lap: p1 + 1, end_lap: p2 },
-      { stint_number: 3, compound: compounds[2], start_lap: p2 + 1, end_lap: totalLaps },
+      {
+        stint_number: 1,
+        compound: compounds[0],
+        start_lap: 1,
+        end_lap: p1,
+        initial_tyre_age: initialAges[0],
+      },
+      {
+        stint_number: 2,
+        compound: compounds[1],
+        start_lap: p1 + 1,
+        end_lap: p2,
+        initial_tyre_age: initialAges[1],
+      },
+      {
+        stint_number: 3,
+        compound: compounds[2],
+        start_lap: p2 + 1,
+        end_lap: totalLaps,
+        initial_tyre_age: initialAges[2],
+      },
     ];
   }
   const p3 = Math.max(p2 + 4, Math.min(pit3, totalLaps - 2));
   return [
-    { stint_number: 1, compound: compounds[0], start_lap: 1, end_lap: p1 },
-    { stint_number: 2, compound: compounds[1], start_lap: p1 + 1, end_lap: p2 },
-    { stint_number: 3, compound: compounds[2], start_lap: p2 + 1, end_lap: p3 },
-    { stint_number: 4, compound: compounds[3], start_lap: p3 + 1, end_lap: totalLaps },
+    {
+      stint_number: 1,
+      compound: compounds[0],
+      start_lap: 1,
+      end_lap: p1,
+      initial_tyre_age: initialAges[0],
+    },
+    {
+      stint_number: 2,
+      compound: compounds[1],
+      start_lap: p1 + 1,
+      end_lap: p2,
+      initial_tyre_age: initialAges[1],
+    },
+    {
+      stint_number: 3,
+      compound: compounds[2],
+      start_lap: p2 + 1,
+      end_lap: p3,
+      initial_tyre_age: initialAges[2],
+    },
+    {
+      stint_number: 4,
+      compound: compounds[3],
+      start_lap: p3 + 1,
+      end_lap: totalLaps,
+      initial_tyre_age: initialAges[3],
+    },
   ];
 }
 
@@ -87,6 +142,15 @@ export function CounterfactualSimulator() {
     "SOFT",
   ]);
 
+  // Initial tyre age per stint (0 = fresh set, >0 = used/scrubbed set e.g. +3L)
+  const [stintInitialAges, setStintInitialAges] = useState<[number, number, number, number]>([
+    0, 0, 0, 0,
+  ]);
+
+  // Safety Car / VSC Caution Window Injector
+  const [cautionMode, setCautionMode] = useState<"NONE" | "VSC" | "SC">("NONE");
+  const [cautionStartLap, setCautionStartLap] = useState<number>(18);
+
   // Dual-mode chart toggle & hover lap
   const [chartMode, setChartMode] = useState<ChartMode>("delta");
   const [hoverLap, setHoverLap] = useState<number | null>(null);
@@ -107,26 +171,45 @@ export function CounterfactualSimulator() {
   const requestId = useRef(0);
   const spec = CIRCUIT_DEFAULTS[grandPrix] ?? CIRCUIT_DEFAULTS["Mexico City"];
 
-  // Read optional URL params (?year=2026&gp=Monza&driver=VER) on mount
+  // Read optional URL params (?year=2026&gp=Monza&driver=VER&stops=2&pit1=19&caution=SC) on mount
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     const yr = Number(params.get("year"));
     const gp = params.get("gp");
     const drv = params.get("driver");
+    const stopsParam = params.get("stops");
+    const pit1Param = params.get("pit1");
+    const cautionParam = params.get("caution");
+
     if (yr && [2023, 2024, 2025, 2026].includes(yr)) {
       setSeasonYear(yr as SeasonYear);
     }
+    const targetGp = gp && CIRCUIT_DEFAULTS[gp] ? gp : grandPrix;
+    const total = CIRCUIT_DEFAULTS[targetGp]?.totalLaps ?? CIRCUIT_DEFAULTS[grandPrix].totalLaps;
+    const defaultPit1 = CIRCUIT_DEFAULTS[targetGp]?.defaultCfPitLap ?? pitLap1;
+    const p1 = pit1Param && Number(pit1Param) > 0 ? Math.min(total - 8, Number(pit1Param)) : defaultPit1;
+
     if (gp && CIRCUIT_DEFAULTS[gp]) {
       setGrandPrix(gp);
-      const total = CIRCUIT_DEFAULTS[gp].totalLaps;
-      const p1 = CIRCUIT_DEFAULTS[gp].defaultCfPitLap;
+    }
+    if ((gp && CIRCUIT_DEFAULTS[gp]) || (pit1Param && Number(pit1Param) > 0)) {
       setPitLap1(p1);
       setPitLap2(Math.min(total - 6, Math.round((p1 + total) / 2)));
       setPitLap3(Math.min(total - 3, Math.round(total * 0.82)));
     }
     if (drv && DRIVER_LIST.some((d) => d.code === drv)) {
       setDriver(drv);
+    }
+    if (stopsParam && ["1", "2", "3"].includes(stopsParam)) {
+      setStopCount(Number(stopsParam) as StopCount);
+    }
+    if (cautionParam && ["SC", "VSC", "NONE"].includes(cautionParam.toUpperCase())) {
+      const normalizedCaution = cautionParam.toUpperCase() as "SC" | "VSC" | "NONE";
+      setCautionMode(normalizedCaution);
+      if (normalizedCaution !== "NONE") {
+        setCautionStartLap(Math.max(4, Math.min(total - 5, p1 - 1)));
+      }
     }
   }, []);
 
@@ -177,10 +260,19 @@ export function CounterfactualSimulator() {
     return spec.actualStints;
   }, [currentRaceEntry, driver, spec.actualStints]);
 
-  // Counterfactual stints built from stopCount + sliders
+  // Counterfactual stints built from stopCount + sliders + initial tyre ages
   const counterfactualStints = useMemo(
-    () => buildMultiStopStints(stopCount, pitLap1, pitLap2, pitLap3, compounds, totalLaps),
-    [stopCount, pitLap1, pitLap2, pitLap3, compounds, totalLaps]
+    () =>
+      buildMultiStopStints(
+        stopCount,
+        pitLap1,
+        pitLap2,
+        pitLap3,
+        compounds,
+        totalLaps,
+        stintInitialAges
+      ),
+    [stopCount, pitLap1, pitLap2, pitLap3, compounds, totalLaps, stintInitialAges]
   );
 
   const activePitLaps = useMemo(
@@ -190,7 +282,7 @@ export function CounterfactualSimulator() {
 
   // Enforce valid race & driver participation whenever seasonYear or catalog changes
   useEffect(() => {
-    if (!seasonRaces) {
+    if (!catalog?.seasons?.[String(seasonYear)]) {
       if (seasonYear === 2026 && UPCOMING_2026_RACES.has(grandPrix)) {
         setGrandPrix(LATEST_RACE.grandPrix);
       }
@@ -213,18 +305,32 @@ export function CounterfactualSimulator() {
         setDriver(activeRace.drivers[0].code);
       }
     }
-  }, [seasonRaces, seasonYear, grandPrix, driver]);
+  }, [catalog, seasonRaces, seasonYear, grandPrix, driver]);
 
   // Debounced simulation request
   useEffect(() => {
     const id = ++requestId.current;
     const timer = window.setTimeout(async () => {
+      const cautionEnd = Math.min(
+        totalLaps - 2,
+        cautionStartLap + (cautionMode === "SC" ? 3 : 2)
+      );
       const payload: CounterfactualSimPayload = {
         year: seasonYear,
         grand_prix: grandPrix,
         driver,
         actual_stints: actualStints,
         counterfactual_stints: counterfactualStints,
+        caution_windows:
+          cautionMode !== "NONE"
+            ? [
+                {
+                  caution_type: cautionMode,
+                  start_lap: cautionStartLap,
+                  end_lap: cautionEnd,
+                },
+              ]
+            : [],
       };
       setLoading(true);
       const res = await apexApi.simulateStrategy(payload);
@@ -241,7 +347,17 @@ export function CounterfactualSimulator() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [seasonYear, grandPrix, driver, actualStints, counterfactualStints, retryTick]);
+  }, [
+    seasonYear,
+    grandPrix,
+    driver,
+    actualStints,
+    counterfactualStints,
+    cautionMode,
+    cautionStartLap,
+    totalLaps,
+    retryTick,
+  ]);
 
   // Build CustomSelect options for Season, Grand Prix, and Driver
   const seasonOptions: SelectOption[] = useMemo(
@@ -705,10 +821,20 @@ export function CounterfactualSimulator() {
           <TyreTimeline
             label={`Your counterfactual plan (${stopCount}-Stop · ${stintCompoundSequence})`}
             tone="plan"
-            stints={counterfactualStints.map((s) => ({
+            cautionWindow={
+              cautionMode !== "NONE"
+                ? {
+                    caution_type: cautionMode,
+                    start_lap: cautionStartLap,
+                    end_lap: Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2)),
+                  }
+                : null
+            }
+            stints={counterfactualStints.map((s, idx) => ({
               compound: s.compound,
               start: s.start_lap,
               end: s.end_lap,
+              initialAge: stintInitialAges[idx],
             }))}
             totalLaps={totalLaps}
           />
@@ -830,7 +956,79 @@ export function CounterfactualSimulator() {
             )}
           </div>
 
-          {/* Compound Selectors for each active stint */}
+          {/* Track Caution Window (SC / VSC) Injector */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-hairline bg-well/40 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-ink">Track Caution Window (SC / VSC) Injector</h3>
+                <p className="text-[11px] text-muted">
+                  Inject a mid-race safety car period to model pit loss discount (−48% VSC / −58% SC) &amp; pack bunching.
+                </p>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Caution Mode"
+                className="flex items-center gap-1 rounded-xl border border-hairline bg-well p-1"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={cautionMode === "NONE"}
+                  onClick={() => setCautionMode("NONE")}
+                  className={`rounded-lg px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
+                    cautionMode === "NONE" ? "bg-accent text-white" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Green Flag Only
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={cautionMode === "VSC"}
+                  onClick={() => setCautionMode("VSC")}
+                  className={`rounded-lg px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
+                    cautionMode === "VSC" ? "bg-amber-500 text-black" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  VSC (−48% Pit Loss)
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={cautionMode === "SC"}
+                  onClick={() => setCautionMode("SC")}
+                  className={`rounded-lg px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
+                    cautionMode === "SC" ? "bg-amber-400 text-black" : "text-muted hover:text-ink"
+                  }`}
+                >
+                  Safety Car (−58% Pit Loss + Bunch)
+                </button>
+              </div>
+            </div>
+
+            {cautionMode !== "NONE" && (
+              <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
+                <div className="flex items-center justify-between font-mono text-xs">
+                  <span className="font-semibold text-warn">
+                    {cautionMode} Window: Lap {cautionStartLap} – Lap {Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))}
+                  </span>
+                  <span className="text-muted tabular-nums">
+                    Deployment Lap: {cautionStartLap} / {totalLaps}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={4}
+                  max={totalLaps - 5}
+                  value={cautionStartLap}
+                  onChange={(e) => setCautionStartLap(Number(e.target.value))}
+                  className="h-2 w-full cursor-pointer accent-amber-400"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Compound Selectors & Tyre Age for each active stint */}
           <div
             className={`grid grid-cols-1 gap-4 ${
               stopCount === 1
@@ -881,6 +1079,48 @@ export function CounterfactualSimulator() {
                         </button>
                       );
                     })}
+                  </div>
+
+                  {/* New vs Used Set (+3L) Toggle */}
+                  <div
+                    className="flex items-center gap-1 pt-1"
+                    role="radiogroup"
+                    aria-label={`Stint ${idx + 1} Tyre Condition`}
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={stintInitialAges[stintIdx] === 0}
+                      onClick={() => {
+                        const next: [number, number, number, number] = [...stintInitialAges];
+                        next[stintIdx] = 0;
+                        setStintInitialAges(next);
+                      }}
+                      className={`flex-1 rounded-lg py-1 text-center font-mono text-[10px] font-bold transition-colors ${
+                        stintInitialAges[stintIdx] === 0
+                          ? "bg-ink text-canvas shadow-xs"
+                          : "border border-hairline text-muted hover:text-ink"
+                      }`}
+                    >
+                      New Set (0L)
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={stintInitialAges[stintIdx] === 3}
+                      onClick={() => {
+                        const next: [number, number, number, number] = [...stintInitialAges];
+                        next[stintIdx] = 3;
+                        setStintInitialAges(next);
+                      }}
+                      className={`flex-1 rounded-lg py-1 text-center font-mono text-[10px] font-bold transition-colors ${
+                        stintInitialAges[stintIdx] === 3
+                          ? "bg-amber-500 text-black shadow-xs"
+                          : "border border-hairline text-muted hover:text-ink"
+                      }`}
+                    >
+                      Used Q3 Set (+3L)
+                    </button>
                   </div>
                 </fieldset>
               );
@@ -1099,6 +1339,32 @@ export function CounterfactualSimulator() {
                       </text>
                     </g>
                   ))}
+
+                  {/* Caution Window Amber Shading */}
+                  {cautionMode !== "NONE" && (
+                    <g>
+                      <rect
+                        x={chart.toX(cautionStartLap)}
+                        y="14"
+                        width={Math.max(
+                          8,
+                          chart.toX(Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))) -
+                            chart.toX(cautionStartLap)
+                        )}
+                        height="174"
+                        fill="rgba(245, 158, 11, 0.16)"
+                        stroke="rgba(245, 158, 11, 0.6)"
+                        strokeDasharray="3 3"
+                      />
+                      <text
+                        x={chart.toX(cautionStartLap) + 4}
+                        y="26"
+                        className="text-warn fill-current font-mono text-[9px] font-bold"
+                      >
+                        {cautionMode} L{cautionStartLap}–L{Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))}
+                      </text>
+                    </g>
+                  )}
 
                   {/* Zero baseline in Delta mode */}
                   {chart.zeroY !== null && (

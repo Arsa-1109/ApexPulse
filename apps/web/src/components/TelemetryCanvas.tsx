@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
 import {
   apexApi,
+  DriverLapOption,
   SessionCatalogResponse,
   TelemetryCompareResponse,
   TelemetrySamplePoint,
@@ -23,7 +24,7 @@ import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProv
 import { FeatureTutorial } from "@/components/FeatureTutorial";
 import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
-import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
+import { CircuitMapMode, F1CircuitMap, MicroSectorDominance } from "@/components/visual/F1CircuitMap";
 
 const CANVAS_PALETTE = {
   dark: {
@@ -73,6 +74,15 @@ export function TelemetryCanvas() {
   const [grandPrix, setGrandPrix] = useState<string>(LATEST_RACE.grandPrix);
   const [driver1, setDriver1] = useState<string>("NOR");
   const [driver2, setDriver2] = useState<string>("VER");
+  const [sessionType, setSessionType] = useState<"R" | "Q" | "S">("R");
+  const [driver1Lap, setDriver1Lap] = useState<number | "fastest">("fastest");
+  const [driver2Lap, setDriver2Lap] = useState<number | "fastest">("fastest");
+  const [availableLaps, setAvailableLaps] = useState<Record<string, DriverLapOption[]>>({});
+  const [mapMode, setMapMode] = useState<CircuitMapMode>("dominance");
+  const [showAeroChannel, setShowAeroChannel] = useState<boolean>(true);
+  const [zoomDomain, setZoomDomain] = useState<[number, number] | null>(null);
+  const [dragStartIdx, setDragStartIdx] = useState<number | null>(null);
+  const [isBrushDragging, setIsBrushDragging] = useState<boolean>(false);
   const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
 
   const [telemetryData, setTelemetryData] = useState<TelemetryCompareResponse | null>(null);
@@ -89,6 +99,40 @@ export function TelemetryCanvas() {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const requestId = useRef(0);
 
+  // Hydrate URL search params on mount
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const yrParam = params.get("year");
+    const gpParam = params.get("gp") || params.get("grand_prix");
+    const d1Param = params.get("d1") || params.get("driver1");
+    const d2Param = params.get("d2") || params.get("driver2");
+    const sessionParam = params.get("session") || params.get("session_type");
+
+    if (yrParam && [2023, 2024, 2025, 2026].includes(Number(yrParam))) {
+      setSeasonYear(Number(yrParam) as SeasonYear);
+    }
+    if (gpParam && (GRAND_PRIX_LIST as readonly string[]).includes(gpParam)) {
+      setGrandPrix(gpParam);
+    }
+    if (d1Param) {
+      setDriver1(d1Param.toUpperCase());
+    }
+    if (d2Param) {
+      setDriver2(d2Param.toUpperCase());
+    }
+    if (sessionParam && ["R", "Q", "S"].includes(sessionParam.toUpperCase())) {
+      setSessionType(sessionParam.toUpperCase() as "R" | "Q" | "S");
+    }
+  }, []);
+
+  // Auto-enable 6th Aero & SoC channel for 2026
+  useEffect(() => {
+    if (seasonYear === 2026) {
+      setShowAeroChannel(true);
+    }
+  }, [seasonYear]);
+
   // Load session catalog for participation enforcement
   useEffect(() => {
     let cancelled = false;
@@ -101,6 +145,26 @@ export function TelemetryCanvas() {
       cancelled = true;
     };
   }, []);
+
+  // Fetch available laps catalog for lap-picker dropdowns
+  useEffect(() => {
+    let cancelled = false;
+    apexApi
+      .getTelemetryLaps({
+        year: seasonYear,
+        grand_prix: grandPrix,
+        driver1,
+        driver2,
+      })
+      .then((res) => {
+        if (!cancelled && res.ok && res.data) {
+          setAvailableLaps(res.data.drivers || {});
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [seasonYear, grandPrix, driver1, driver2]);
 
   const seasonRaces = useMemo(() => {
     const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
@@ -151,15 +215,18 @@ export function TelemetryCanvas() {
 
   // Fetch telemetry comparison from backend
   useEffect(() => {
+    setZoomDomain(null);
     const id = ++requestId.current;
     const timer = window.setTimeout(async () => {
       setLoading(true);
       const res = await apexApi.compareTelemetry({
         year: seasonYear,
         grand_prix: grandPrix,
-        session_type: "R",
+        session_type: sessionType,
         driver1,
         driver2,
+        driver1_lap: driver1Lap === "fastest" ? null : driver1Lap,
+        driver2_lap: driver2Lap === "fastest" ? null : driver2Lap,
       });
       if (id !== requestId.current) return;
       setLoading(false);
@@ -174,7 +241,7 @@ export function TelemetryCanvas() {
       }
     }, 150);
     return () => window.clearTimeout(timer);
-  }, [seasonYear, grandPrix, driver1, driver2, retryTick]);
+  }, [seasonYear, grandPrix, driver1, driver2, sessionType, driver1Lap, driver2Lap, retryTick]);
 
   const circuit = AUTHENTIC_CIRCUITS[grandPrix] ?? AUTHENTIC_CIRCUITS["Mexico City"];
   const corners = circuit.corners;
@@ -269,7 +336,33 @@ export function TelemetryCanvas() {
     return () => ro.disconnect();
   }, []);
 
-  // 60fps 5-channel canvas, theme reactive.
+  const microSectors = useMemo((): MicroSectorDominance[] => {
+    if (d1Samples.length === 0 || d2Samples.length === 0) return [];
+    const n = d1Samples.length;
+    const sectors: MicroSectorDominance[] = [];
+    const step = n / 25;
+    for (let s = 0; s < 25; s++) {
+      const startIdx = Math.floor(s * step);
+      const endIdx = Math.min(n - 1, Math.floor((s + 1) * step));
+      const deltaStart = d2Samples[startIdx]?.DeltaTime ?? 0;
+      const deltaEnd = d2Samples[endIdx]?.DeltaTime ?? 0;
+      const netDelta = deltaEnd - deltaStart;
+      const leader: "d1" | "d2" = netDelta >= 0 ? "d1" : "d2";
+
+      let sumSpeed = 0;
+      const count = Math.max(1, endIdx - startIdx + 1);
+      for (let k = startIdx; k <= endIdx; k++) {
+        sumSpeed += d1Samples[k]?.Speed ?? 200;
+      }
+      const speedKmh = Math.round(sumSpeed / count);
+      sectors.push({ leader, speedKmh });
+    }
+    return sectors;
+  }, [d1Samples, d2Samples]);
+
+  const canvasHeight = showAeroChannel ? 505 : 430;
+
+  // 60fps multi-channel canvas, theme reactive & brush-zoom aware
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || canvasWidth === 0 || d1Samples.length === 0 || d2Samples.length === 0) return;
@@ -280,37 +373,51 @@ export function TelemetryCanvas() {
     const dpr = window.devicePixelRatio || 1;
     const width = canvasWidth;
     canvas.width = width * dpr;
-    canvas.height = CANVAS_H * dpr;
+    canvas.height = canvasHeight * dpr;
     ctx.scale(dpr, dpr);
 
     ctx.fillStyle = pal.bg;
-    ctx.fillRect(0, 0, width, CANVAS_H);
+    ctx.fillRect(0, 0, width, canvasHeight);
 
-    // Dynamic delta scale so cumulative delta never clips
+    const n = d1Samples.length;
+    const zoomStart = zoomDomain ? zoomDomain[0] : 0;
+    const zoomEnd = zoomDomain ? zoomDomain[1] : n - 1;
+    const viewSpan = Math.max(2, zoomEnd - zoomStart);
+
+    // Dynamic delta scale so cumulative delta never clips in zoomed domain
     let maxAbsDelta = 0.45;
-    for (let i = 0; i < d2Samples.length; i += 8) {
+    for (let i = zoomStart; i <= zoomEnd; i += Math.max(1, Math.floor(viewSpan / 100))) {
       const absD = Math.abs(d2Samples[i]?.DeltaTime ?? 0);
       if (absD > maxAbsDelta) maxAbsDelta = absD;
     }
     const deltaBound = Math.ceil((maxAbsDelta + 0.1) * 10) / 10;
 
     const tracks = [
-      { label: "SPEED (km/h)", top: 10, h: 95, min: 65, max: 360 },
-      { label: "THROTTLE (%)", top: 115, h: 65, min: 0, max: 105 },
-      { label: "BRAKE (bar)", top: 190, h: 65, min: 0, max: 105 },
-      { label: "GEAR (1–8)", top: 265, h: 60, min: 1, max: 8 },
+      { label: "SPEED (km/h)", top: 10, h: 88, min: 65, max: 360 },
+      { label: "THROTTLE (%)", top: 106, h: 60, min: 0, max: 105 },
+      { label: "BRAKE (bar)", top: 174, h: 60, min: 0, max: 105 },
+      { label: "GEAR (1–8)", top: 242, h: 54, min: 1, max: 8 },
       {
         label: `CUMULATIVE Δt(d) (±${deltaBound.toFixed(1)}s)`,
-        top: 335,
-        h: 80,
+        top: 304,
+        h: 72,
         min: -deltaBound,
         max: deltaBound,
       },
     ];
 
+    if (showAeroChannel) {
+      tracks.push({
+        label: "2026 ACTIVE AERO (X/Z) & 350kW BATTERY SoC (%)",
+        top: 384,
+        h: 76,
+        min: 0,
+        max: 100,
+      });
+    }
+
     const plotW = width - PAD_L - PAD_R;
-    const n = d1Samples.length;
-    const step = Math.max(1, Math.floor(n / plotW));
+    const sampleStep = Math.max(1, Math.floor(viewSpan / plotW));
 
     tracks.forEach((tr) => {
       ctx.fillStyle = pal.trackBg;
@@ -335,12 +442,19 @@ export function TelemetryCanvas() {
       ctx.strokeStyle = color;
       ctx.lineWidth = lineWidth;
       ctx.lineJoin = "round";
-      for (let i = 0; i < n; i += step) {
-        const x = PAD_L + (i / (n - 1)) * plotW;
-        const norm = (accessor(samples[i]) - tr.min) / (tr.max - tr.min || 1);
+      let isFirst = true;
+      for (let i = zoomStart; i <= zoomEnd; i += sampleStep) {
+        const x = PAD_L + ((i - zoomStart) / viewSpan) * plotW;
+        const pt = samples[i] ?? samples[samples.length - 1];
+        const val = accessor(pt);
+        const norm = (val - tr.min) / (tr.max - tr.min || 1);
         const y = tr.top + tr.h - Math.max(0, Math.min(1, norm)) * (tr.h - 8) - 4;
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+        if (isFirst) {
+          ctx.moveTo(x, y);
+          isFirst = false;
+        } else {
+          ctx.lineTo(x, y);
+        }
       }
       ctx.stroke();
       ctx.restore();
@@ -357,6 +471,7 @@ export function TelemetryCanvas() {
       drawSeries(d2Samples, acc, tracks[i], pal.d2, 1.5);
     });
 
+    // Track 4: Cumulative delta
     const t4 = tracks[4];
     const zeroY = t4.top + t4.h - ((0 - t4.min) / (t4.max - t4.min)) * (t4.h - 8) - 4;
     ctx.strokeStyle = pal.zero;
@@ -367,17 +482,82 @@ export function TelemetryCanvas() {
     ctx.stroke();
     drawSeries(d2Samples, (p) => p.DeltaTime, t4, pal.delta, 2);
 
-    const hoverX = PAD_L + (clampedHover / Math.max(1, n - 1)) * plotW;
-    ctx.save();
-    ctx.strokeStyle = pal.crosshair;
-    ctx.globalAlpha = 0.85;
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(hoverX, 10);
-    ctx.lineTo(hoverX, CANVAS_H - 12);
-    ctx.stroke();
-    ctx.restore();
-  }, [d1Samples, d2Samples, clampedHover, resolvedTheme, canvasWidth]);
+    // Track 5: 2026 Aero & 350kW Battery SoC
+    if (showAeroChannel && tracks[5]) {
+      const tAero = tracks[5];
+      drawSeries(d1Samples, (p) => p.BatterySoC ?? 85, tAero, pal.d1);
+      drawSeries(d2Samples, (p) => p.BatterySoC ?? 85, tAero, pal.d2, 1.5);
+
+      // Ribbon indicator along top of aero channel for X-Mode / DRS
+      for (let i = zoomStart; i <= zoomEnd; i += sampleStep) {
+        const pt1 = d1Samples[i];
+        if (pt1 && (pt1.AeroMode === "X" || pt1.DRS === 1)) {
+          const x = PAD_L + ((i - zoomStart) / viewSpan) * plotW;
+          const rw = Math.max(2, (sampleStep / viewSpan) * plotW);
+          ctx.fillStyle = "rgba(0, 240, 255, 0.75)";
+          ctx.fillRect(x, tAero.top + 2, rw, 5);
+        }
+      }
+    }
+
+    // Distance X-axis tick bar along canvas footer
+    ctx.fillStyle = pal.label;
+    ctx.font = "600 10px monospace";
+    const tickY = canvasHeight - 6;
+    const tickCount = 5;
+    for (let t = 0; t <= tickCount; t++) {
+      const ratio = t / tickCount;
+      const sampleIdx = Math.min(n - 1, Math.round(zoomStart + ratio * viewSpan));
+      const distVal = Math.round(d1Samples[sampleIdx]?.Distance ?? sampleIdx);
+      const xPos = PAD_L + ratio * plotW;
+      ctx.strokeStyle = pal.border;
+      ctx.beginPath();
+      ctx.moveTo(xPos, canvasHeight - 22);
+      ctx.lineTo(xPos, canvasHeight - 17);
+      ctx.stroke();
+      ctx.textAlign = t === 0 ? "left" : t === tickCount ? "right" : "center";
+      ctx.fillText(`${distVal}m`, xPos, tickY);
+    }
+    ctx.textAlign = "left";
+
+    // Brush zoom dragging highlight box
+    if (isBrushDragging && dragStartIdx !== null && dragStartIdx !== clampedHover) {
+      const selMin = Math.min(dragStartIdx, clampedHover);
+      const selMax = Math.max(dragStartIdx, clampedHover);
+      const startX = PAD_L + ((selMin - zoomStart) / viewSpan) * plotW;
+      const endX = PAD_L + ((selMax - zoomStart) / viewSpan) * plotW;
+      ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+      ctx.fillRect(startX, 10, endX - startX, canvasHeight - 32);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(startX, 10, endX - startX, canvasHeight - 32);
+    }
+
+    // Crosshair cursor (only when within zoom bounds)
+    if (clampedHover >= zoomStart && clampedHover <= zoomEnd) {
+      const hoverX = PAD_L + ((clampedHover - zoomStart) / viewSpan) * plotW;
+      ctx.save();
+      ctx.strokeStyle = pal.crosshair;
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(hoverX, 10);
+      ctx.lineTo(hoverX, canvasHeight - 22);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }, [
+    d1Samples,
+    d2Samples,
+    clampedHover,
+    resolvedTheme,
+    canvasWidth,
+    showAeroChannel,
+    canvasHeight,
+    zoomDomain,
+    isBrushDragging,
+    dragStartIdx,
+  ]);
 
   const indexFromClientX = (clientX: number) => {
     const canvas = canvasRef.current;
@@ -385,12 +565,48 @@ export function TelemetryCanvas() {
     const rect = canvas.getBoundingClientRect();
     const plotW = Math.max(1, rect.width - PAD_L - PAD_R);
     const relX = Math.max(0, Math.min(plotW, clientX - rect.left - PAD_L));
-    return Math.round((relX / plotW) * (totalSamples - 1));
+    const zStart = zoomDomain ? zoomDomain[0] : 0;
+    const zEnd = zoomDomain ? zoomDomain[1] : totalSamples - 1;
+    return Math.round(zStart + (relX / plotW) * (zEnd - zStart));
+  };
+
+  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer events without active pointerId
+    }
+    const idx = indexFromClientX(e.clientX);
+    if (idx !== null) {
+      setHoverIndex(idx);
+      setDragStartIdx(idx);
+      setIsBrushDragging(true);
+    }
   };
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const idx = indexFromClientX(e.clientX);
     if (idx !== null) setHoverIndex(idx);
+  };
+
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore synthetic pointer events
+    }
+    if (isBrushDragging && dragStartIdx !== null) {
+      const idx = indexFromClientX(e.clientX);
+      if (idx !== null && Math.abs(idx - dragStartIdx) > 20) {
+        const start = Math.max(0, Math.min(dragStartIdx, idx));
+        const end = Math.min(totalSamples - 1, Math.max(dragStartIdx, idx));
+        setZoomDomain([start, end]);
+      }
+    }
+    setDragStartIdx(null);
+    setIsBrushDragging(false);
   };
 
   const onTouchScrub = (e: React.TouchEvent<HTMLCanvasElement>) => {
@@ -523,7 +739,7 @@ export function TelemetryCanvas() {
       bookmarkCorner: `${nearestCorner.name} (${clampedHover}m)`,
       bookmarkDriver1: driver1,
       bookmarkDriver2: driver2,
-      bookmarkSession: `${seasonYear}-${grandPrix}-R`,
+      bookmarkSession: `${seasonYear}-${grandPrix}-${sessionType}`,
       bookmarkNotes: `Telemetry bookmark: ${nearestCorner.name} (${clampedHover}m). ${headline}`,
       name: `${seasonYear} ${grandPrix} ${driver1} vs ${driver2} @ ${nearestCorner.name}`,
       driver: driver1,
@@ -675,7 +891,12 @@ export function TelemetryCanvas() {
               label="Season"
               value={String(seasonYear)}
               options={seasonOptions}
-              onChange={(v) => setSeasonYear(Number(v) as SeasonYear)}
+              onChange={(v) => {
+                setSeasonYear(Number(v) as SeasonYear);
+                setDriver1Lap("fastest");
+                setDriver2Lap("fastest");
+                setZoomDomain(null);
+              }}
             />
             <CustomSelect
               id="telemetry-race"
@@ -686,6 +907,9 @@ export function TelemetryCanvas() {
                 setGrandPrix(gp);
                 setSelectedCornerIdx(0);
                 setHoverIndex(AUTHENTIC_CIRCUITS[gp]?.corners[0]?.distM ?? 800);
+                setDriver1Lap("fastest");
+                setDriver2Lap("fastest");
+                setZoomDomain(null);
               }}
               searchable
             />
@@ -694,7 +918,10 @@ export function TelemetryCanvas() {
               label="Driver 1 (Red Trace)"
               value={driver1}
               options={driver1Options}
-              onChange={setDriver1}
+              onChange={(d) => {
+                setDriver1(d);
+                setDriver1Lap("fastest");
+              }}
               searchable
               accentClassName="!border-accent/50"
             />
@@ -703,16 +930,105 @@ export function TelemetryCanvas() {
               label="Driver 2 (Cyan Trace)"
               value={driver2}
               options={driver2Options}
-              onChange={setDriver2}
+              onChange={(d) => {
+                setDriver2(d);
+                setDriver2Lap("fastest");
+              }}
               searchable
               accentClassName="!border-contender/50"
             />
           </div>
 
+          {/* Session (R/Q/S) & Lap Pickers */}
+          <div className="grid grid-cols-1 gap-4 border-t border-hairline pt-3 sm:grid-cols-3">
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold text-muted">Session Mode</label>
+              <div
+                role="radiogroup"
+                aria-label="Telemetry Session Mode"
+                className="flex items-center gap-1 rounded-xl border border-hairline bg-well p-1"
+              >
+                {(["R", "Q", "S"] as const).map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="radio"
+                    aria-checked={sessionType === s}
+                    onClick={() => {
+                      setSessionType(s);
+                      setDriver1Lap("fastest");
+                      setDriver2Lap("fastest");
+                    }}
+                    className={`flex-1 rounded-lg py-1.5 text-center font-mono text-xs font-bold transition-colors ${
+                      sessionType === s
+                        ? "bg-accent text-white"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {s === "R" ? "Race (R)" : s === "Q" ? "Quali (Q)" : "Sprint (S)"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <CustomSelect
+              id="telemetry-driver-1-lap"
+              label={`${driver1} Lap Select`}
+              value={String(driver1Lap)}
+              options={[
+                {
+                  value: "fastest",
+                  label: "Fastest Session Lap",
+                  sublabel: "Official Session Benchmark",
+                },
+                ...(availableLaps[driver1] || []).map((l) => ({
+                  value: String(l.lap_number),
+                  label: `Lap ${l.lap_number} · ${l.lap_time_s.toFixed(3)}s`,
+                  sublabel: `${l.compound} · ${l.tyre_life}L · Stint ${l.stint_number}`,
+                  badge: l.is_personal_best ? "PB" : undefined,
+                })),
+              ]}
+              onChange={(v) => setDriver1Lap(v === "fastest" ? "fastest" : Number(v))}
+            />
+
+            <CustomSelect
+              id="telemetry-driver-2-lap"
+              label={`${driver2} Lap Select`}
+              value={String(driver2Lap)}
+              options={[
+                {
+                  value: "fastest",
+                  label: "Fastest Session Lap",
+                  sublabel: "Official Session Benchmark",
+                },
+                ...(availableLaps[driver2] || []).map((l) => ({
+                  value: String(l.lap_number),
+                  label: `Lap ${l.lap_number} · ${l.lap_time_s.toFixed(3)}s`,
+                  sublabel: `${l.compound} · ${l.tyre_life}L · Stint ${l.stint_number}`,
+                  badge: l.is_personal_best ? "PB" : undefined,
+                })),
+              ]}
+              onChange={(v) => setDriver2Lap(v === "fastest" ? "fastest" : Number(v))}
+            />
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
-            <p className="text-sm font-semibold text-ink text-pretty" role="status">
-              {loading ? "Loading 1.0m telemetry channels…" : headline}
-            </p>
+            <div className="flex items-center gap-3">
+              <p className="text-sm font-semibold text-ink text-pretty" role="status">
+                {loading ? "Loading 1.0m telemetry channels…" : headline}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowAeroChannel((prev) => !prev)}
+                className={`rounded-full border px-3 py-1 font-mono text-[11px] font-bold transition-colors ${
+                  showAeroChannel
+                    ? "border-contender/50 bg-contender/15 text-contender"
+                    : "border-hairline bg-well text-muted hover:text-ink"
+                }`}
+              >
+                2026 Active Aero (X/Z) &amp; 350kW SoC: {showAeroChannel ? "ON" : "OFF"}
+              </button>
+            </div>
             <div className="flex items-center gap-3 font-mono text-xs tabular-nums">
               {lap1 !== undefined && (
                 <span className="rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 font-bold text-accent">
@@ -757,6 +1073,11 @@ export function TelemetryCanvas() {
                 }
               }}
               cursorPoint={cursorPoint}
+              mapMode={mapMode}
+              onMapModeChange={setMapMode}
+              microSectors={microSectors}
+              driver1Code={driver1}
+              driver2Code={driver2}
             />
           </div>
 
@@ -777,14 +1098,21 @@ export function TelemetryCanvas() {
                 const cornerNum = String(c.idx + 1).padStart(2, "0");
                 return (
                   <li key={`${c.name}-${c.idx}`}>
-                    <button
-                      type="button"
+                    <div
+                      role="button"
+                      tabIndex={0}
                       onClick={() => {
                         setSelectedCornerIdx(c.idx);
                         setHoverIndex(c.distM);
                       }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          setSelectedCornerIdx(c.idx);
+                          setHoverIndex(c.distM);
+                        }
+                      }}
                       aria-pressed={active}
-                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors ${
+                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
                         active
                           ? "border-accent bg-accent/10"
                           : "border-hairline bg-well/40 hover:border-hairline-strong"
@@ -821,8 +1149,22 @@ export function TelemetryCanvas() {
                           Δt {c.cornerDeltaS >= 0 ? "+" : ""}
                           {c.cornerDeltaS.toFixed(3)}s
                         </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const start = Math.max(0, c.distM - 150);
+                            const end = Math.min(totalSamples - 1, c.distM + 150);
+                            setZoomDomain([start, end]);
+                            setSelectedCornerIdx(c.idx);
+                            setHoverIndex(c.distM);
+                          }}
+                          className="mt-1 rounded-md border border-hairline bg-well/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-accent hover:border-accent"
+                        >
+                          Zoom ±150m
+                        </button>
                       </div>
-                    </button>
+                    </div>
                   </li>
                 );
               })}
@@ -836,10 +1178,10 @@ export function TelemetryCanvas() {
         </div>
       </div>
 
-      {/* Step 3 — Synchronized 5-channel traces with touch + pointer scrubbing */}
+      {/* Step 3 — Synchronized 5/6-channel traces with touch + brush zoom */}
       <div data-tour-step="3" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
             {[
               { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
               {
@@ -867,6 +1209,16 @@ export function TelemetryCanvas() {
                 value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
                 tone: "gain",
               },
+              {
+                label: "Aero (X/Z) & DRS",
+                value: `${activeD1?.AeroMode ?? (activeD1?.DRS ? "X" : "Z")} [${activeD1?.DRS ? "DRS" : "OFF"}] / ${activeD2?.AeroMode ?? (activeD2?.DRS ? "X" : "Z")}`,
+                tone: activeD1?.AeroMode === "X" ? "gain" : "",
+              },
+              {
+                label: "350kW Battery SoC",
+                value: `${activeD1?.BatterySoC ?? 90}% / ${activeD2?.BatterySoC ?? 90}%`,
+                tone: "",
+              },
             ].map((s) => (
               <div key={s.label} className="flex flex-col rounded-xl bg-well px-3 py-2">
                 <span className="text-[11px] font-semibold text-muted">{s.label}</span>
@@ -880,24 +1232,45 @@ export function TelemetryCanvas() {
               </div>
             ))}
           </div>
+
+          {zoomDomain && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-contender/50 bg-contender/10 px-3.5 py-2">
+              <div className="flex items-center gap-2">
+                <span className="size-2 rounded-full bg-contender animate-pulse" />
+                <span className="font-mono text-xs font-semibold text-ink">
+                  Zoomed Domain: <span className="font-bold text-contender tabular-nums">{d1Samples[zoomDomain[0]]?.Distance ?? zoomDomain[0]}m</span> – <span className="font-bold text-contender tabular-nums">{d1Samples[zoomDomain[1]]?.Distance ?? zoomDomain[1]}m</span> (Span: {Math.round((d1Samples[zoomDomain[1]]?.Distance ?? zoomDomain[1]) - (d1Samples[zoomDomain[0]]?.Distance ?? zoomDomain[0]))}m)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setZoomDomain(null)}
+                className="rounded-full border border-contender/50 bg-well px-3 py-1 font-mono text-xs font-bold text-contender hover:bg-contender/15"
+              >
+                Reset Full Lap Zoom
+              </button>
+            </div>
+          )}
+
           <p className="text-[11px] text-muted">
             Readouts show <span className="font-semibold text-accent">{driver1}</span> /{" "}
-            <span className="font-semibold text-contender">{driver2}</span>. Hover, touch-drag, or
-            use ← → keys (Shift = 100m).
+            <span className="font-semibold text-contender">{driver2}</span>. Drag horizontally across
+            traces to brush-zoom; click corner buttons or Reset to clear.
           </p>
 
           <div ref={wrapRef} className="overflow-hidden rounded-2xl border border-hairline-strong">
             <canvas
               ref={canvasRef}
               tabIndex={0}
+              onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
-              onPointerDown={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
               onTouchStart={onTouchScrub}
               onTouchMove={onTouchScrub}
               onKeyDown={onKeyDown}
-              style={{ height: CANVAS_H }}
+              style={{ height: canvasHeight }}
               className="block w-full cursor-crosshair touch-pan-y"
-              aria-label={`Five-channel telemetry comparison of ${driver1} and ${driver2}: speed, throttle, brake, gear and cumulative time gap. Cursor at ${clampedHover} metres.`}
+              aria-label={`Telemetry comparison of ${driver1} and ${driver2}: speed, throttle, brake, gear, cumulative time gap and active aero/battery SoC. Cursor at ${clampedHover} metres.`}
             />
           </div>
         </div>

@@ -116,6 +116,131 @@ export default function HomePage() {
         )}
       </section>
 
+      {/* Featured Pit-Wall Scenarios & 2026 Next-Race Strip */}
+      <section className="flex flex-col gap-4">
+        {/* Live 2026 Season Progress Banner */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-2.5">
+            <span className="size-2 rounded-full bg-accent animate-pulse" />
+            <span className="font-mono text-xs font-bold uppercase tracking-wider text-accent">
+              Championship Status
+            </span>
+            <span className="font-mono text-xs font-semibold tabular-nums text-ink">
+              20 / 24 Completed · Next Up: Round 21 Las Vegas Strip Circuit
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-ink-2">
+            2026 FIA Technical Regulations Active
+          </span>
+        </div>
+
+        {/* 4 One-Click Scenario Launch Cards */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Link
+            href="/telemetry?year=2026&gp=Mexico%20City&d1=NOR&d2=VER&session=Q"
+            className="group double-bezel-shell transition-transform hover:-translate-y-0.5"
+          >
+            <div className="double-bezel-core flex h-full flex-col justify-between gap-3 p-4">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-full bg-accent/15 px-2 py-0.5 font-mono text-[10px] font-bold text-accent">
+                    2026 TELEMETRY
+                  </span>
+                  <ArrowUpRight className="size-4 text-muted group-hover:text-accent transition-colors" />
+                </div>
+                <h3 className="font-display text-base font-bold text-ink text-balance">
+                  2026 Active Aero Debut
+                </h3>
+                <p className="text-xs text-ink-2 text-pretty">
+                  Norris vs Verstappen Q3 pace in Mexico City with 6th X/Z-Mode &amp; 350kW MGU-K SoC channel.
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[11px] text-muted">
+                <span>NOR vs VER</span>
+                <span className="text-accent font-semibold">Launch Trace →</span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/simulator?year=2024&gp=Monza&driver=PIA&stops=1&pit1=18"
+            className="group double-bezel-shell transition-transform hover:-translate-y-0.5"
+          >
+            <div className="double-bezel-core flex h-full flex-col justify-between gap-3 p-4">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-full bg-gain/15 px-2 py-0.5 font-mono text-[10px] font-bold text-gain">
+                    STRATEGY SIM
+                  </span>
+                  <ArrowUpRight className="size-4 text-muted group-hover:text-gain transition-colors" />
+                </div>
+                <h3 className="font-display text-base font-bold text-ink text-balance">
+                  Monza 1-Stop vs 2-Stop
+                </h3>
+                <p className="text-xs text-ink-2 text-pretty">
+                  Piastri&apos;s 2024 Italian GP counterfactual: could a 1-stop strategy on Lap 18 beat Leclerc?
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[11px] text-muted">
+                <span>PIA · 1-Stop L18</span>
+                <span className="text-gain font-semibold">Simulate →</span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/simulator?year=2025&gp=Silverstone&driver=HAM&stops=2&pit1=19&caution=SC"
+            className="group double-bezel-shell transition-transform hover:-translate-y-0.5"
+          >
+            <div className="double-bezel-core flex h-full flex-col justify-between gap-3 p-4">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-full bg-warn/15 px-2 py-0.5 font-mono text-[10px] font-bold text-warn">
+                    SAFETY CAR INJECTOR
+                  </span>
+                  <ArrowUpRight className="size-4 text-muted group-hover:text-warn transition-colors" />
+                </div>
+                <h3 className="font-display text-base font-bold text-ink text-balance">
+                  Silverstone SC Undercut
+                </h3>
+                <p className="text-xs text-ink-2 text-pretty">
+                  Hamilton 2-stop strategy with simulated Safety Car window (−58% pit loss discount).
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[11px] text-muted">
+                <span>HAM · SC Window</span>
+                <span className="text-warn font-semibold">Model SC →</span>
+              </div>
+            </div>
+          </Link>
+
+          <Link
+            href="/telemetry?year=2025&gp=Monaco&d1=LEC&d2=NOR&session=Q"
+            className="group double-bezel-shell transition-transform hover:-translate-y-0.5"
+          >
+            <div className="double-bezel-core flex h-full flex-col justify-between gap-3 p-4">
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-full bg-contender/15 px-2 py-0.5 font-mono text-[10px] font-bold text-contender">
+                    MICRO-SECTORS
+                  </span>
+                  <ArrowUpRight className="size-4 text-muted group-hover:text-contender transition-colors" />
+                </div>
+                <h3 className="font-display text-base font-bold text-ink text-balance">
+                  Monaco Qualifying Micro-Sectors
+                </h3>
+                <p className="text-xs text-ink-2 text-pretty">
+                  Leclerc pole lap vs Norris across Monaco&apos;s 19 hairpins with 25-segment driver dominance.
+                </p>
+              </div>
+              <div className="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[11px] text-muted">
+                <span>LEC vs NOR · Pole</span>
+                <span className="text-contender font-semibold">Inspect Map →</span>
+              </div>
+            </div>
+          </Link>
+        </div>
+      </section>
 
       {/* Authentic 24-Circuit FIA GeoJSON 3-Sector Broadcast Map Showcase */}
       <section className="double-bezel-shell">

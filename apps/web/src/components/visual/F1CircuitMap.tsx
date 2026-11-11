@@ -3,6 +3,13 @@
 import React, { useMemo } from "react";
 import { CircuitMetadata } from "@/lib/circuits";
 
+export type CircuitMapMode = "sectors" | "dominance" | "speed";
+
+export interface MicroSectorDominance {
+  leader: "d1" | "d2";
+  speedKmh?: number;
+}
+
 export interface F1CircuitMapProps {
   circuit: CircuitMetadata;
   activeCornerIdx?: number;
@@ -10,6 +17,11 @@ export interface F1CircuitMapProps {
   cursorPoint?: { x: number; y: number } | null;
   compact?: boolean;
   className?: string;
+  mapMode?: CircuitMapMode;
+  onMapModeChange?: (mode: CircuitMapMode) => void;
+  microSectors?: MicroSectorDominance[];
+  driver1Code?: string;
+  driver2Code?: string;
 }
 
 function parseSvgPoints(svgPath: string): Array<{ x: number; y: number }> {
@@ -32,6 +44,11 @@ export function F1CircuitMap({
   cursorPoint,
   compact = false,
   className = "",
+  mapMode = "sectors",
+  onMapModeChange,
+  microSectors,
+  driver1Code,
+  driver2Code,
 }: F1CircuitMapProps) {
   const geo = useMemo(() => {
     const pts = parseSvgPoints(circuit.svgPath);
@@ -48,6 +65,7 @@ export function F1CircuitMap({
         drsDetPt: { x: 180, y: 220 },
         speedTrapPt: { x: 420, y: 180 },
         sfTangentAngle: 0,
+        microPaths: [] as string[],
       };
     }
 
@@ -73,6 +91,27 @@ export function F1CircuitMap({
     const s1Mid = ptAtRatio(s1Ratio * 0.52);
     const s2Mid = ptAtRatio(s1Ratio + (s2EndRatio - s1Ratio) * 0.5);
     const s3Mid = ptAtRatio(s2EndRatio + (1 - s2EndRatio) * 0.5);
+
+    // Build 25 contiguous SVG microPaths along the centerline
+    const microPaths: string[] = [];
+    if (pts.length >= 25) {
+      const segLen = pts.length / 25;
+      for (let i = 0; i < 25; i++) {
+        const start = Math.floor(i * segLen);
+        const end = i === 24 ? pts.length : Math.min(pts.length, Math.floor((i + 1) * segLen) + 1);
+        const segPts = pts.slice(start, end);
+        if (i === 24 && pts.length > 0) {
+          segPts.push(pts[0]);
+        }
+        if (segPts.length > 1) {
+          microPaths.push(
+            segPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
+          );
+        } else {
+          microPaths.push("");
+        }
+      }
+    }
 
     // Build parallel green dashed DRS zone along a straight segment (~55% to 72% of lap)
     const drsStartIdx = Math.floor(pts.length * 0.56);
@@ -119,38 +158,124 @@ export function F1CircuitMap({
       drsDetPt,
       speedTrapPt,
       sfTangentAngle,
+      microPaths,
     };
   }, [circuit]);
 
   return (
     <div className={`relative flex flex-col gap-2.5 ${className}`}>
-      {/* F1.com Sector & Telemetry Legend Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px]">
-        <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-            <span className="h-2.5 w-4 rounded-xs bg-[#E10600]" />
-            SECTOR 1
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-            <span className="h-2.5 w-4 rounded-xs bg-[#00C3FF]" />
-            SECTOR 2
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-            <span className="h-2.5 w-4 rounded-xs bg-[#F5C400]" />
-            SECTOR 3
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[#18C93E]">
-            <span className="h-2 w-3.5 border-b-2 border-dashed border-[#18C93E]" />
-            DRS ZONE ({circuit.drsZones})
-          </span>
-          <span className="inline-flex items-center gap-1.5 font-semibold text-[#FF00D4]">
-            <span className="size-2 rounded-full bg-[#FF00D4]" />
-            SPEED TRAP
+      {/* Mode Switcher (when onMapModeChange provided) */}
+      {onMapModeChange && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div
+            role="radiogroup"
+            aria-label="Circuit map display mode"
+            className="flex items-center gap-1 rounded-full border border-hairline bg-well p-0.5"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mapMode === "sectors"}
+              onClick={() => onMapModeChange("sectors")}
+              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                mapMode === "sectors"
+                  ? "bg-accent text-white"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              3-Sector Broadcast
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mapMode === "dominance"}
+              onClick={() => onMapModeChange("dominance")}
+              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                mapMode === "dominance"
+                  ? "bg-accent text-white"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              Driver Dominance
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={mapMode === "speed"}
+              onClick={() => onMapModeChange("speed")}
+              className={`rounded-full px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+                mapMode === "speed"
+                  ? "bg-accent text-white"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              Speed Heatmap
+            </button>
+          </div>
+          <span className="font-mono text-[11px] text-muted">
+            Click turn badge (01–{String(circuit.corners.length).padStart(2, "0")})
           </span>
         </div>
-        <span className="text-muted">
-          Click turn badge (01–{String(circuit.corners.length).padStart(2, "0")})
-        </span>
+      )}
+
+      {/* Dynamic Map Legend */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px]">
+        {mapMode === "dominance" ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#FF1E00]" />
+              {driver1Code || "DRIVER 1"} DOMINANCE
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#38BDF8]" />
+              {driver2Code || "DRIVER 2"} DOMINANCE
+            </span>
+            <span className="text-muted">(25 micro-sectors evaluated)</span>
+          </div>
+        ) : mapMode === "speed" ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#F59E0B]" />
+              &lt; 150 km/h (Slow Corner)
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#10B981]" />
+              150–280 km/h (Medium)
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#EC4899]" />
+              280+ km/h (Straight)
+            </span>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#E10600]" />
+              SECTOR 1
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#00C3FF]" />
+              SECTOR 2
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-bold text-ink">
+              <span className="h-2.5 w-4 rounded-xs bg-[#F5C400]" />
+              SECTOR 3
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#18C93E]">
+              <span className="h-2 w-3.5 border-b-2 border-dashed border-[#18C93E]" />
+              DRS ZONE ({circuit.drsZones})
+            </span>
+            <span className="inline-flex items-center gap-1.5 font-semibold text-[#FF00D4]">
+              <span className="size-2 rounded-full bg-[#FF00D4]" />
+              SPEED TRAP
+            </span>
+          </div>
+        )}
+        {!onMapModeChange && (
+          <span className="text-muted">
+            Click turn badge (01–{String(circuit.corners.length).padStart(2, "0")})
+          </span>
+        )}
       </div>
 
       {/* Main Broadcast SVG Stage */}
@@ -197,43 +322,80 @@ export function F1CircuitMap({
             />
           )}
 
-          {/* 4. Discrete 3-Sector Colored Racing Line (S1 Red, S2 Cyan, S3 Yellow) */}
-          {/* Sector 1: Red #E10600 */}
-          <path
-            d={circuit.svgPath}
-            pathLength={1000}
-            fill="none"
-            stroke="#E10600"
-            strokeWidth="4.2"
-            strokeDasharray={`${geo.s1Len} 1000`}
-            strokeDashoffset={0}
-            strokeLinecap="butt"
-            strokeLinejoin="round"
-          />
-          {/* Sector 2: Cyan #00C3FF */}
-          <path
-            d={circuit.svgPath}
-            pathLength={1000}
-            fill="none"
-            stroke="#00C3FF"
-            strokeWidth="4.2"
-            strokeDasharray={`${geo.s2Len} 1000`}
-            strokeDashoffset={-geo.s1Len}
-            strokeLinecap="butt"
-            strokeLinejoin="round"
-          />
-          {/* Sector 3: Yellow #F5C400 */}
-          <path
-            d={circuit.svgPath}
-            pathLength={1000}
-            fill="none"
-            stroke="#F5C400"
-            strokeWidth="4.2"
-            strokeDasharray={`${geo.s3Len} 1000`}
-            strokeDashoffset={-(geo.s1Len + geo.s2Len)}
-            strokeLinecap="butt"
-            strokeLinejoin="round"
-          />
+          {/* 4. Racing Line: Micro-Sectors (Dominance / Speed) or Discrete 3-Sector Colored Line */}
+          {mapMode === "dominance" && microSectors && microSectors.length > 0 && geo.microPaths.length > 0 ? (
+            geo.microPaths.map((p, idx) => {
+              if (!p) return null;
+              const leader = microSectors[idx]?.leader ?? "d1";
+              return (
+                <path
+                  key={`dom-${idx}`}
+                  d={p}
+                  fill="none"
+                  stroke={leader === "d1" ? "#FF1E00" : "#38BDF8"}
+                  strokeWidth="4.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            })
+          ) : mapMode === "speed" && microSectors && microSectors.length > 0 && geo.microPaths.length > 0 ? (
+            geo.microPaths.map((p, idx) => {
+              if (!p) return null;
+              const spd = microSectors[idx]?.speedKmh ?? 200;
+              const color = spd < 150 ? "#F59E0B" : spd < 280 ? "#10B981" : "#EC4899";
+              return (
+                <path
+                  key={`spd-${idx}`}
+                  d={p}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="4.6"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+            })
+          ) : (
+            <>
+              {/* Sector 1: Red #E10600 */}
+              <path
+                d={circuit.svgPath}
+                pathLength={1000}
+                fill="none"
+                stroke="#E10600"
+                strokeWidth="4.2"
+                strokeDasharray={`${geo.s1Len} 1000`}
+                strokeDashoffset={0}
+                strokeLinecap="butt"
+                strokeLinejoin="round"
+              />
+              {/* Sector 2: Cyan #00C3FF */}
+              <path
+                d={circuit.svgPath}
+                pathLength={1000}
+                fill="none"
+                stroke="#00C3FF"
+                strokeWidth="4.2"
+                strokeDasharray={`${geo.s2Len} 1000`}
+                strokeDashoffset={-geo.s1Len}
+                strokeLinecap="butt"
+                strokeLinejoin="round"
+              />
+              {/* Sector 3: Yellow #F5C400 */}
+              <path
+                d={circuit.svgPath}
+                pathLength={1000}
+                fill="none"
+                stroke="#F5C400"
+                strokeWidth="4.2"
+                strokeDasharray={`${geo.s3Len} 1000`}
+                strokeDashoffset={-(geo.s1Len + geo.s2Len)}
+                strokeLinecap="butt"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
 
           {/* 5. Sector Boundary Split Ticks */}
           {circuit.sectors.map((sec) => (
