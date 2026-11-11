@@ -18,6 +18,13 @@ class StintSpec(BaseModel):
     start_lap: Optional[int] = None
     end_lap: Optional[int] = None
     laps: Optional[int] = None
+    initial_tyre_age: int = Field(default=0, ge=0, le=25, description="0 for fresh tyre set, >0 for scrubbed/used Q3 set")
+
+
+class CautionWindow(BaseModel):
+    caution_type: str = Field(default="VSC", description="'VSC' or 'SC'")
+    start_lap: int = Field(default=18, ge=2, le=85)
+    end_lap: int = Field(default=21, ge=2, le=85)
 
 
 class CounterfactualSimulateRequest(BaseModel):
@@ -31,6 +38,7 @@ class CounterfactualSimulateRequest(BaseModel):
             StintSpec(stint_number=2, compound="HARD", start_lap=25, end_lap=71),
         ]
     )
+    caution_windows: List[CautionWindow] = Field(default_factory=list)
 
 
 @router.post("/simulate")
@@ -41,7 +49,7 @@ def simulate_strategy_endpoint(
     Execute fuel-corrected LightGBM Quantile (P10/P50/P90) counterfactual pit-stop
     strategy rollout (1-Stop, 2-Stop, or 3-Stop) with circuit pit-lane loss,
     pit-window track rejoin rival gap analysis (< 1.5s dirty air), stint comparison
-    summaries, and out-of-distribution stint length warnings.
+    summaries, out-of-distribution stint length warnings, and SC/VSC caution windows.
     """
     try:
         actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]
@@ -54,6 +62,7 @@ def simulate_strategy_endpoint(
             driver=payload.driver,
             actual_stints=actual_dicts,
             counterfactual_stints=cf_dicts,
+            caution_windows=[cw.model_dump() for cw in payload.caution_windows],
         )
     except Exception as exc:
         raise HTTPException(

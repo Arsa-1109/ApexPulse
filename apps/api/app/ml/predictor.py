@@ -122,6 +122,7 @@ def _normalize_stints(
                 "compound": comp,
                 "start_lap": start_l,
                 "end_lap": end_l,
+                "initial_tyre_age": max(0, int(s.get("initial_tyre_age", 0))),
             }
         )
     if normalized[-1]["end_lap"] < total_laps:
@@ -137,6 +138,7 @@ def _rollout_stints(
     driver: str,
     stints: List[Dict[str, Any]],
     check_traffic: bool = True,
+    caution_windows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     spec = CIRCUIT_SPECS.get(grand_prix, CIRCUIT_SPECS["Monza"])
     total_laps = int(spec["total_laps"])
@@ -152,6 +154,17 @@ def _rollout_stints(
         grand_prix, {"SOFT": 24, "MEDIUM": 34, "HARD": 44}
     )
 
+    sc_laps: set[int] = set()
+    vsc_laps: set[int] = set()
+    if caution_windows:
+        for cw in caution_windows:
+            c_type = str(cw.get("caution_type", "VSC")).upper()
+            s_lap = int(cw.get("start_lap", 1))
+            e_lap = int(cw.get("end_lap", s_lap))
+            target_set = sc_laps if c_type == "SC" else vsc_laps
+            for l in range(s_lap, e_lap + 1):
+                target_set.add(l)
+
     stints_norm = _normalize_stints(stints, total_laps)
     pit_in_laps = {s["end_lap"] for s in stints_norm[:-1]}
     pit_out_laps = {s["start_lap"] for s in stints_norm[1:]}
@@ -166,11 +179,12 @@ def _rollout_stints(
         comp = stint["compound"]
         comp_id = COMPOUND_MAP[comp]
         max_hist_life = int(support_map.get(comp, 35))
+        initial_age = int(stint.get("initial_tyre_age", 0))
 
         for lap in range(stint["start_lap"], stint["end_lap"] + 1):
             if lap > total_laps:
                 break
-            tyre_life = lap - stint["start_lap"] + 1
+            tyre_life = (lap - stint["start_lap"] + 1) + initial_age
             max_ood_tyre_life = max(max_ood_tyre_life, tyre_life)
             is_lap_ood = tyre_life > max_hist_life or (comp == "SOFT" and tyre_life > 24)
             if is_lap_ood:
@@ -234,11 +248,19 @@ def _rollout_stints(
         excess_laps = max(0, int(r["tyre_life"]) - int(r["max_hist_life"]))
         tail_penalty = 0.085 * (excess_laps ** 1.35) if excess_laps > 0 else 0.0
 
+        caution_pit_factor = 0.42 if (lap in sc_laps) else (0.52 if (lap in vsc_laps) else 1.0)
         pit_adder = 0.0
         if r["is_pit_in"]:
-            pit_adder += pit_loss_s * 0.35
+            pit_adder += (pit_loss_s * caution_pit_factor) * 0.35
         if r["is_pit_out"]:
-            pit_adder += pit_loss_s * 0.65
+            prev_lap_sc = (lap - 1) in sc_laps
+            prev_lap_vsc = (lap - 1) in vsc_laps
+            out_factor = (
+                0.42
+                if (lap in sc_laps or prev_lap_sc)
+                else (0.52 if (lap in vsc_laps or prev_lap_vsc) else 1.0)
+            )
+            pit_adder += (pit_loss_s * out_factor) * 0.65
         if lap == 1:
             pit_adder += 4.2
 
@@ -332,6 +354,8 @@ def _rollout_stints(
         for rv in sorted_post[:5]:
             # gap_s > 0 means rival is ahead of us (rival cum time < my_post_cum -> my_post_cum - rival_cum > 0)
             gap_to_rival = round(my_post_cum - float(rv["cumulative_race_time_s"]), 2)
+            if pit_lap in sc_laps:
+                gap_to_rival = round(gap_to_rival * 0.35, 2)
             is_ahead = gap_to_rival > 0
             in_dirty = 0.0 < gap_to_rival < 1.50
             nearby_cars.append(
@@ -352,6 +376,8 @@ def _rollout_stints(
             fallback_codes = [c for c in ("NOR", "VER", "LEC", "HAM", "RUS", "PIA") if c != driver.upper()]
             for f_i, f_code in enumerate(fallback_codes[:4]):
                 g_val = round(1.8 - f_i * 1.15, 2)
+                if pit_lap in sc_laps:
+                    g_val = round(g_val * 0.35, 2)
                 nearby_cars.append(
                     {
                         "driver": f_code,
@@ -422,6 +448,7 @@ def _rollout_stints(
                 "start_lap": st["start_lap"],
                 "end_lap": st["end_lap"],
                 "laps": st["end_lap"] - st["start_lap"] + 1,
+                "initial_tyre_age": int(st.get("initial_tyre_age", 0)),
                 "mean_pace_s": mean_pace,
                 "deg_rate_s_per_lap": deg_rate,
                 "total_time_s": total_stint_time,
@@ -451,6 +478,7 @@ def simulate_counterfactual(
     driver: str,
     actual_stints: List[Dict[str, Any]],
     counterfactual_stints: List[Dict[str, Any]],
+    caution_windows: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     bundle, laps_df, metrics = _ensure_artifacts_loaded()
@@ -488,6 +516,7 @@ def simulate_counterfactual(
         driver=driver,
         stints=counterfactual_stints,
         check_traffic=True,
+        caution_windows=caution_windows,
     )
 
     actual_total = actual_rollout["total_p50_s"]
@@ -570,5 +599,6 @@ def simulate_counterfactual(
         "pit_rejoins": cf_rollout["pit_rejoins"],
         "actual_stint_summary": actual_rollout["stint_summaries"],
         "counterfactual_stint_summary": cf_rollout["stint_summaries"],
+        "caution_windows": caution_windows or [],
         "laps_trace": combined_trace,
     }

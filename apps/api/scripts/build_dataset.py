@@ -209,12 +209,16 @@ def synthesize_driver_lap_telemetry(
     year: int,
     grand_prix: str,
     driver: str,
+    session_type: str = "R",
+    lap_number: Optional[int] = None,
+    target_lap_time_s: Optional[float] = None,
+    compound_override: Optional[str] = None,
+    tyre_life: int = 4,
 ) -> pd.DataFrame:
     """
-    Compute 1.0m distance-resampled telemetry for any (year, grand_prix, driver)
-    aligned to the exact surveyed FIA GeoJSON track coordinates and corner curvatures,
-    using corner-type aero/mechanical physics (low-speed mechanical grip, medium-speed
-    balance, high-speed downforce, DRS top-speed delta, and corner-specific braking).
+    Compute 1.0m distance-resampled telemetry for any (year, grand_prix, driver, session_type, lap_number)
+    aligned to surveyed FIA GeoJSON track coordinates, including DRS, 2026 Active Aero (X/Z-Mode),
+    and 350kW MGU-K Battery SoC (%).
     """
     spec = CIRCUIT_SPECS.get(grand_prix, CIRCUIT_SPECS["Monza"])
     length_m = int(spec["length_m"])
@@ -224,17 +228,25 @@ def synthesize_driver_lap_telemetry(
     drv_code = driver.upper()
     prof = DRIVER_PROFILES.get(drv_code, DRIVER_PROFILES["LEC"])
 
-    season_speed_bonus = (int(year) - 2024) * 0.9
-    top_speed = 338.0 + float(prof.get("top_speed_delta", 1.5)) + season_speed_bonus
-    low_grip = float(prof.get("low_speed_grip", prof.get("corner_bonus", 1.5)))
-    med_bal = float(prof.get("med_speed_balance", prof.get("corner_bonus", 1.5)))
-    high_df = float(prof.get("high_speed_df", prof.get("corner_bonus", 1.5)))
-    base_brake_late = float(prof.get("braking_late_m", 1.5))
+    is_quali = session_type.upper() in ("Q", "SQ")
+    quali_speed_bonus = 3.2 if is_quali else 0.0
+    tyre_wear_grip_penalty = max(0.0, (int(tyre_life) - 2) * 0.14)
 
-    # Straight-line speed profile with DRS acceleration zones
+    season_speed_bonus = (int(year) - 2024) * 0.9
+    top_speed = (
+        338.0
+        + float(prof.get("top_speed_delta", 1.5))
+        + season_speed_bonus
+        + quali_speed_bonus
+        - tyre_wear_grip_penalty * 0.35
+    )
+    low_grip = float(prof.get("low_speed_grip", prof.get("corner_bonus", 1.5))) - tyre_wear_grip_penalty
+    med_bal = float(prof.get("med_speed_balance", prof.get("corner_bonus", 1.5))) - tyre_wear_grip_penalty
+    high_df = float(prof.get("high_speed_df", prof.get("corner_bonus", 1.5))) - tyre_wear_grip_penalty
+    base_brake_late = float(prof.get("braking_late_m", 1.5)) - (tyre_wear_grip_penalty * 0.45)
+
     speed = np.full_like(distances, top_speed, dtype=np.float64)
     speed -= 10.5 * np.exp(-distances / 550.0)
-    # DRS zones (start/finish straight & back straight at 52%-68% of lap)
     drs_mask = (distances < length_m * 0.14) | (
         (distances > length_m * 0.52) & (distances < length_m * 0.68)
     )
@@ -243,8 +255,8 @@ def synthesize_driver_lap_telemetry(
     brake = np.zeros_like(distances, dtype=np.float64)
     throttle = np.full_like(distances, 100.0, dtype=np.float64)
 
+    lap_seed_offset = int(lap_number or 0) * 100
     for c_idx, (c_dist, apex_v) in enumerate(corners_info, start=1):
-        # Select aero/mechanical grip regime based on corner apex speed
         if apex_v < 130.0:
             regime_bonus = low_grip * 1.35
             dip_width = 88.0
@@ -255,12 +267,13 @@ def synthesize_driver_lap_telemetry(
             regime_bonus = high_df * 1.30
             dip_width = 122.0
 
-        var_speed_kmh, var_brake_m = _corner_driver_variation(year, grand_prix, drv_code, c_idx)
+        var_speed_kmh, var_brake_m = _corner_driver_variation(
+            year, grand_prix, drv_code, c_idx + lap_seed_offset
+        )
         effective_apex_v = np.clip(apex_v + regime_bonus + var_speed_kmh, 68.0, top_speed - 14.0)
         shifted_center = c_dist + base_brake_late + var_brake_m
         rel = distances - shifted_center
 
-        # Asymmetric corner profile: sharper braking entry, progressive traction exit
         entry_sigma = dip_width * 0.78
         exit_sigma = dip_width * 1.18
         sigma_arr = np.where(rel < 0, entry_sigma, exit_sigma)
@@ -284,30 +297,48 @@ def synthesize_driver_lap_telemetry(
     n_gear = np.clip(np.floor((speed - 52.0) / 36.5) + 1, 1, 8).astype(int)
     rpm = np.round(8900.0 + ((speed % 36.5) / 36.5) * 3150.0, 0)
 
-    # Integrate physical elapsed time along the 1.0m distance trace
+    # DRS & 2026 Active Aerodynamics (X-Mode low drag vs Z-Mode high cornering downforce)
+    drs_active = np.where(drs_mask & (brake == 0.0) & (throttle >= 85.0), 1, 0).astype(int)
+    x_mode_mask = (drs_active == 1) | ((throttle >= 94.0) & (brake == 0.0) & (speed >= 232.0))
+    aero_mode = np.where(x_mode_mask, "X", "Z")
+
+    # 2026 350kW MGU-K Battery State of Charge (SoC %) profile along 1.0m grid
     raw_dt = 1.0 / (speed / 3.6)
+    deploy_rate = np.where((throttle >= 88.0) & (speed >= 165.0), -0.82, 0.0)
+    harvest_rate = np.where(brake >= 15.0, 1.95 * (brake / 100.0), np.where(throttle < 45.0, 0.35, 0.0))
+    dsoc = (deploy_rate + harvest_rate) * raw_dt
+    soc_profile = np.clip(92.0 + np.cumsum(dsoc), 14.0, 100.0)
+
     raw_total_s = float(np.sum(raw_dt))
-    target_lap_s = float(spec["base_lap_s"]) + float(prof["pace_offset_s"]) - (int(year) - 2024) * 0.22
-    # Blend 65% integrated corner-physics time + 35% target lap anchor so corner speed deltas
-    # genuinely accumulate into ElapsedTime and DeltaTime(d)
-    blended_target_s = 0.65 * (raw_total_s * (float(spec["base_lap_s"]) / max(1.0, raw_total_s))) + 0.35 * target_lap_s
-    # Keep driver-specific corner physics differences intact by normalizing around circuit base_lap_s
-    circuit_ref_s = float(spec["base_lap_s"]) - (int(year) - 2024) * 0.22
-    scale_factor = (circuit_ref_s + float(prof["pace_offset_s"])) / max(1.0, raw_total_s)
+    if target_lap_time_s is not None and target_lap_time_s > 40.0:
+        scale_factor = float(target_lap_time_s) / max(1.0, raw_total_s)
+    else:
+        quali_offset = -1.45 if is_quali else (-0.45 if session_type.upper() == "S" else 0.0)
+        circuit_ref_s = float(spec["base_lap_s"]) - (int(year) - 2024) * 0.22 + quali_offset
+        scale_factor = (circuit_ref_s + float(prof["pace_offset_s"])) / max(1.0, raw_total_s)
+
     elapsed_time_s = np.cumsum(raw_dt * scale_factor)
+    resolved_comp = (
+        compound_override
+        if compound_override
+        else ("SOFT" if is_quali else ("HARD" if spec["deg_multiplier"] >= 1.1 else "MEDIUM"))
+    )
 
     return pd.DataFrame(
         {
             "year": int(year),
             "grand_prix": grand_prix,
             "driver": drv_code,
-            "compound": "HARD" if spec["deg_multiplier"] >= 1.1 else "MEDIUM",
+            "compound": resolved_comp,
             "Distance": distances,
             "Speed": np.round(speed, 2),
             "Throttle": np.round(throttle, 1),
             "Brake": np.round(brake, 1),
             "RPM": rpm,
             "nGear": n_gear,
+            "DRS": drs_active,
+            "AeroMode": aero_mode,
+            "BatterySoC": np.round(soc_profile, 1),
             "ElapsedTime": np.round(elapsed_time_s, 4),
             "X": x_1m,
             "Y": y_1m,

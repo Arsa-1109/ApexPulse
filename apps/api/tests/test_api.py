@@ -376,3 +376,100 @@ def test_apex_ai_grounded_diagnosis():
     assert "held_out_mae_s" not in data_empty["cited_metrics"]
     for invented in ("-2.64", "0.038", "0.135", "52.2%", "24.2"):
         assert invented not in data_empty["response"]
+
+
+
+def test_telemetry_laps_and_2026_active_aero_channels():
+    """Verify Phase 4A /telemetry/laps endpoint and 2026 active aero & battery SoC channels."""
+    res_laps = client.get(
+        "/api/v1/telemetry/laps?year=2026&grand_prix=Mexico%20City&driver1=NOR&driver2=VER"
+    )
+    assert res_laps.status_code == 200
+    laps_data = res_laps.json()
+    assert "drivers" in laps_data
+    assert len(laps_data["drivers"]["NOR"]) > 0
+    assert len(laps_data["drivers"]["VER"]) > 0
+    nor_lap = laps_data["drivers"]["NOR"][0]
+    for key in ("lap_number", "lap_time_s", "compound", "tyre_life", "stint_number"):
+        assert key in nor_lap
+
+    res_compare = client.get(
+        "/api/v1/telemetry/compare?year=2026&grand_prix=Mexico%20City&session_type=Q&driver1=NOR&driver2=VER&driver1_lap=12"
+    )
+    assert res_compare.status_code == 200
+    comp_data = res_compare.json()
+    assert comp_data["driver1"]["lap_number"] == 12
+    sample_row = comp_data["driver1"]["telemetry"][50]
+    for required_channel in ("DRS", "AeroMode", "BatterySoC", "Speed", "Throttle", "Brake", "nGear"):
+        assert required_channel in sample_row
+    assert sample_row["AeroMode"] in ("X", "Z")
+    assert 0.0 <= sample_row["BatterySoC"] <= 100.0
+
+
+def test_strategy_caution_window_and_used_tyres():
+    """Verify Phase 4A strategy counterfactual simulation under SC/VSC caution windows and used tyre offsets."""
+    green_payload = {
+        "year": 2024,
+        "grand_prix": "Monza",
+        "driver": "NOR",
+        "actual_stints": [],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16, "initial_tyre_age": 3},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 53, "initial_tyre_age": 0},
+        ],
+        "caution_windows": [],
+    }
+    sc_payload = {
+        "year": 2024,
+        "grand_prix": "Monza",
+        "driver": "NOR",
+        "actual_stints": [],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16, "initial_tyre_age": 3},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 53, "initial_tyre_age": 0},
+        ],
+        "caution_windows": [
+            {"caution_type": "SC", "start_lap": 15, "end_lap": 18}
+        ],
+    }
+
+    res_green = client.post("/api/v1/strategy/simulate", json=green_payload)
+    res_sc = client.post("/api/v1/strategy/simulate", json=sc_payload)
+
+    assert res_green.status_code == 200
+    assert res_sc.status_code == 200
+    data_green = res_green.json()
+    data_sc = res_sc.json()
+
+    # Pitting under Safety Car reduces pit loss from ~24s to ~10s, yielding strictly lower race time
+    assert data_sc["counterfactual_total_time_s"] < data_green["counterfactual_total_time_s"]
+    assert len(data_sc["caution_windows"]) == 1
+    assert data_sc["counterfactual_stint_summary"][0]["initial_tyre_age"] == 3
+
+
+def test_analytics_race_trace_and_sector_matrix():
+    """Verify Phase 4A /analytics/race-trace worm chart and /analytics/sector-matrix ideal lap endpoints."""
+    res_trace = client.get("/api/v1/analytics/race-trace?year=2026&gp=Mexico%20City")
+    assert res_trace.status_code == 200
+    trace_data = res_trace.json()
+    assert trace_data["total_laps"] > 50
+    assert len(trace_data["series"]) >= 10
+    sample_series = trace_data["series"][0]
+    assert "driver" in sample_series
+    assert "team" in sample_series
+    assert len(sample_series["laps"]) > 0
+    assert "gap_to_ref_s" in sample_series["laps"][0]
+
+    res_matrix = client.get("/api/v1/analytics/sector-matrix?year=2026&gp=Mexico%20City")
+    assert res_matrix.status_code == 200
+    matrix_data = res_matrix.json()
+    drivers = matrix_data["drivers"]
+    assert len(drivers) >= 10
+    for d in drivers:
+        assert d["ideal_lap_s"] <= d["actual_best_s"] + 1e-4
+        assert d["best_s1_s"] > 0
+        assert d["best_s2_s"] > 0
+        assert d["best_s3_s"] > 0
+    assert any(d.get("is_purple_s1") for d in drivers)
+    assert any(d.get("is_purple_s2") for d in drivers)
+    assert any(d.get("is_purple_s3") for d in drivers)
