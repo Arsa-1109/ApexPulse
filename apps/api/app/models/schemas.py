@@ -236,6 +236,12 @@ class StintsResponse(BaseModel):
 # ==========================================
 # ApexAI Grounded Diagnose Models (Pydantic V2)
 # ==========================================
+class AiActionItem(BaseModel):
+    label: str
+    href: str
+    kind: str = "navigate"
+
+
 class AiDiagnoseRequest(BaseModel):
     query: str = PydanticField(description="User question or prompt chip")
     context: Dict[str, Any] = PydanticField(default_factory=dict, description="Active route grounding state")
@@ -246,3 +252,4 @@ class AiDiagnoseResponse(BaseModel):
     cited_metrics: Dict[str, Any]
     source: str
     fallback_reason: Optional[str] = None
+    actions: List[AiActionItem] = PydanticField(default_factory=list)

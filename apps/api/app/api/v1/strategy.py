@@ -7,14 +7,17 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from app.ml.predictor import get_backtest_metrics, simulate_counterfactual
+from app.ml.predictor import get_backtest_metrics, optimize_strategy, simulate_counterfactual
 
 router = APIRouter(prefix="/strategy", tags=["Counterfactual Strategy Simulator"])
 
 
 class StintSpec(BaseModel):
     stint_number: Optional[int] = None
-    compound: str = Field(default="HARD", description="SOFT, MEDIUM, or HARD")
+    compound: str = Field(
+        default="HARD",
+        description="SOFT, MEDIUM, HARD, INTERMEDIATE, or WET",
+    )
     start_lap: Optional[int] = None
     end_lap: Optional[int] = None
     laps: Optional[int] = None
@@ -39,6 +42,23 @@ class CounterfactualSimulateRequest(BaseModel):
         ]
     )
     caution_windows: List[CautionWindow] = Field(default_factory=list)
+    track_condition: str = Field(
+        default="DRY",
+        description="Track surface condition: DRY, DAMP, or WET",
+    )
+
+
+class StrategyOptimizeRequest(BaseModel):
+    year: int = Field(default=2026, ge=2018, le=2026)
+    grand_prix: str = Field(default="Mexico City", description="Grand Prix circuit name")
+    driver: str = Field(default="NOR", min_length=3, max_length=3)
+    actual_stints: List[StintSpec] = Field(default_factory=list)
+    caution_windows: List[CautionWindow] = Field(default_factory=list)
+    track_condition: str = Field(
+        default="DRY",
+        description="Track surface condition: DRY, DAMP, or WET",
+    )
+    max_stops: int = Field(default=3, ge=1, le=3)
 
 
 @router.post("/simulate")
@@ -49,7 +69,8 @@ def simulate_strategy_endpoint(
     Execute fuel-corrected LightGBM Quantile (P10/P50/P90) counterfactual pit-stop
     strategy rollout (1-Stop, 2-Stop, or 3-Stop) with circuit pit-lane loss,
     pit-window track rejoin rival gap analysis (< 1.5s dirty air), stint comparison
-    summaries, out-of-distribution stint length warnings, and SC/VSC caution windows.
+    summaries, out-of-distribution stint length warnings, SC/VSC caution windows,
+    and DRY/DAMP/WET track crossover physics.
     """
     try:
         actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]
@@ -63,10 +84,36 @@ def simulate_strategy_endpoint(
             actual_stints=actual_dicts,
             counterfactual_stints=cf_dicts,
             caution_windows=[cw.model_dump() for cw in payload.caution_windows],
+            track_condition=payload.track_condition,
         )
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"Counterfactual simulation failed: {exc}"
+        ) from exc
+
+
+@router.post("/optimize")
+def optimize_strategy_endpoint(
+    payload: StrategyOptimizeRequest,
+) -> Dict[str, Any]:
+    """
+    Rapidly search candidate 1-stop, 2-stop, and 3-stop pit-window strategies
+    under current weather/caution conditions and return the top 3 ranked plans.
+    """
+    try:
+        actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]
+        return optimize_strategy(
+            year=payload.year,
+            grand_prix=payload.grand_prix,
+            driver=payload.driver,
+            actual_stints=actual_dicts,
+            caution_windows=[cw.model_dump() for cw in payload.caution_windows],
+            track_condition=payload.track_condition,
+            max_stops=payload.max_stops,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500, detail=f"Strategy optimization failed: {exc}"
         ) from exc
 
 

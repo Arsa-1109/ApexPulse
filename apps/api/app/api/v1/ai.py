@@ -14,13 +14,62 @@ import logging
 import os
 import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
 from fastapi import APIRouter
 
-from app.models.schemas import AiDiagnoseRequest, AiDiagnoseResponse
+from app.models.schemas import AiActionItem, AiDiagnoseRequest, AiDiagnoseResponse
 
 logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
+
+
+def _build_contextual_actions(ctx: Dict[str, Any]) -> List[AiActionItem]:
+    """Build actionable deep-link pills grounded in the active route and race state."""
+    gp = str(ctx.get("grand_prix") or ctx.get("gp") or "São Paulo")
+    year = int(ctx.get("year") or 2026)
+    driver = str(ctx.get("driver") or ctx.get("driver1") or ctx.get("driver_1") or "NOR").upper()
+    driver2 = str(ctx.get("driver2") or ctx.get("driver_2") or "VER").upper()
+    weather = str(ctx.get("track_condition") or "DRY").upper()
+    route = str(ctx.get("route") or "").lower()
+
+    gp_enc = quote_plus(gp)
+    actions: List[AiActionItem] = []
+
+    if "telemetry" not in route:
+        actions.append(
+            AiActionItem(
+                label=f"Inspect {driver} vs {driver2} Telemetry",
+                href=f"/telemetry?year={year}&gp={gp_enc}&d1={driver}&d2={driver2}",
+                kind="telemetry",
+            )
+        )
+    if "simulator" not in route:
+        actions.append(
+            AiActionItem(
+                label=f"Open {gp} Strategy Simulator",
+                href=f"/simulator?year={year}&gp={gp_enc}&driver={driver}&weather={weather}",
+                kind="simulator",
+            )
+        )
+    else:
+        actions.append(
+            AiActionItem(
+                label=f"Test Aggressive 2-Stop at {gp}",
+                href=f"/simulator?year={year}&gp={gp_enc}&driver={driver}&stops=2&weather={weather}",
+                kind="simulator",
+            )
+        )
+    if "analytics" not in route:
+        actions.append(
+            AiActionItem(
+                label=f"View {gp} Stint & Pace Analytics",
+                href=f"/analytics?year={year}&gp={gp_enc}",
+                kind="analytics",
+            )
+        )
+
+    return actions[:3]
 
 
 def _generate_grounded_diagnosis(
@@ -213,6 +262,7 @@ def _generate_grounded_diagnosis(
         cited_metrics=cited_metrics,
         source="deterministic_fallback",
         fallback_reason=fallback_reason,
+        actions=_build_contextual_actions(ctx),
     )
 
 
@@ -257,6 +307,7 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
                     cited_metrics=payload.context,
                     source="gemini_llm",
                     fallback_reason=None,
+                    actions=_build_contextual_actions(payload.context),
                 )
             fallback_reason = "empty_gemini_response"
         except Exception as exc:

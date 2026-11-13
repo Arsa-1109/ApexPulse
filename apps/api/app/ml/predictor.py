@@ -193,6 +193,45 @@ def _is_exact_baseline_strategy(
     return True
 
 
+def _normalize_track_condition(track_condition: Optional[str]) -> str:
+    val = str(track_condition or "DRY").upper().strip()
+    if val in ("DAMP", "CROSSOVER", "MIXED"):
+        return "DAMP"
+    if val in ("WET", "RAIN", "HEAVY_WET"):
+        return "WET"
+    return "DRY"
+
+
+def _surface_crossover_offset(compound: str, track_condition: str, tyre_life: int) -> float:
+    """Pace offset (s/lap) modeling dry/damp/wet track crossover physics for a tyre compound."""
+    if track_condition == "DAMP":
+        if compound == "INTERMEDIATE":
+            return -0.65
+        if compound == "WET":
+            return 1.10
+        if compound == "SOFT":
+            return 2.15
+        if compound == "MEDIUM":
+            return 2.55
+        return 3.30
+    if track_condition == "WET":
+        if compound == "WET":
+            return -1.10
+        if compound == "INTERMEDIATE":
+            return 1.35 + 0.025 * max(0, tyre_life - 10)
+        if compound == "SOFT":
+            return 4.80
+        if compound == "MEDIUM":
+            return 5.40
+        return 6.20
+    # DRY surface
+    if compound == "INTERMEDIATE":
+        return 1.85 + 0.045 * max(0, tyre_life - 6)
+    if compound == "WET":
+        return 3.95 + 0.065 * max(0, tyre_life - 4)
+    return 0.0
+
+
 def _rollout_stints(
     bundle: Dict[str, Any],
     laps_df: pd.DataFrame,
@@ -203,7 +242,9 @@ def _rollout_stints(
     check_traffic: bool = True,
     caution_windows: Optional[List[Dict[str, Any]]] = None,
     baseline_traces: Optional[List[Dict[str, Any]]] = None,
+    track_condition: str = "DRY",
 ) -> Dict[str, Any]:
+    track_cond = _normalize_track_condition(track_condition)
     spec = CIRCUIT_SPECS.get(grand_prix, CIRCUIT_SPECS["Monza"])
     total_laps = int(spec["total_laps"])
     base_lap_s = float(spec["base_lap_s"]) + (2024 - int(year)) * 0.25
@@ -332,17 +373,37 @@ def _rollout_stints(
         if lap == 1:
             pit_adder += 4.2
 
-        p50_lap = base_lap_s + fuel_term + float(raw_p50[idx]) + tail_penalty + pit_adder
+        surface_adj = _surface_crossover_offset(
+            str(r["compound"]), track_cond, int(r["tyre_life"])
+        )
+        p50_lap = (
+            base_lap_s
+            + fuel_term
+            + float(raw_p50[idx])
+            + tail_penalty
+            + pit_adder
+            + surface_adj
+        )
         half_band = max(
             0.5 * float(raw_p90[idx] - raw_p10[idx]),
             1.2816 * resid_std + 0.025 * excess_laps,
         )
         p10_lap = min(
-            base_lap_s + fuel_term + float(raw_p10[idx]) + tail_penalty + pit_adder,
+            base_lap_s
+            + fuel_term
+            + float(raw_p10[idx])
+            + tail_penalty
+            + pit_adder
+            + surface_adj,
             p50_lap - 0.85 * half_band,
         )
         p90_lap = max(
-            base_lap_s + fuel_term + float(raw_p90[idx]) + tail_penalty + pit_adder,
+            base_lap_s
+            + fuel_term
+            + float(raw_p90[idx])
+            + tail_penalty
+            + pit_adder
+            + surface_adj,
             p50_lap + 0.85 * half_band,
         )
 
@@ -573,9 +634,11 @@ def simulate_counterfactual(
     actual_stints: List[Dict[str, Any]],
     counterfactual_stints: List[Dict[str, Any]],
     caution_windows: Optional[List[Dict[str, Any]]] = None,
+    track_condition: str = "DRY",
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     bundle, laps_df, metrics = _ensure_artifacts_loaded()
+    track_cond = _normalize_track_condition(track_condition)
 
     gp_clean = grand_prix.strip()
     if gp_clean not in CIRCUIT_SPECS:
@@ -605,6 +668,7 @@ def simulate_counterfactual(
         driver=driver,
         stints=effective_actual_stints,
         check_traffic=False,
+        track_condition=track_cond,
     )
     cf_rollout = _rollout_stints(
         bundle=bundle,
@@ -616,6 +680,7 @@ def simulate_counterfactual(
         check_traffic=not is_baseline_parity,
         caution_windows=caution_windows,
         baseline_traces=actual_rollout["lap_traces"],
+        track_condition=track_cond,
     )
 
     actual_total = actual_rollout["total_p50_s"]
@@ -699,5 +764,292 @@ def simulate_counterfactual(
         "actual_stint_summary": actual_rollout["stint_summaries"],
         "counterfactual_stint_summary": cf_rollout["stint_summaries"],
         "caution_windows": caution_windows or [],
+        "track_condition": track_cond,
         "laps_trace": combined_trace,
+    }
+
+
+def _build_optimizer_candidates(
+    total_laps: int,
+    track_condition: str,
+    max_stops: int = 3,
+) -> List[List[Dict[str, Any]]]:
+    """Generate diverse candidate 1-stop / 2-stop / 3-stop stint plans for rapid batch evaluation."""
+    if track_condition == "WET":
+        one_stop_pairs = [("WET", "INTERMEDIATE"), ("INTERMEDIATE", "INTERMEDIATE"), ("WET", "WET")]
+        two_stop_triples = [
+            ("WET", "INTERMEDIATE", "INTERMEDIATE"),
+            ("WET", "WET", "INTERMEDIATE"),
+            ("INTERMEDIATE", "INTERMEDIATE", "INTERMEDIATE"),
+        ]
+        three_stop_quads = [("WET", "WET", "INTERMEDIATE", "INTERMEDIATE")]
+    elif track_condition == "DAMP":
+        one_stop_pairs = [("INTERMEDIATE", "MEDIUM"), ("INTERMEDIATE", "HARD"), ("MEDIUM", "INTERMEDIATE"), ("INTERMEDIATE", "INTERMEDIATE")]
+        two_stop_triples = [
+            ("INTERMEDIATE", "INTERMEDIATE", "MEDIUM"),
+            ("INTERMEDIATE", "MEDIUM", "HARD"),
+            ("SOFT", "INTERMEDIATE", "MEDIUM"),
+            ("INTERMEDIATE", "INTERMEDIATE", "INTERMEDIATE"),
+        ]
+        three_stop_quads = [("INTERMEDIATE", "SOFT", "MEDIUM", "MEDIUM")]
+    else:
+        one_stop_pairs = [("MEDIUM", "HARD"), ("SOFT", "HARD"), ("SOFT", "MEDIUM"), ("HARD", "MEDIUM")]
+        two_stop_triples = [
+            ("SOFT", "MEDIUM", "HARD"),
+            ("MEDIUM", "HARD", "MEDIUM"),
+            ("MEDIUM", "MEDIUM", "HARD"),
+            ("SOFT", "HARD", "MEDIUM"),
+            ("SOFT", "MEDIUM", "MEDIUM"),
+        ]
+        three_stop_quads = [
+            ("SOFT", "MEDIUM", "SOFT", "HARD"),
+            ("SOFT", "SOFT", "MEDIUM", "HARD"),
+        ]
+
+    candidates: List[List[Dict[str, Any]]] = []
+
+    # 1-stop grid across representative pit windows
+    p1_candidates = sorted(
+        {
+            max(8, min(total_laps - 10, int(round(total_laps * frac))))
+            for frac in (0.28, 0.35, 0.42, 0.50, 0.58)
+        }
+    )
+    for c1, c2 in one_stop_pairs:
+        for p1 in p1_candidates:
+            candidates.append(
+                [
+                    {"stint_number": 1, "compound": c1, "start_lap": 1, "end_lap": p1},
+                    {"stint_number": 2, "compound": c2, "start_lap": p1 + 1, "end_lap": total_laps},
+                ]
+            )
+
+    if max_stops >= 2:
+        p2_windows = [
+            (int(round(total_laps * 0.25)), int(round(total_laps * 0.62))),
+            (int(round(total_laps * 0.30)), int(round(total_laps * 0.68))),
+            (int(round(total_laps * 0.35)), int(round(total_laps * 0.72))),
+        ]
+        for c1, c2, c3 in two_stop_triples:
+            for raw_a, raw_b in p2_windows:
+                a = max(7, min(total_laps - 18, raw_a))
+                b = max(a + 8, min(total_laps - 7, raw_b))
+                candidates.append(
+                    [
+                        {"stint_number": 1, "compound": c1, "start_lap": 1, "end_lap": a},
+                        {"stint_number": 2, "compound": c2, "start_lap": a + 1, "end_lap": b},
+                        {"stint_number": 3, "compound": c3, "start_lap": b + 1, "end_lap": total_laps},
+                    ]
+                )
+
+    if max_stops >= 3:
+        s1 = max(7, int(round(total_laps * 0.22)))
+        s2 = max(s1 + 8, int(round(total_laps * 0.48)))
+        s3 = max(s2 + 8, int(round(total_laps * 0.74)))
+        if s3 < total_laps - 4:
+            for c1, c2, c3, c4 in three_stop_quads:
+                candidates.append(
+                    [
+                        {"stint_number": 1, "compound": c1, "start_lap": 1, "end_lap": s1},
+                        {"stint_number": 2, "compound": c2, "start_lap": s1 + 1, "end_lap": s2},
+                        {"stint_number": 3, "compound": c3, "start_lap": s2 + 1, "end_lap": s3},
+                        {"stint_number": 4, "compound": c4, "start_lap": s3 + 1, "end_lap": total_laps},
+                    ]
+                )
+
+    return candidates
+
+
+def optimize_strategy(
+    year: int,
+    grand_prix: str,
+    driver: str,
+    actual_stints: Optional[List[Dict[str, Any]]] = None,
+    caution_windows: Optional[List[Dict[str, Any]]] = None,
+    track_condition: str = "DRY",
+    max_stops: int = 3,
+) -> Dict[str, Any]:
+    """Search candidate 1/2/3-stop strategies in <150ms using batched LightGBM scoring."""
+    t0 = time.perf_counter()
+    bundle, laps_df, _ = _ensure_artifacts_loaded()
+    track_cond = _normalize_track_condition(track_condition)
+
+    gp_clean = grand_prix.strip()
+    if gp_clean not in CIRCUIT_SPECS:
+        for k in CIRCUIT_SPECS:
+            if k.lower() == gp_clean.lower():
+                gp_clean = k
+                break
+        else:
+            gp_clean = "Mexico City"
+
+    spec = CIRCUIT_SPECS[gp_clean]
+    total_laps = int(spec["total_laps"])
+    base_lap_s = float(spec["base_lap_s"]) + (2024 - int(year)) * 0.25
+    pit_loss_s = float(spec["pit_loss_s"])
+    track_temp = float(spec["track_temp_c"])
+    circuit_idx = int(spec["circuit_idx"])
+    driver_prof = DRIVER_PROFILES.get(driver.upper(), DRIVER_PROFILES["LEC"])
+    driver_offset = float(driver_prof["pace_offset_s"])
+
+    effective_actual = (
+        actual_stints
+        if actual_stints
+        else _lookup_actual_stints(year, gp_clean, driver, total_laps)
+    )
+
+    sc_laps: set[int] = set()
+    vsc_laps: set[int] = set()
+    if caution_windows:
+        for cw in caution_windows:
+            cw_type = str(cw.get("caution_type") or cw.get("type") or "VSC").upper()
+            for lp in range(int(cw.get("start_lap", 1)), int(cw.get("end_lap", 1)) + 1):
+                if cw_type == "SC":
+                    sc_laps.add(lp)
+                else:
+                    vsc_laps.add(lp)
+
+    candidates = _build_optimizer_candidates(total_laps, track_cond, max_stops=max_stops)
+    support_map = {
+        "SOFT": 24,
+        "MEDIUM": 34,
+        "HARD": 44,
+        "INTERMEDIATE": 32,
+        "WET": 36,
+    }
+
+    # Build unique feature combinations across all candidates so LightGBM runs once
+    unique_keys: Dict[tuple, int] = {}
+    unique_rows: List[Dict[str, Any]] = []
+    cand_norm_list: List[List[Dict[str, Any]]] = []
+    cand_key_indices: List[List[tuple]] = []
+
+    for raw_plan in candidates:
+        norm_plan = _normalize_stints(raw_plan, total_laps)
+        cand_norm_list.append(norm_plan)
+        pit_in_laps = {st["end_lap"] for st in norm_plan[:-1]}
+        pit_out_laps = {st["start_lap"] for st in norm_plan[1:]}
+        plan_refs: List[tuple] = []
+        for st in norm_plan:
+            comp = st["compound"]
+            comp_id = COMPOUND_MAP.get(comp, 1)
+            stint_no = int(st["stint_number"])
+            init_age = int(st.get("initial_tyre_age", 0))
+            max_hist_life = support_map.get(comp, 34)
+            for lap in range(st["start_lap"], st["end_lap"] + 1):
+                tyre_life = (lap - st["start_lap"] + 1) + init_age
+                feat_key = (comp_id, stint_no, lap, tyre_life)
+                if feat_key not in unique_keys:
+                    unique_keys[feat_key] = len(unique_rows)
+                    unique_rows.append(
+                        {
+                            "tyre_life": tyre_life,
+                            "compound_id": comp_id,
+                            "circuit_idx": circuit_idx,
+                            "lap_fraction": round(lap / total_laps, 4),
+                            "track_temp": track_temp,
+                            "driver_pace_offset": driver_offset,
+                            "stint_number": stint_no,
+                            "traffic_flag": 0,
+                        }
+                    )
+                plan_refs.append(
+                    (
+                        unique_keys[feat_key],
+                        lap,
+                        comp,
+                        tyre_life,
+                        max_hist_life,
+                        lap in pit_in_laps,
+                        lap in pit_out_laps,
+                    )
+                )
+        cand_key_indices.append(plan_refs)
+
+    feat_df = pd.DataFrame(unique_rows)
+    raw_p50 = bundle["models"]["p50"].predict(feat_df[FEATURE_COLS])
+
+    scored_indices: List[tuple[float, int]] = []
+    for c_idx, refs in enumerate(cand_key_indices):
+        total_time = 0.0
+        for row_idx, lap, comp, tyre_life, max_hist_life, is_in, is_out in refs:
+            fuel_term = GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap)
+            excess_laps = max(0, tyre_life - max_hist_life)
+            tail_penalty = 0.085 * (excess_laps ** 1.35) if excess_laps > 0 else 0.0
+            caution_pit_factor = 0.42 if (lap in sc_laps) else (0.52 if (lap in vsc_laps) else 1.0)
+            pit_adder = 0.0
+            if is_in:
+                pit_adder += (pit_loss_s * caution_pit_factor) * 0.35
+            if is_out:
+                prev_sc = (lap - 1) in sc_laps
+                prev_vsc = (lap - 1) in vsc_laps
+                out_factor = (
+                    0.42 if (lap in sc_laps or prev_sc) else (0.52 if (lap in vsc_laps or prev_vsc) else 1.0)
+                )
+                pit_adder += (pit_loss_s * out_factor) * 0.65
+            if lap == 1:
+                pit_adder += 4.2
+            surface_adj = _surface_crossover_offset(comp, track_cond, tyre_life)
+            total_time += (
+                base_lap_s
+                + fuel_term
+                + float(raw_p50[row_idx])
+                + tail_penalty
+                + pit_adder
+                + surface_adj
+            )
+        scored_indices.append((total_time, c_idx))
+
+    scored_indices.sort(key=lambda item: item[0])
+
+    # Keep top distinct compound signatures + best overall finalists and run full traffic simulation
+    finalists: List[List[Dict[str, Any]]] = []
+    seen_sigs: set[tuple] = set()
+    for _, c_idx in scored_indices:
+        plan = cand_norm_list[c_idx]
+        sig = (len(plan), tuple(st["compound"] for st in plan))
+        if len(finalists) < 3 or sig not in seen_sigs:
+            finalists.append(plan)
+            seen_sigs.add(sig)
+        if len(finalists) >= 6:
+            break
+
+    top_results: List[Dict[str, Any]] = []
+    for plan in finalists:
+        sim = simulate_counterfactual(
+            year=year,
+            grand_prix=gp_clean,
+            driver=driver,
+            actual_stints=effective_actual,
+            counterfactual_stints=plan,
+            caution_windows=caution_windows,
+            track_condition=track_cond,
+        )
+        pit_laps = [int(st["end_lap"]) for st in plan[:-1]]
+        label = " -> ".join(st["compound"][0] for st in plan)
+        top_results.append(
+            {
+                "stops": len(plan) - 1,
+                "label": label,
+                "pit_laps": pit_laps,
+                "stints": plan,
+                "net_delta_s": sim["net_delta_s"],
+                "traffic_penalty_s": sim["traffic_penalty_s"],
+                "projected_finish_position": sim["projected_finish_position"],
+                "counterfactual_total_time_s": sim["counterfactual_total_time_s"],
+            }
+        )
+
+    top_results.sort(key=lambda r: float(r["counterfactual_total_time_s"]))
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+
+    return {
+        "year": year,
+        "grand_prix": gp_clean,
+        "driver": driver.upper(),
+        "track_condition": track_cond,
+        "evaluated_candidates": len(candidates),
+        "inference_latency_ms": elapsed_ms,
+        "best_strategy": top_results[0] if top_results else None,
+        "top_candidates": top_results[:3],
     }

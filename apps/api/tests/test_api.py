@@ -602,3 +602,93 @@ def test_wet_and_intermediate_strategy_simulation_and_analytics():
     inter_body = res_inter_only.json()
     assert inter_body["kpis"]["lap_count"] > 0
     assert all(row["compound"] == "INTERMEDIATE" for row in inter_body["stints"])
+
+
+def test_strategy_optimizer_endpoint():
+    """Verify POST /api/v1/strategy/optimize returns ranked candidates under budget."""
+    payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "NOR",
+        "actual_stints": [],
+        "caution_windows": [],
+        "track_condition": "DRY",
+        "max_stops": 3,
+    }
+    res = client.post("/api/v1/strategy/optimize", json=payload)
+    assert res.status_code == 200
+    body = res.json()
+    assert body["track_condition"] == "DRY"
+    assert body["evaluated_candidates"] >= 15
+    assert body["best_strategy"] is not None
+    top = body["top_candidates"]
+    assert 1 <= len(top) <= 3
+    times = [c["counterfactual_total_time_s"] for c in top]
+    assert times == sorted(times)
+
+
+def test_track_condition_crossover_and_baseline_parity():
+    """Verify track_condition alters wet/slick pace while keeping baseline parity at 0.00s."""
+    res_cat = client.get("/api/v1/analytics/catalog")
+    ver_stints = {
+        d["code"]: d["actual_stints"]
+        for d in {r["grand_prix"]: r for r in res_cat.json()["seasons"]["2026"]["races"]}["Interlagos"]["drivers"]
+    }["VER"]
+
+    # Matching actual stints under WET must still evaluate to 0.00s net delta
+    wet_parity = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "VER",
+        "actual_stints": [],
+        "counterfactual_stints": ver_stints,
+        "track_condition": "WET",
+    }
+    res_p = client.post("/api/v1/strategy/simulate", json=wet_parity)
+    assert res_p.status_code == 200
+    assert res_p.json()["net_delta_s"] == 0.0
+    assert res_p.json()["track_condition"] == "WET"
+
+    # Full WET stints should be much faster than DRY SLICK stints under WET surface conditions
+    dry_slick_on_wet = client.post(
+        "/api/v1/strategy/simulate",
+        json={
+            "year": 2026,
+            "grand_prix": "Interlagos",
+            "driver": "NOR",
+            "actual_stints": [
+                {"stint_number": 1, "compound": "WET", "start_lap": 1, "end_lap": 35},
+                {"stint_number": 2, "compound": "WET", "start_lap": 36, "end_lap": 71},
+            ],
+            "counterfactual_stints": [
+                {"stint_number": 1, "compound": "SOFT", "start_lap": 1, "end_lap": 35},
+                {"stint_number": 2, "compound": "HARD", "start_lap": 36, "end_lap": 71},
+            ],
+            "track_condition": "WET",
+        },
+    )
+    assert dry_slick_on_wet.status_code == 200
+    assert dry_slick_on_wet.json()["net_delta_s"] > 30.0
+
+
+def test_ai_diagnose_returns_contextual_actions():
+    """Verify POST /api/v1/ai/diagnose attaches clickable deep-link action pills."""
+    res = client.post(
+        "/api/v1/ai/diagnose",
+        json={
+            "query": "Explain why this 1-stop loses time",
+            "context": {
+                "route": "/simulator",
+                "year": 2026,
+                "grand_prix": "Interlagos",
+                "driver": "NOR",
+                "net_delta_s": 1.85,
+                "track_condition": "DAMP",
+            },
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["actions"]) >= 2
+    assert all("label" in a and "href" in a for a in body["actions"])
+    assert any("/telemetry?" in a["href"] for a in body["actions"])
