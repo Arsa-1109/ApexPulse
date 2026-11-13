@@ -15,6 +15,8 @@ export interface F1CircuitMapProps {
   activeCornerIdx?: number;
   onSelectCorner?: (idx: number) => void;
   cursorPoint?: { x: number; y: number } | null;
+  ghost1Ref?: React.Ref<SVGGElement>;
+  ghost2Ref?: React.Ref<SVGGElement>;
   compact?: boolean;
   className?: string;
   mapMode?: CircuitMapMode;
@@ -187,6 +189,8 @@ export function F1CircuitMap({
   activeCornerIdx = 0,
   onSelectCorner,
   cursorPoint,
+  ghost1Ref,
+  ghost2Ref,
   compact = false,
   className = "",
   mapMode = "sectors",
@@ -1186,6 +1190,16 @@ export function F1CircuitMap({
               />
             </g>
           )}
+
+          {/* 12. Ghost-Car Telemetry Replay Dots (driven directly via SVG transform refs during playback) */}
+          <g ref={ghost2Ref} style={{ display: "none" }} className="pointer-events-none">
+            <circle cx="0" cy="0" r="10" fill="#00D2FF" fillOpacity="0.28" />
+            <circle cx="0" cy="0" r="5.5" fill="#00D2FF" stroke="#FFFFFF" strokeWidth="2" />
+          </g>
+          <g ref={ghost1Ref} style={{ display: "none" }} className="pointer-events-none">
+            <circle cx="0" cy="0" r="11" fill="#E10600" fillOpacity="0.30" />
+            <circle cx="0" cy="0" r="6" fill="#E10600" stroke="#FFFFFF" strokeWidth="2.2" />
+          </g>
         </svg>
       </div>
     </div>

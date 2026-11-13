@@ -726,19 +726,19 @@ export function BentoWorkbenchSection() {
         <div className="marquee-container">
           <div className="marquee-track flex items-center gap-8 text-xs font-mono text-titanium/80">
             <span>FUEL RESIDUAL: T̃_i,l = T_i,l - T_base(c,s) - 0.033*(L_total - l)</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>SPATIAL GRID: Δd = 1.0m LINEAR INTERPOLATION VIA NUMPY</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>QUANTILE LOSS: α ∈ &#123;0.10, 0.50, 0.90&#125; MONOTONIC LIGHTGBM</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>MONZA PIT LOSS: 24.2s (SPEED LIMIT 80 KM/H)</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>SILVERSTONE PIT LOSS: 20.8s</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>BAHRAIN PIT LOSS: 22.9s</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
             <span>ZERO SILENT CATCHES · HONEST NETWORK STATE (REQ-07)</span>
-            <span className="text-telemetry-crimson">///</span>
+            <span className="text-telemetry-crimson">{"///"}</span>
           </div>
         </div>
       </section>

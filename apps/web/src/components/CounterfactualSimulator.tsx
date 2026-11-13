@@ -1,14 +1,17 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Check, Layers, RefreshCw, RotateCcw } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Check, CloudRain, Layers, RefreshCw, RotateCcw, Share2, Sun, Zap } from "lucide-react";
 import {
   apexApi,
   BacktestMetricsResponse,
   CounterfactualSimPayload,
   CounterfactualSimResult,
+  OptimizedCandidate,
   SessionCatalogResponse,
   StintConfig,
+  StrategyOptimizeResponse,
+  TrackCondition,
 } from "@/lib/api";
 import {
   ALL_COMPOUNDS,
@@ -146,9 +149,15 @@ export function CounterfactualSimulator() {
     0, 0, 0, 0,
   ]);
 
-  // Safety Car / VSC Caution Window Injector
+  // Safety Car / VSC Caution Window Injector & Track Weather Condition
   const [cautionMode, setCautionMode] = useState<"NONE" | "VSC" | "SC">("NONE");
   const [cautionStartLap, setCautionStartLap] = useState<number>(18);
+  const [trackCondition, setTrackCondition] = useState<TrackCondition>("DRY");
+
+  // Pit-Wall Strategy Auto-Optimizer & Share Link state
+  const [optimizeLoading, setOptimizeLoading] = useState(false);
+  const [optimizeResult, setOptimizeResult] = useState<StrategyOptimizeResponse | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
 
   // Dual-mode chart toggle & hover lap
   const [chartMode, setChartMode] = useState<ChartMode>("delta");
@@ -180,13 +189,14 @@ export function CounterfactualSimulator() {
     const stopsParam = params.get("stops");
     const pit1Param = params.get("pit1");
     const cautionParam = params.get("caution");
+    const weatherParam = params.get("weather");
 
     if (yr && [2023, 2024, 2025, 2026].includes(yr)) {
       setSeasonYear(yr as SeasonYear);
     }
-    const targetGp = gp && CIRCUIT_DEFAULTS[gp] ? gp : grandPrix;
-    const total = CIRCUIT_DEFAULTS[targetGp]?.totalLaps ?? CIRCUIT_DEFAULTS[grandPrix].totalLaps;
-    const defaultPit1 = CIRCUIT_DEFAULTS[targetGp]?.defaultCfPitLap ?? pitLap1;
+    const targetGp = gp && CIRCUIT_DEFAULTS[gp] ? gp : LATEST_RACE.grandPrix;
+    const total = CIRCUIT_DEFAULTS[targetGp]?.totalLaps ?? CIRCUIT_DEFAULTS[LATEST_RACE.grandPrix].totalLaps;
+    const defaultPit1 = CIRCUIT_DEFAULTS[targetGp]?.defaultCfPitLap ?? 24;
     const p1 = pit1Param && Number(pit1Param) > 0 ? Math.min(total - 8, Number(pit1Param)) : defaultPit1;
 
     if (gp && CIRCUIT_DEFAULTS[gp]) {
@@ -209,6 +219,9 @@ export function CounterfactualSimulator() {
       if (normalizedCaution !== "NONE") {
         setCautionStartLap(Math.max(4, Math.min(total - 5, p1 - 1)));
       }
+    }
+    if (weatherParam && ["DRY", "DAMP", "WET"].includes(weatherParam.toUpperCase())) {
+      setTrackCondition(weatherParam.toUpperCase() as TrackCondition);
     }
   }, []);
 
@@ -330,6 +343,7 @@ export function CounterfactualSimulator() {
                 },
               ]
             : [],
+        track_condition: trackCondition,
       };
       setLoading(true);
       const res = await apexApi.simulateStrategy(payload);
@@ -354,21 +368,28 @@ export function CounterfactualSimulator() {
     counterfactualStints,
     cautionMode,
     cautionStartLap,
+    trackCondition,
     totalLaps,
     retryTick,
   ]);
 
+  // Clear stale optimizer suggestions when key race/weather parameters change
+  useEffect(() => {
+    setOptimizeResult(null);
+  }, [seasonYear, grandPrix, driver, trackCondition, cautionMode]);
+
   // Build CustomSelect options for Season, Grand Prix, and Driver
-  const seasonOptions: SelectOption[] = useMemo(
-    () =>
-      SEASON_YEARS.map((yr) => ({
-        value: String(yr),
-        label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
-        badge: yr === 2026 ? "LIVE" : undefined,
-      })),
-    []
-  );
+  const seasonOptions: SelectOption[] = useMemo(() => {
+    const races2026 = catalog?.seasons?.["2026"]?.races;
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
+    const total2026 = races2026?.length ?? 24;
+    return SEASON_YEARS.map((yr) => ({
+      value: String(yr),
+      label: `${yr} Season`,
+      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
+      badge: yr === 2026 ? "LIVE" : undefined,
+    }));
+  }, [catalog]);
 
   const raceOptions: SelectOption[] = useMemo(() => {
     return GRAND_PRIX_LIST.map((gp) => {
@@ -498,10 +519,78 @@ export function CounterfactualSimulator() {
     setCautionMode("NONE");
   };
 
+  const applyOptimizedCandidate = (cand: OptimizedCandidate) => {
+    const targetStops = Math.min(3, Math.max(1, cand.stops)) as StopCount;
+    setStopCount(targetStops);
+    setCompounds([
+      normalizeCompound(cand.stints[0]?.compound),
+      normalizeCompound(cand.stints[1]?.compound),
+      normalizeCompound(cand.stints[2]?.compound ?? "SOFT"),
+      normalizeCompound(cand.stints[3]?.compound ?? "SOFT"),
+    ]);
+    if (cand.stints[0]?.end_lap) setPitLap1(cand.stints[0].end_lap);
+    if (targetStops >= 2 && cand.stints[1]?.end_lap) setPitLap2(cand.stints[1].end_lap);
+    if (targetStops === 3 && cand.stints[2]?.end_lap) setPitLap3(cand.stints[2].end_lap);
+    setStintInitialAges([0, 0, 0, 0]);
+  };
+
+  const handleOptimizeStrategy = async () => {
+    setOptimizeLoading(true);
+    const cautionEnd = Math.min(
+      totalLaps - 2,
+      cautionStartLap + (cautionMode === "SC" ? 3 : 2)
+    );
+    const res = await apexApi.optimizeStrategy({
+      year: seasonYear,
+      grand_prix: grandPrix,
+      driver,
+      actual_stints: actualStints,
+      caution_windows:
+        cautionMode !== "NONE"
+          ? [{ caution_type: cautionMode, start_lap: cautionStartLap, end_lap: cautionEnd }]
+          : [],
+      track_condition: trackCondition,
+      max_stops: 3,
+    });
+    setOptimizeLoading(false);
+    if (res.ok && res.data) {
+      setOptimizeResult(res.data);
+      if (res.data.best_strategy) {
+        applyOptimizedCandidate(res.data.best_strategy);
+      }
+    }
+  };
+
+  const handleCopyShareLink = async () => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("year", String(seasonYear));
+    url.searchParams.set("gp", grandPrix);
+    url.searchParams.set("driver", driver);
+    url.searchParams.set("stops", String(stopCount));
+    url.searchParams.set("pit1", String(pitLap1));
+    url.searchParams.set("weather", trackCondition);
+    if (cautionMode !== "NONE") {
+      url.searchParams.set("caution", cautionMode);
+    } else {
+      url.searchParams.delete("caution");
+    }
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2200);
+    } catch {
+      // Clipboard fallback in non-HTTPS environments
+      window.history.replaceState(null, "", url.toString());
+      setShareCopied(true);
+      window.setTimeout(() => setShareCopied(false), 2200);
+    }
+  };
+
   const traces = useMemo(() => sim?.laps_trace ?? [], [sim]);
   const net = sim?.net_delta_s ?? 0;
   const dirtyLaps = sim?.dirty_air_laps ?? 0;
-  const trafficLaps = sim?.traffic_laps ?? [];
+  const trafficLaps = useMemo(() => sim?.traffic_laps ?? [], [sim]);
   const pitSummaryLabel = activePitLaps.map((l) => `L${l}`).join(", ");
   const stintCompoundSequence = counterfactualStints
     .map((s) => COMPOUNDS[normalizeCompound(s.compound)].letter)
@@ -647,6 +736,7 @@ export function CounterfactualSimulator() {
       stop_count: stopCount,
       pit_laps: activePitLaps,
       stints: counterfactualStints,
+      track_condition: trackCondition,
       net_delta_s: sim?.net_delta_s ?? null,
       crossover_lap: sim?.crossover_lap ?? null,
       dirty_air_laps: dirtyLaps,
@@ -850,6 +940,16 @@ export function CounterfactualSimulator() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={handleOptimizeStrategy}
+                disabled={optimizeLoading}
+                aria-label="Find fastest pit-stop strategy"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-accent/50 bg-accent/15 px-3 py-1.5 font-mono text-xs font-bold text-accent transition-colors hover:bg-accent hover:text-white disabled:opacity-60 whitespace-nowrap"
+              >
+                <Zap className="size-3.5" aria-hidden="true" />
+                {optimizeLoading ? "Searching Windows…" : "Find Fastest Plan"}
+              </button>
+              <button
+                type="button"
                 onClick={handleMatchActualRace}
                 aria-pressed={isMatchingActual}
                 title="Sync counterfactual stops, compounds, and pit laps to the real race strategy (0.00s baseline parity)"
@@ -865,6 +965,23 @@ export function CounterfactualSimulator() {
                   <RotateCcw className="size-3.5" aria-hidden="true" />
                 )}
                 Match Actual Race
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyShareLink}
+                aria-label="Copy shareable link to this strategy"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono text-xs font-bold transition-colors whitespace-nowrap ${
+                  shareCopied
+                    ? "border-gain/50 bg-gain/15 text-gain"
+                    : "border-hairline-strong bg-well text-ink-2 hover:text-ink"
+                }`}
+              >
+                {shareCopied ? (
+                  <Check className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Share2 className="size-3.5" aria-hidden="true" />
+                )}
+                {shareCopied ? "Link Copied" : "Share Plan"}
               </button>
               <div
                 className="flex items-center gap-1 rounded-xl border border-hairline-strong bg-well p-1"
@@ -1042,8 +1159,94 @@ export function CounterfactualSimulator() {
             )}
           </div>
 
-          {/* Track Caution Window (SC / VSC) Injector */}
+          {/* Optimizer Top-3 Candidates Bar (when generated) */}
+          {optimizeResult && optimizeResult.top_candidates.length > 0 && (
+            <div className="flex flex-col gap-2 rounded-2xl border border-accent/35 bg-accent/5 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-xs font-bold text-accent">
+                  Top Pit-Wall Plans ({optimizeResult.evaluated_candidates} candidates · {optimizeResult.inference_latency_ms}ms)
+                </span>
+                <span className="font-mono text-[11px] tabular-nums text-muted">
+                  Surface: {optimizeResult.track_condition}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {optimizeResult.top_candidates.map((cand, i) => (
+                  <button
+                    key={`${cand.label}-${cand.pit_laps.join("-")}`}
+                    type="button"
+                    onClick={() => applyOptimizedCandidate(cand)}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-hairline-strong bg-well px-3 py-2 text-left transition-colors hover:border-accent/60"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-bold text-ink truncate">
+                        #{i + 1} · {cand.stops}-Stop ({cand.label})
+                      </p>
+                      <p className="font-mono text-[11px] tabular-nums text-muted">
+                        Pit L{cand.pit_laps.join(", L")} · P{cand.projected_finish_position}
+                      </p>
+                    </div>
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 font-mono text-xs font-bold tabular-nums ${
+                        cand.net_delta_s <= 0 ? "bg-gain/15 text-gain" : "bg-warn/15 text-warn"
+                      }`}
+                    >
+                      {cand.net_delta_s >= 0 ? "+" : ""}
+                      {cand.net_delta_s.toFixed(2)}s
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Track Weather / Crossover Condition + Caution Window (SC / VSC) Injector */}
           <div className="flex flex-col gap-3 rounded-2xl border border-hairline bg-well/40 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-3">
+              <div className="flex items-center gap-2">
+                {trackCondition === "DRY" ? (
+                  <Sun className="size-4 text-amber-400" aria-hidden="true" />
+                ) : (
+                  <CloudRain className="size-4 text-sky-400" aria-hidden="true" />
+                )}
+                <div>
+                  <h3 className="text-xs font-bold text-ink">Track Surface &amp; Crossover Physics</h3>
+                  <p className="text-[11px] text-muted">
+                    Adjust standing water &amp; surface grip to test Dry Slick vs Intermediate / Full Wet crossover windows.
+                  </p>
+                </div>
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Track surface condition"
+                className="flex items-center gap-1 rounded-xl border border-hairline bg-well p-1"
+              >
+                {([
+                  ["DRY", "Dry Track"],
+                  ["DAMP", "Damp Crossover"],
+                  ["WET", "Heavy Wet"],
+                ] as const).map(([cond, label]) => (
+                  <button
+                    key={cond}
+                    type="button"
+                    role="radio"
+                    aria-checked={trackCondition === cond}
+                    onClick={() => setTrackCondition(cond)}
+                    className={`rounded-lg px-2.5 py-1 font-mono text-xs font-bold transition-colors ${
+                      trackCondition === cond
+                        ? cond === "WET"
+                          ? "bg-sky-500 text-white"
+                          : cond === "DAMP"
+                            ? "bg-emerald-500 text-black"
+                            : "bg-accent text-white"
+                        : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-xs font-bold text-ink">Track Caution Window (SC / VSC) Injector</h3>

@@ -71,6 +71,8 @@ export interface RaceStrategyRead extends RaceStrategyCreatePayload {
   updated_at?: string;
 }
 
+export type TrackCondition = "DRY" | "DAMP" | "WET";
+
 export interface CounterfactualSimPayload {
   year: number;
   grand_prix: string;
@@ -78,6 +80,39 @@ export interface CounterfactualSimPayload {
   actual_stints: StintConfig[];
   counterfactual_stints: StintConfig[];
   caution_windows?: CautionWindowSpec[];
+  track_condition?: TrackCondition;
+}
+
+export interface StrategyOptimizePayload {
+  year: number;
+  grand_prix: string;
+  driver: string;
+  actual_stints: StintConfig[];
+  caution_windows?: CautionWindowSpec[];
+  track_condition?: TrackCondition;
+  max_stops?: number;
+}
+
+export interface OptimizedCandidate {
+  stops: number;
+  label: string;
+  pit_laps: number[];
+  stints: StintConfig[];
+  net_delta_s: number;
+  traffic_penalty_s: number;
+  projected_finish_position: number;
+  counterfactual_total_time_s: number;
+}
+
+export interface StrategyOptimizeResponse {
+  year: number;
+  grand_prix: string;
+  driver: string;
+  track_condition: TrackCondition;
+  evaluated_candidates: number;
+  inference_latency_ms: number;
+  best_strategy: OptimizedCandidate | null;
+  top_candidates: OptimizedCandidate[];
 }
 
 export interface CounterfactualLapTrace {
@@ -163,6 +198,7 @@ export interface CounterfactualSimResult {
   actual_stint_summary?: StintSummaryRow[];
   counterfactual_stint_summary?: StintSummaryRow[];
   caution_windows?: CautionWindowSpec[];
+  track_condition?: TrackCondition;
   laps_trace: CounterfactualLapTrace[];
 }
 
@@ -475,6 +511,12 @@ export interface TelemetryBookmarkRead extends TelemetryBookmarkCreatePayload {
   created_at: string;
 }
 
+export interface AiActionItem {
+  label: string;
+  href: string;
+  kind: string;
+}
+
 export interface AiDiagnoseRequest {
   query: string;
   context: Record<string, unknown>;
@@ -485,6 +527,7 @@ export interface AiDiagnoseResponse {
   cited_metrics: Record<string, unknown>;
   source: string;
   fallback_reason?: string | null;
+  actions?: AiActionItem[];
 }
 
 const API_BASE_URL =
@@ -615,6 +658,15 @@ export const apexApi = {
     payload: CounterfactualSimPayload
   ): Promise<ApiResult<CounterfactualSimResult>> {
     return requestJson<CounterfactualSimResult>("/api/v1/strategy/simulate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async optimizeStrategy(
+    payload: StrategyOptimizePayload
+  ): Promise<ApiResult<StrategyOptimizeResponse>> {
+    return requestJson<StrategyOptimizeResponse>("/api/v1/strategy/optimize", {
       method: "POST",
       body: JSON.stringify(payload),
     });

@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot, RefreshCw } from "lucide-react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Pause, Play, RefreshCw } from "lucide-react";
 import {
   apexApi,
   DriverLapOption,
@@ -88,6 +88,8 @@ export function TelemetryCanvas() {
   const [telemetryData, setTelemetryData] = useState<TelemetryCompareResponse | null>(null);
   const [hoverIndex, setHoverIndex] = useState<number>(850);
   const [selectedCornerIdx, setSelectedCornerIdx] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [loading, setLoading] = useState(false);
   const [roundtripMs, setRoundtripMs] = useState(0);
   const [httpStatus, setHttpStatus] = useState(0);
@@ -96,7 +98,13 @@ export function TelemetryCanvas() {
   const [canvasWidth, setCanvasWidth] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playheadCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const ghost1Ref = useRef<SVGGElement | null>(null);
+  const ghost2Ref = useRef<SVGGElement | null>(null);
+  const scrubberRef = useRef<HTMLInputElement | null>(null);
+  const liveHudRef = useRef<HTMLSpanElement | null>(null);
+  const playCursorRef = useRef<number>(850);
   const requestId = useRef(0);
 
   // Hydrate URL search params on mount
@@ -254,16 +262,17 @@ export function TelemetryCanvas() {
   const activeD2 = d2Samples[clampedHover];
 
   // Build CustomSelect options
-  const seasonOptions: SelectOption[] = useMemo(
-    () =>
-      SEASON_YEARS.map((yr) => ({
-        value: String(yr),
-        label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
-        badge: yr === 2026 ? "LIVE" : undefined,
-      })),
-    []
-  );
+  const seasonOptions: SelectOption[] = useMemo(() => {
+    const races2026 = catalog?.seasons?.["2026"]?.races;
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
+    const total2026 = races2026?.length ?? 24;
+    return SEASON_YEARS.map((yr) => ({
+      value: String(yr),
+      label: `${yr} Season`,
+      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
+      badge: yr === 2026 ? "LIVE" : undefined,
+    }));
+  }, [catalog]);
 
   const raceOptions: SelectOption[] = useMemo(() => {
     return GRAND_PRIX_LIST.map((gp) => {
@@ -639,6 +648,132 @@ export function TelemetryCanvas() {
     const pt = pathPoints[ptIdx];
     return pt ? { x: pt[0], y: pt[1] } : null;
   }, [pathPoints, clampedHover, totalSamples]);
+
+  // Helper to paint only the playhead overlay canvas + Ghost-Car SVG transforms at 60fps without React re-renders
+  const drawPlayheadVisuals = useCallback(
+    (idxFloat: number, playing: boolean) => {
+      const n = d1Samples.length;
+      if (n === 0) return;
+      const idx1 = Math.min(n - 1, Math.max(0, Math.round(idxFloat)));
+      const d1Pt = d1Samples[idx1];
+      const d2Pt = d2Samples[idx1];
+
+      if (ghost1Ref.current && ghost2Ref.current) {
+        if (!playing || pathPoints.length === 0) {
+          ghost1Ref.current.style.display = "none";
+          ghost2Ref.current.style.display = "none";
+        } else {
+          const speedMps = Math.max(15, (d1Pt?.Speed ?? 180) / 3.6);
+          const idx2 = Math.min(
+            n - 1,
+            Math.max(0, Math.round(idxFloat - (d2Pt?.DeltaTime ?? 0) * speedMps))
+          );
+          const mapIdx1 = Math.min(
+            pathPoints.length - 1,
+            Math.max(0, Math.round((idx1 / Math.max(1, n - 1)) * (pathPoints.length - 1)))
+          );
+          const mapIdx2 = Math.min(
+            pathPoints.length - 1,
+            Math.max(0, Math.round((idx2 / Math.max(1, n - 1)) * (pathPoints.length - 1)))
+          );
+          const p1 = pathPoints[mapIdx1];
+          const p2 = pathPoints[mapIdx2];
+          if (p1) {
+            ghost1Ref.current.style.display = "";
+            ghost1Ref.current.setAttribute("transform", `translate(${p1[0]}, ${p1[1]})`);
+          }
+          if (p2) {
+            ghost2Ref.current.style.display = "";
+            ghost2Ref.current.setAttribute("transform", `translate(${p2[0]}, ${p2[1]})`);
+          }
+        }
+      }
+
+      if (scrubberRef.current) {
+        scrubberRef.current.value = String(idx1);
+      }
+      if (liveHudRef.current) {
+        const distVal = Math.round(d1Pt?.Distance ?? idx1);
+        const s1 = Math.round(d1Pt?.Speed ?? 0);
+        const s2 = Math.round(d2Pt?.Speed ?? 0);
+        const dt = d2Pt?.DeltaTime ?? 0;
+        liveHudRef.current.textContent = `${distVal}m · ${driver1} ${s1} / ${driver2} ${s2} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
+      }
+
+      const ov = playheadCanvasRef.current;
+      if (!ov || canvasWidth === 0) return;
+      const dpr = window.devicePixelRatio || 1;
+      const targetW = canvasWidth * dpr;
+      const targetH = canvasHeight * dpr;
+      if (ov.width !== targetW || ov.height !== targetH) {
+        ov.width = targetW;
+        ov.height = targetH;
+      }
+      const octx = ov.getContext("2d");
+      if (!octx) return;
+      octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      octx.clearRect(0, 0, canvasWidth, canvasHeight);
+      if (!playing) return;
+
+      const zStart = zoomDomain ? zoomDomain[0] : 0;
+      const zEnd = zoomDomain ? zoomDomain[1] : n - 1;
+      const viewSpan = Math.max(1, zEnd - zStart);
+      if (idx1 >= zStart && idx1 <= zEnd) {
+        const plotW = canvasWidth - PAD_L - PAD_R;
+        const x = PAD_L + ((idx1 - zStart) / viewSpan) * plotW;
+        octx.save();
+        octx.strokeStyle = "#FF1E00";
+        octx.lineWidth = 2;
+        octx.beginPath();
+        octx.moveTo(x, 10);
+        octx.lineTo(x, canvasHeight - 22);
+        octx.stroke();
+        octx.restore();
+      }
+    },
+    [d1Samples, d2Samples, pathPoints, driver1, driver2, canvasWidth, canvasHeight, zoomDomain]
+  );
+
+  useEffect(() => {
+    if (!isPlaying) {
+      playCursorRef.current = clampedHover;
+      drawPlayheadVisuals(clampedHover, false);
+    }
+  }, [isPlaying, clampedHover, drawPlayheadVisuals]);
+
+  useEffect(() => {
+    setIsPlaying(false);
+  }, [seasonYear, grandPrix, driver1, driver2, driver1Lap, driver2Lap]);
+
+  useEffect(() => {
+    if (!isPlaying || d1Samples.length < 2) return;
+    let rafId = 0;
+    let lastTs = performance.now();
+    const zStart = zoomDomain ? zoomDomain[0] : 0;
+    const zEnd = zoomDomain ? zoomDomain[1] : d1Samples.length - 1;
+    if (playCursorRef.current < zStart || playCursorRef.current > zEnd) {
+      playCursorRef.current = zStart;
+    }
+
+    const tick = (now: number) => {
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      const idx = Math.min(d1Samples.length - 1, Math.max(0, Math.round(playCursorRef.current)));
+      const speedMps = Math.max(25, (d1Samples[idx]?.Speed ?? 200) / 3.6);
+      let nextPos = playCursorRef.current + speedMps * playSpeed * dtSec;
+      if (nextPos >= zEnd) {
+        nextPos = zStart;
+      }
+      playCursorRef.current = nextPos;
+      drawPlayheadVisuals(nextPos, true);
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, playSpeed, d1Samples, zoomDomain, drawPlayheadVisuals]);
 
   // Compute authentic corner-by-corner apex speeds and time deltas
   const cornerMarks = useMemo(() => {
@@ -1069,10 +1204,13 @@ export function TelemetryCanvas() {
               onSelectCorner={(idx) => {
                 setSelectedCornerIdx(idx);
                 if (corners[idx]) {
+                  setIsPlaying(false);
                   setHoverIndex(corners[idx].distM);
                 }
               }}
-              cursorPoint={cursorPoint}
+              cursorPoint={isPlaying ? null : cursorPoint}
+              ghost1Ref={ghost1Ref}
+              ghost2Ref={ghost2Ref}
               mapMode={mapMode}
               onMapModeChange={setMapMode}
               microSectors={microSectors}
@@ -1181,6 +1319,86 @@ export function TelemetryCanvas() {
       {/* Step 3 — Synchronized 5/6-channel traces with touch + brush zoom */}
       <div data-tour-step="3" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-6">
+          {/* Synchronized Ghost-Car Telemetry Replay Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-hairline bg-well/60 px-3.5 py-2.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (isPlaying) {
+                    setIsPlaying(false);
+                    setHoverIndex(Math.round(playCursorRef.current));
+                  } else {
+                    setIsPlaying(true);
+                  }
+                }}
+                aria-label={isPlaying ? "Pause ghost car replay" : "Play ghost car replay"}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
+                  isPlaying
+                    ? "bg-accent text-white"
+                    : "border border-accent/50 bg-accent/15 text-accent hover:bg-accent hover:text-white"
+                }`}
+              >
+                {isPlaying ? (
+                  <Pause className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <Play className="size-3.5" aria-hidden="true" />
+                )}
+                {isPlaying ? "Pause Replay" : "Play Ghost Lap"}
+              </button>
+              <div
+                role="radiogroup"
+                aria-label="Replay playback speed"
+                className="flex items-center gap-1 rounded-xl border border-hairline bg-canvas p-0.5"
+              >
+                {([0.5, 1, 2] as const).map((spd) => (
+                  <button
+                    key={spd}
+                    type="button"
+                    role="radio"
+                    aria-checked={playSpeed === spd}
+                    onClick={() => setPlaySpeed(spd)}
+                    className={`rounded-lg px-2 py-1 font-mono text-[11px] font-bold tabular-nums transition-colors ${
+                      playSpeed === spd ? "bg-accent text-white" : "text-muted hover:text-ink"
+                    }`}
+                  >
+                    {spd}x
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex min-w-[200px] flex-1 items-center gap-3">
+              <label htmlFor="ghost-scrubber" className="sr-only">
+                Lap distance scrubber
+              </label>
+              <input
+                ref={scrubberRef}
+                id="ghost-scrubber"
+                type="range"
+                min={0}
+                max={Math.max(1, totalSamples - 1)}
+                defaultValue={clampedHover}
+                onChange={(e) => {
+                  const nextIdx = Number(e.target.value);
+                  playCursorRef.current = nextIdx;
+                  if (isPlaying) setIsPlaying(false);
+                  setHoverIndex(nextIdx);
+                }}
+                className="h-2 w-full cursor-pointer accent-accent"
+              />
+            </div>
+
+            <span
+              ref={liveHudRef}
+              className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap"
+            >
+              {activeD1?.Distance ?? clampedHover}m · {driver1} {Math.round(activeD1?.Speed ?? 0)} / {driver2}{" "}
+              {Math.round(activeD2?.Speed ?? 0)} km/h · Δt {(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}
+              {(activeD2?.DeltaTime ?? 0).toFixed(3)}s
+            </span>
+          </div>
+
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
             {[
               { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
@@ -1257,7 +1475,7 @@ export function TelemetryCanvas() {
             traces to brush-zoom; click corner buttons or Reset to clear.
           </p>
 
-          <div ref={wrapRef} className="overflow-hidden rounded-2xl border border-hairline-strong">
+          <div ref={wrapRef} className="relative overflow-hidden rounded-2xl border border-hairline-strong">
             <canvas
               ref={canvasRef}
               tabIndex={0}
@@ -1271,6 +1489,12 @@ export function TelemetryCanvas() {
               style={{ height: canvasHeight }}
               className="block w-full cursor-crosshair touch-pan-y"
               aria-label={`Telemetry comparison of ${driver1} and ${driver2}: speed, throttle, brake, gear, cumulative time gap and active aero/battery SoC. Cursor at ${clampedHover} metres.`}
+            />
+            <canvas
+              ref={playheadCanvasRef}
+              aria-hidden="true"
+              style={{ height: canvasHeight }}
+              className="pointer-events-none absolute inset-0 block w-full"
             />
           </div>
         </div>

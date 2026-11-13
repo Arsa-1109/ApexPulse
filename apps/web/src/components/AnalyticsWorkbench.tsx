@@ -180,16 +180,17 @@ export function AnalyticsWorkbench() {
   }, [seasonYear, gp, team, driver, compound, stintNum]);
 
   // Build CustomSelect options for Season, Grand Prix, Constructor (Team), and Driver
-  const seasonOptions: SelectOption[] = useMemo(
-    () =>
-      SEASON_YEARS.map((yr) => ({
-        value: String(yr),
-        label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
-        badge: yr === 2026 ? "LIVE" : undefined,
-      })),
-    []
-  );
+  const seasonOptions: SelectOption[] = useMemo(() => {
+    const races2026 = catalog?.seasons?.["2026"]?.races;
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
+    const total2026 = races2026?.length ?? 24;
+    return SEASON_YEARS.map((yr) => ({
+      value: String(yr),
+      label: `${yr} Season`,
+      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
+      badge: yr === 2026 ? "LIVE" : undefined,
+    }));
+  }, [catalog]);
 
   const gpOptions: SelectOption[] = useMemo(() => {
     const allOpt: SelectOption = {

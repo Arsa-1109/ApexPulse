@@ -11,7 +11,7 @@ import {
   Sliders,
   Trophy,
 } from "lucide-react";
-import { apexApi, HealthResponse } from "@/lib/api";
+import { apexApi, HealthResponse, SessionCatalogResponse } from "@/lib/api";
 import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
 import { LATEST_RACE } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
@@ -21,6 +21,7 @@ export default function HomePage() {
   const [healthLoading, setHealthLoading] = useState(true);
   const [healthLatency, setHealthLatency] = useState(0);
   const [healthError, setHealthError] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
 
   const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
@@ -31,7 +32,10 @@ export default function HomePage() {
 
   const fetchHealth = async () => {
     setHealthLoading(true);
-    const hRes = await apexApi.checkHealth();
+    const [hRes, cRes] = await Promise.all([
+      apexApi.checkHealth(),
+      apexApi.getSessionCatalog(),
+    ]);
     setHealthLoading(false);
     setHealthLatency(hRes.measured_roundtrip_ms);
 
@@ -42,11 +46,22 @@ export default function HomePage() {
       setHealth(null);
       setHealthError(hRes.error || "FastAPI backend unreachable on :8000");
     }
+    if (cRes.ok && cRes.data) {
+      setCatalog(cRes.data);
+    }
   };
 
   useEffect(() => {
     fetchHealth();
   }, []);
+
+  const races2026 = catalog?.seasons?.["2026"]?.races ?? [];
+  const completed2026 = races2026.length > 0 ? races2026.filter((r) => r.completed).length : 21;
+  const total2026 = races2026.length > 0 ? races2026.length : 24;
+  const nextUpcoming2026 = races2026.find((r) => !r.completed);
+  const nextUpLabel = nextUpcoming2026
+    ? `Round ${nextUpcoming2026.round} ${nextUpcoming2026.race_name}`
+    : "Round 22 Las Vegas Grand Prix";
 
   const handleSelectCircuit = (key: string) => {
     setSelectedCircuitKey(key);
@@ -126,7 +141,7 @@ export default function HomePage() {
               Championship Status
             </span>
             <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-              20 / 23 Completed · Next Up: Round 21 Las Vegas Grand Prix
+              {completed2026} / {total2026} Completed · Next Up: {nextUpLabel}
             </span>
           </div>
           <span className="font-mono text-[11px] text-ink-2">

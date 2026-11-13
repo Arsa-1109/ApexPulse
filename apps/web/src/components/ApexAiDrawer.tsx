@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { AlertTriangle, SendHorizontal, Sparkles } from "lucide-react";
-import { apexApi } from "@/lib/api";
+import Link from "next/link";
+import { AlertTriangle, ArrowUpRight, SendHorizontal, Sparkles } from "lucide-react";
+import { AiActionItem, apexApi } from "@/lib/api";
 import { useAppUi, useUnderTheHood } from "@/components/AppProviders";
 import { SlideOver } from "@/components/SlideOver";
 
@@ -12,6 +13,7 @@ interface Turn {
   status: "pending" | "ok" | "error";
   response?: string;
   cited?: Record<string, unknown>;
+  actions?: AiActionItem[];
   error?: string;
   httpStatus?: number;
   ms?: number;
@@ -53,6 +55,7 @@ export function ApexAiDrawer() {
                   status: "ok",
                   response: res.data.response,
                   cited: res.data.cited_metrics,
+                  actions: res.data.actions ?? [],
                   httpStatus: res.status,
                   ms: res.measured_roundtrip_ms,
                 }
@@ -161,6 +164,21 @@ export function ApexAiDrawer() {
               {t.status === "ok" && (
                 <div className="rounded-2xl rounded-bl-md border border-hairline bg-well px-3 py-2.5">
                   <p className="text-sm text-ink text-pretty">{t.response}</p>
+                  {t.actions && t.actions.length > 0 && (
+                    <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Recommended actions">
+                      {t.actions.map((act) => (
+                        <Link
+                          key={`${act.kind}-${act.href}`}
+                          href={act.href}
+                          onClick={closeAi}
+                          className="inline-flex items-center gap-1 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 font-mono text-[11px] font-semibold text-accent transition-colors hover:bg-accent hover:text-white"
+                        >
+                          <span>{act.label}</span>
+                          <ArrowUpRight className="size-3 shrink-0" aria-hidden="true" />
+                        </Link>
+                      ))}
+                    </div>
+                  )}
                   <p className="mt-2 font-mono text-[11px] tabular-nums text-muted">
                     HTTP {t.httpStatus} · {t.ms}ms
                   </p>
