@@ -2,7 +2,7 @@
   "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
   "model_version": "lgbm_pace_v1",
   "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
-  "total_corpus_laps": 100564,
+  "total_corpus_laps": 101412,
   "gamma_fuel_sec_per_lap": 0.033,
   "feature_columns": [
     "circuit_idx",
@@ -25,11 +25,11 @@
     "traffic_flag": 1
   },
   "aggregate_held_out_metrics": {
-    "single_lap_mae_s": 0.1278,
-    "baseline_ols_mae_s": 0.2712,
-    "baseline_naive_mae_s": 0.3005,
-    "mae_reduction_vs_ols_pct": 52.87,
-    "p10_p90_empirical_coverage_pct": 80.56,
+    "single_lap_mae_s": 0.13,
+    "baseline_ols_mae_s": 0.2713,
+    "baseline_naive_mae_s": 0.2958,
+    "mae_reduction_vs_ols_pct": 52.08,
+    "p10_p90_empirical_coverage_pct": 80.77,
     "beats_ols_baseline": true,
     "meets_mae_gate_lt_050s": true,
     "meets_coverage_gate_70_to_90pct": true
@@ -41,19 +41,19 @@
       "year": 2024,
       "evaluated_laps": 990,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.301,
-        "cumulative_stint_error_s": 5.266
+        "single_lap_mae_s": 0.273,
+        "cumulative_stint_error_s": 4.408
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.2801,
-        "cumulative_stint_error_s": 4.666
+        "single_lap_mae_s": 0.2592,
+        "cumulative_stint_error_s": 4.069
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1333,
-        "single_lap_rmse_s": 0.1619,
-        "cumulative_stint_error_s": 0.696,
-        "p10_p90_coverage_pct": 80.4,
-        "mae_reduction_vs_ols_pct": 52.42
+        "single_lap_mae_s": 0.1326,
+        "single_lap_rmse_s": 0.1646,
+        "cumulative_stint_error_s": 0.731,
+        "p10_p90_coverage_pct": 78.79,
+        "mae_reduction_vs_ols_pct": 48.85
       }
     },
     "bahrain": {
@@ -62,40 +62,40 @@
       "year": 2024,
       "evaluated_laps": 1040,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.2945,
-        "cumulative_stint_error_s": 4.168
+        "single_lap_mae_s": 0.2831,
+        "cumulative_stint_error_s": 3.938
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.2774,
-        "cumulative_stint_error_s": 3.848
+        "single_lap_mae_s": 0.2639,
+        "cumulative_stint_error_s": 3.622
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1307,
-        "single_lap_rmse_s": 0.1644,
-        "cumulative_stint_error_s": 0.636,
-        "p10_p90_coverage_pct": 79.04,
-        "mae_reduction_vs_ols_pct": 52.88
+        "single_lap_mae_s": 0.1319,
+        "single_lap_rmse_s": 0.1646,
+        "cumulative_stint_error_s": 0.592,
+        "p10_p90_coverage_pct": 79.42,
+        "mae_reduction_vs_ols_pct": 50.01
       }
     },
     "silverstone": {
       "session_key": "2024_Silverstone_R",
       "grand_prix": "Silverstone",
       "year": 2024,
-      "evaluated_laps": 980,
+      "evaluated_laps": 930,
       "baseline_0_naive_median": {
-        "single_lap_mae_s": 0.3059,
-        "cumulative_stint_error_s": 6.173
+        "single_lap_mae_s": 0.3312,
+        "cumulative_stint_error_s": 4.218
       },
       "baseline_1_ols_linear_slope": {
-        "single_lap_mae_s": 0.2561,
-        "cumulative_stint_error_s": 4.51
+        "single_lap_mae_s": 0.2908,
+        "cumulative_stint_error_s": 3.243
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1194,
-        "single_lap_rmse_s": 0.1537,
-        "cumulative_stint_error_s": 0.612,
-        "p10_p90_coverage_pct": 82.24,
-        "mae_reduction_vs_ols_pct": 53.36
+        "single_lap_mae_s": 0.1255,
+        "single_lap_rmse_s": 0.1607,
+        "cumulative_stint_error_s": 0.522,
+        "p10_p90_coverage_pct": 84.09,
+        "mae_reduction_vs_ols_pct": 56.83
       }
     }
   },
@@ -103,122 +103,170 @@
     "Austin": {
       "HARD": 44,
       "MEDIUM": 23,
-      "SOFT": 15
+      "SOFT": 15,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Bahrain": {
       "HARD": 25,
       "SOFT": 24,
-      "MEDIUM": 34
+      "MEDIUM": 34,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Baku": {
       "HARD": 41,
       "MEDIUM": 22,
-      "SOFT": 14
+      "SOFT": 14,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Barcelona": {
       "HARD": 44,
-      "MEDIUM": 27,
-      "SOFT": 18
+      "MEDIUM": 28,
+      "SOFT": 18,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Budapest": {
       "HARD": 44,
       "MEDIUM": 31,
-      "SOFT": 19
+      "SOFT": 19,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Imola": {
       "HARD": 44,
-      "MEDIUM": 27,
-      "SOFT": 17
+      "MEDIUM": 24,
+      "SOFT": 17,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Interlagos": {
       "HARD": 44,
-      "MEDIUM": 30,
-      "SOFT": 19
+      "INTERMEDIATE": 32,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "WET": 4
     },
     "Jeddah": {
       "HARD": 40,
-      "MEDIUM": 20,
-      "SOFT": 13
+      "MEDIUM": 21,
+      "SOFT": 13,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Las Vegas": {
       "HARD": 40,
       "MEDIUM": 21,
-      "SOFT": 13
+      "SOFT": 13,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Lusail": {
       "HARD": 44,
-      "MEDIUM": 25,
-      "SOFT": 16
+      "MEDIUM": 23,
+      "SOFT": 15,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Melbourne": {
       "HARD": 44,
-      "MEDIUM": 24,
-      "SOFT": 16
+      "INTERMEDIATE": 32,
+      "MEDIUM": 34,
+      "SOFT": 15,
+      "WET": 36
     },
     "Mexico City": {
       "HARD": 44,
       "MEDIUM": 27,
-      "SOFT": 24
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Miami": {
       "HARD": 44,
       "MEDIUM": 24,
-      "SOFT": 16
+      "SOFT": 15,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Monaco": {
       "HARD": 44,
-      "MEDIUM": 32,
-      "SOFT": 21
+      "INTERMEDIATE": 28,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "WET": 23
     },
     "Montreal": {
       "HARD": 44,
-      "MEDIUM": 29,
-      "SOFT": 19
+      "INTERMEDIATE": 32,
+      "MEDIUM": 34,
+      "SOFT": 19,
+      "WET": 10
     },
     "Monza": {
       "HARD": 39,
       "MEDIUM": 19,
-      "SOFT": 24
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Shanghai": {
       "HARD": 44,
       "MEDIUM": 23,
-      "SOFT": 15
+      "SOFT": 15,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Silverstone": {
-      "HARD": 36,
-      "MEDIUM": 21,
-      "SOFT": 24
+      "HARD": 44,
+      "INTERMEDIATE": 32,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "WET": 36
     },
     "Singapore": {
       "HARD": 44,
-      "MEDIUM": 26,
-      "SOFT": 17
+      "MEDIUM": 25,
+      "SOFT": 17,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Spa": {
       "HARD": 36,
-      "MEDIUM": 18,
-      "SOFT": 11
+      "MEDIUM": 19,
+      "SOFT": 11,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Spielberg": {
       "HARD": 44,
       "MEDIUM": 30,
-      "SOFT": 20
+      "SOFT": 19,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Suzuka": {
       "HARD": 43,
       "MEDIUM": 23,
-      "SOFT": 14
+      "SOFT": 14,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Yas Marina": {
       "HARD": 44,
-      "MEDIUM": 25,
-      "SOFT": 16
+      "MEDIUM": 24,
+      "SOFT": 15,
+      "INTERMEDIATE": 32,
+      "WET": 36
     },
     "Zandvoort": {
       "HARD": 44,
-      "MEDIUM": 31,
-      "SOFT": 20
+      "INTERMEDIATE": 12,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "WET": 36
     }
   }
 }

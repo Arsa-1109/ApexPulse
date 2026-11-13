@@ -39,6 +39,7 @@ API_ROOT = Path(__file__).resolve().parents[1]
 GEOJSON_PATH = API_ROOT / "data" / "f1-circuits.geojson"
 JOLPICA_DIR = API_ROOT / "data" / "jolpica"
 CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
+REAL_STINTS_PATH = API_ROOT / "data" / "real_stints_cache.json"
 
 CIRCUIT_SPECS: Dict[str, Dict[str, Any]] = {
     "Monza": {"circuit_id": "monza", "geo_id": "it-1922", "circuit_idx": 0, "total_laps": 53, "length_m": 5793, "base_lap_s": 81.45, "pit_loss_s": 24.2, "track_temp_c": 38.5, "deg_multiplier": 0.92, "rot_deg": 90.0},
@@ -100,11 +101,18 @@ DRIVER_PROFILES: Dict[str, Dict[str, Any]] = {
     "HIR": {"name": "Ryo Hirakawa", "team": "Haas F1 Team", "pace_offset_s": 0.56, "consistency": 0.18, "top_speed_delta": 1.1, "low_speed_grip": 0.7, "med_speed_balance": 0.8, "high_speed_df": 0.6, "corner_bonus": 0.4, "braking_late_m": -0.5},
 }
 
-COMPOUND_MAP = {"SOFT": 0, "MEDIUM": 1, "HARD": 2}
+COMPOUND_MAP = {
+    "SOFT": 0,
+    "MEDIUM": 1,
+    "HARD": 2,
+    "INTERMEDIATE": 3,
+    "WET": 4,
+}
 
 _GEO_BY_ID: Dict[str, Any] = {}
 _GEOMETRY_1M_CACHE: Dict[str, Tuple[np.ndarray, np.ndarray, List[Tuple[int, float]]]] = {}
 _JOLPICA_ARCHIVES: Dict[int, Dict[str, Any]] = {}
+_REAL_STINTS_CACHE: Optional[Dict[str, Any]] = None
 
 
 def _get_geojson_by_id() -> Dict[str, Any]:
@@ -125,6 +133,19 @@ def load_jolpica_archive(year: int) -> Optional[Dict[str, Any]]:
         _JOLPICA_ARCHIVES[year] = data
         return data
     return None
+
+
+def load_real_stints_cache() -> Dict[str, Any]:
+    global _REAL_STINTS_CACHE
+    if _REAL_STINTS_CACHE is None:
+        if REAL_STINTS_PATH.exists():
+            try:
+                _REAL_STINTS_CACHE = json.loads(REAL_STINTS_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                _REAL_STINTS_CACHE = {}
+        else:
+            _REAL_STINTS_CACHE = {}
+    return _REAL_STINTS_CACHE
 
 
 def load_circuit_1m_geometry(grand_prix: str) -> Tuple[np.ndarray, np.ndarray, List[Tuple[int, float]]]:
@@ -364,6 +385,16 @@ def compute_nonlinear_tyre_wear(
         base_offset = 0.42
         linear_term = 0.034 * tyre_life
         cliff_term = 0.0024 * max(0, tyre_life - 21) ** 1.75
+    elif compound == "INTERMEDIATE":
+        # Damp-track groove compound: faster warm-up, higher thermal wear as track dries (~L24 cliff)
+        base_offset = 1.65
+        linear_term = 0.048 * tyre_life
+        cliff_term = 0.0032 * max(0, tyre_life - 24) ** 1.75
+    elif compound == "WET":
+        # Full-wet high-displacement tread: heavier standing-water pace offset, gradual wear (~L28 cliff)
+        base_offset = 3.10
+        linear_term = 0.032 * tyre_life
+        cliff_term = 0.0020 * max(0, tyre_life - 28) ** 1.65
     else:  # HARD
         base_offset = 0.78
         linear_term = 0.021 * tyre_life
@@ -373,9 +404,73 @@ def compute_nonlinear_tyre_wear(
     return float(base_offset + scale * (linear_term + cliff_term) + track_rubber_bonus)
 
 
+def _canonical_compound(raw_compound: str) -> str:
+    comp = str(raw_compound or "").upper().strip()
+    if comp in COMPOUND_MAP:
+        return comp
+    if comp in ("INTER", "INTERS", "I"):
+        return "INTERMEDIATE"
+    if comp in ("FULL WET", "WETS", "W"):
+        return "WET"
+    if comp == "S":
+        return "SOFT"
+    if comp == "M":
+        return "MEDIUM"
+    return "HARD"
+
+
+def _normalize_cached_stints(
+    raw_stints: List[Dict[str, Any]], total_laps: int
+) -> Optional[List[Tuple[str, int, int]]]:
+    if not raw_stints or total_laps < 1:
+        return None
+    ordered = sorted(
+        raw_stints,
+        key=lambda s: (int(s.get("stint_number", 0)), int(s.get("start_lap", 1))),
+    )
+    cleaned: List[Tuple[str, int, int]] = []
+    current_lap = 1
+    for item in ordered:
+        if current_lap > total_laps:
+            break
+        raw_start = int(item.get("start_lap", current_lap))
+        raw_end = int(item.get("end_lap", total_laps))
+        if raw_end < raw_start or raw_start > total_laps:
+            continue
+        start_l = current_lap if cleaned else 1
+        end_l = min(total_laps, max(start_l, raw_end))
+        comp = _canonical_compound(str(item.get("compound", "HARD")))
+        cleaned.append((comp, start_l, end_l))
+        current_lap = end_l + 1
+
+    if not cleaned:
+        return None
+    last_comp, last_start, _ = cleaned[-1]
+    cleaned[-1] = (last_comp, last_start, total_laps)
+    return cleaned
+
+
 def _driver_strategy_for_session(
-    grand_prix: str, driver: str, total_laps: int, rng: np.random.Generator
+    grand_prix: str,
+    driver: str,
+    total_laps: int,
+    rng: np.random.Generator,
+    year: Optional[int] = None,
 ) -> List[Tuple[str, int, int]]:
+    if year is not None:
+        cache = load_real_stints_cache()
+        session_key = f"{int(year)}_{grand_prix}_R"
+        drv_stints = (
+            cache.get("sessions", {})
+            .get(session_key, {})
+            .get("drivers", {})
+            .get(driver.upper())
+        )
+        if drv_stints:
+            normalized = _normalize_cached_stints(drv_stints, total_laps)
+            if normalized:
+                return normalized
+
     if grand_prix == "Monza":
         if driver in ("LEC", "SAI", "ALB"):
             pit1 = 15 if driver == "LEC" else 18
@@ -564,7 +659,7 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                 finish_pos = int(res_entry.get("position", d_idx + 1))
                 grid_pos = int(res_entry.get("grid", finish_pos) or finish_pos)
 
-                stints = _driver_strategy_for_session(gp_name, driver, total_laps, rng)
+                stints = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
                 pit_in_laps = {s[2] for s in stints[:-1]}
                 pit_out_laps = {s[1] for s in stints[1:]}
 
@@ -771,14 +866,22 @@ def generate_spatial_telemetry_cache() -> pd.DataFrame:
     Pre-compute 1.0m distance-resampled telemetry traces for Hero Circuits
     across 2024 and 2026 using authentic surveyed FIA GeoJSON coordinates.
     """
-    hero_circuits = ["Mexico City", "Monza", "Bahrain", "Silverstone", "Melbourne", "Spa", "Monaco", "Suzuka"]
+    hero_circuits = [
+        "Interlagos",
+        "Mexico City",
+        "Monza",
+        "Bahrain",
+        "Silverstone",
+        "Melbourne",
+        "Spa",
+        "Monaco",
+        "Suzuka",
+    ]
     core_drivers = ["ANT", "VER", "NOR", "LEC", "PIA", "HAM", "RUS", "SAI"]
     records: List[pd.DataFrame] = []
 
     for yr in (2024, 2026):
         for gp in hero_circuits:
-            if yr == 2026 and gp == "Interlagos":
-                continue
             for drv in core_drivers:
                 records.append(synthesize_driver_lap_telemetry(yr, gp, drv))
 

@@ -811,7 +811,7 @@
   },
   "2026": {
     "year": 2026,
-    "round": 19,
+    "round": 20,
     "source": "jolpica_live",
     "drivers": [
       {
@@ -820,35 +820,35 @@
         "name": "Andrea Kimi Antonelli",
         "nationality": "Italian",
         "team": "Mercedes",
-        "points": 365.0,
+        "points": 390.0,
         "wins": 9
       },
       {
         "position": 2,
-        "code": "RUS",
-        "name": "George Russell",
-        "nationality": "British",
-        "team": "Mercedes",
-        "points": 242.0,
-        "wins": 3
-      },
-      {
-        "position": 3,
-        "code": "HAM",
-        "name": "Lewis Hamilton",
-        "nationality": "British",
-        "team": "Ferrari",
-        "points": 241.0,
-        "wins": 1
-      },
-      {
-        "position": 4,
         "code": "VER",
         "name": "Max Verstappen",
         "nationality": "Dutch",
         "team": "Red Bull",
-        "points": 236.0,
-        "wins": 2
+        "points": 279.0,
+        "wins": 3
+      },
+      {
+        "position": 3,
+        "code": "RUS",
+        "name": "George Russell",
+        "nationality": "British",
+        "team": "Mercedes",
+        "points": 262.0,
+        "wins": 3
+      },
+      {
+        "position": 4,
+        "code": "HAM",
+        "name": "Lewis Hamilton",
+        "nationality": "British",
+        "team": "Ferrari",
+        "points": 261.0,
+        "wins": 1
       },
       {
         "position": 5,
@@ -856,7 +856,7 @@
         "name": "Charles Leclerc",
         "nationality": "Monegasque",
         "team": "Ferrari",
-        "points": 233.0,
+        "points": 249.0,
         "wins": 1
       },
       {
@@ -865,8 +865,8 @@
         "name": "Lando Norris",
         "nationality": "British",
         "team": "McLaren",
-        "points": 211.0,
-        "wins": 2
+        "points": 246.0,
+        "wins": 3
       },
       {
         "position": 7,
@@ -874,7 +874,7 @@
         "name": "Oscar Piastri",
         "nationality": "Australian",
         "team": "McLaren",
-        "points": 144.0,
+        "points": 152.0,
         "wins": 0
       },
       {
@@ -883,7 +883,7 @@
         "name": "Isack Hadjar",
         "nationality": "French",
         "team": "Red Bull",
-        "points": 105.0,
+        "points": 122.0,
         "wins": 0
       },
       {
@@ -892,7 +892,7 @@
         "name": "Liam Lawson",
         "nationality": "New Zealander",
         "team": "RB F1 Team",
-        "points": 77.0,
+        "points": 89.0,
         "wins": 0
       },
       {
@@ -933,20 +933,20 @@
       },
       {
         "position": 14,
-        "code": "HUL",
-        "name": "Nico H\u00fclkenberg",
-        "nationality": "German",
-        "team": "Audi",
-        "points": 13.0,
-        "wins": 0
-      },
-      {
-        "position": 15,
         "code": "BOR",
         "name": "Gabriel Bortoleto",
         "nationality": "Brazilian",
         "team": "Audi",
-        "points": 10.0,
+        "points": 14.0,
+        "wins": 0
+      },
+      {
+        "position": 15,
+        "code": "HUL",
+        "name": "Nico H\u00fclkenberg",
+        "nationality": "German",
+        "team": "Audi",
+        "points": 14.0,
         "wins": 0
       },
       {
@@ -996,6 +996,15 @@
       },
       {
         "position": 21,
+        "code": "HIR",
+        "name": "Ryo Hirakawa",
+        "nationality": "Japanese",
+        "team": "Haas F1 Team",
+        "points": 1.0,
+        "wins": 0
+      },
+      {
+        "position": 22,
         "code": "STR",
         "name": "Lance Stroll",
         "nationality": "Canadian",
@@ -1004,7 +1013,7 @@
         "wins": 0
       },
       {
-        "position": 22,
+        "position": 23,
         "code": "BOT",
         "name": "Valtteri Bottas",
         "nationality": "Finnish",
@@ -1013,7 +1022,7 @@
         "wins": 0
       },
       {
-        "position": 23,
+        "position": 24,
         "code": "PER",
         "name": "Sergio P\u00e9rez",
         "nationality": "Mexican",
@@ -1022,10 +1031,10 @@
         "wins": 0
       },
       {
-        "position": 24,
-        "code": "HIR",
-        "name": "Ryo Hirakawa",
-        "nationality": "Japanese",
+        "position": 25,
+        "code": "CAM",
+        "name": "Rafael Camara",
+        "nationality": "Brazilian",
         "team": "Haas F1 Team",
         "points": 0.0,
         "wins": 0
@@ -1035,31 +1044,31 @@
       {
         "position": 1,
         "name": "Mercedes",
-        "points": 607.0,
+        "points": 652.0,
         "wins": 12
       },
       {
         "position": 2,
         "name": "Ferrari",
-        "points": 474.0,
+        "points": 510.0,
         "wins": 2
       },
       {
         "position": 3,
         "name": "Red Bull",
-        "points": 355.0,
-        "wins": 2
+        "points": 415.0,
+        "wins": 3
       },
       {
         "position": 4,
         "name": "McLaren",
-        "points": 355.0,
-        "wins": 2
+        "points": 398.0,
+        "wins": 3
       },
       {
         "position": 5,
         "name": "RB F1 Team",
-        "points": 102.0,
+        "points": 114.0,
         "wins": 0
       },
       {
@@ -1071,13 +1080,13 @@
       {
         "position": 7,
         "name": "Haas F1 Team",
-        "points": 30.0,
+        "points": 31.0,
         "wins": 0
       },
       {
         "position": 8,
         "name": "Audi",
-        "points": 23.0,
+        "points": 28.0,
         "wins": 0
       },
       {
