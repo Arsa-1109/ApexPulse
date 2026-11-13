@@ -257,11 +257,12 @@ def test_analytics_stints_filtering():
     res_cat = client.get("/api/v1/analytics/catalog")
     assert res_cat.status_code == 200
     cat = res_cat.json()
-    assert cat["latest_race"]["grand_prix"] == "Mexico City"
+    assert cat["latest_race"]["grand_prix"] == "Interlagos"
     assert "2026" in cat["seasons"]
     races_2026 = {r["grand_prix"]: r for r in cat["seasons"]["2026"]["races"]}
     assert "TSU" not in [d["code"] for d in races_2026["Monza"]["drivers"]]
-    assert races_2026["Interlagos"]["completed"] is False
+    assert races_2026["Interlagos"]["completed"] is True
+    assert races_2026["Las Vegas"]["completed"] is False
 
 
 def test_telemetry_bookmark_crud_lifecycle():
@@ -473,3 +474,131 @@ def test_analytics_race_trace_and_sector_matrix():
     assert any(d.get("is_purple_s1") for d in drivers)
     assert any(d.get("is_purple_s2") for d in drivers)
     assert any(d.get("is_purple_s3") for d in drivers)
+
+
+def test_counterfactual_identical_strategy_zero_delta():
+    """Verify exact zero-delta baseline parity and bounded P10-P90 fan when counterfactual matches actual."""
+    stints = [
+        {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 24, "initial_tyre_age": 0},
+        {"stint_number": 2, "compound": "HARD", "start_lap": 25, "end_lap": 71, "initial_tyre_age": 0},
+    ]
+    payload = {
+        "year": 2026,
+        "grand_prix": "Mexico City",
+        "driver": "VER",
+        "actual_stints": stints,
+        "counterfactual_stints": stints,
+        "caution_windows": [],
+    }
+    res = client.post("/api/v1/strategy/simulate", json=payload)
+    assert res.status_code == 200
+    body = res.json()
+
+    assert body["net_delta_s"] == 0.0
+    assert body["p50_delta_s"] == 0.0
+    assert body["traffic_penalty_s"] == 0.0
+    assert body["dirty_air_laps"] == 0
+    assert body["traffic_laps"] == []
+    assert body["projected_finish_position"] == body["actual_finish_position"]
+    assert len(body["pit_rejoins"]) == 1
+    assert all(lap["cumulative_delta_p50_s"] == 0.0 for lap in body["laps_trace"])
+
+    # Realistic root-N P10-P90 uncertainty fan (must not blow up linearly to +/-17s)
+    assert -6.0 <= body["p10_delta_s"] < 0.0 < body["p90_delta_s"] <= 6.0
+    last_lap = body["laps_trace"][-1]
+    assert last_lap["cumulative_delta_p10_s"] < 0.0 < last_lap["cumulative_delta_p90_s"]
+    assert (last_lap["cumulative_delta_p90_s"] - last_lap["cumulative_delta_p10_s"]) < 12.0
+
+
+def test_2026_interlagos_catalog_and_simulation():
+    """Verify 2026 Sao Paulo GP (Interlagos) is completed in catalog with distinct stints and simulates cleanly."""
+    res_cat = client.get("/api/v1/analytics/catalog")
+    assert res_cat.status_code == 200
+    cat = res_cat.json()
+    assert cat["latest_race"]["grand_prix"] == "Interlagos"
+    assert cat["latest_race"]["round"] == 20
+
+    races_2026 = {r["grand_prix"]: r for r in cat["seasons"]["2026"]["races"]}
+    interlagos = races_2026["Interlagos"]
+    assert interlagos["completed"] is True
+
+    drivers_by_code = {d["code"]: d for d in interlagos["drivers"]}
+    ver_stints = drivers_by_code["VER"]["actual_stints"]
+    lec_stints = drivers_by_code["LEC"]["actual_stints"]
+    assert len(ver_stints) >= 2
+    assert ver_stints[0]["compound"] == "INTERMEDIATE"
+    assert ver_stints != lec_stints
+
+    # Implicit catalog lookup (actual_stints=[]) matching VER's real stints yields exact 0.00s delta
+    parity_payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "VER",
+        "actual_stints": [],
+        "counterfactual_stints": ver_stints,
+        "caution_windows": [],
+    }
+    res_parity = client.post("/api/v1/strategy/simulate", json=parity_payload)
+    assert res_parity.status_code == 200
+    parity_body = res_parity.json()
+    assert parity_body["total_laps"] == 71
+    assert parity_body["net_delta_s"] == 0.0
+    assert parity_body["traffic_penalty_s"] == 0.0
+    assert parity_body["dirty_air_laps"] == 0
+    assert parity_body["counterfactual_stint_summary"][0]["compound"] == "INTERMEDIATE"
+    assert all(lap["cumulative_delta_p50_s"] == 0.0 for lap in parity_body["laps_trace"])
+
+    # Alternative 1-stop strategy on 2026 Interlagos
+    alt_payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "VER",
+        "actual_stints": [],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 26},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 27, "end_lap": 71},
+        ],
+    }
+    res_alt = client.post("/api/v1/strategy/simulate", json=alt_payload)
+    assert res_alt.status_code == 200
+    alt_body = res_alt.json()
+    assert len(alt_body["laps_trace"]) == 71
+    assert alt_body["p10_delta_s"] < alt_body["p50_delta_s"] < alt_body["p90_delta_s"]
+
+
+def test_wet_and_intermediate_strategy_simulation_and_analytics():
+    """Verify full 5-compound support (INTERMEDIATE & WET) across counterfactual sim and analytics."""
+    wet_payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "VER",
+        "actual_stints": [],
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "INTERMEDIATE", "start_lap": 1, "end_lap": 20},
+            {"stint_number": 2, "compound": "SOFT", "start_lap": 21, "end_lap": 48},
+            {"stint_number": 3, "compound": "WET", "start_lap": 49, "end_lap": 71},
+        ],
+    }
+    res_sim = client.post("/api/v1/strategy/simulate", json=wet_payload)
+    assert res_sim.status_code == 200
+    sim_body = res_sim.json()
+    assert len(sim_body["laps_trace"]) == 71
+    assert [s["compound"] for s in sim_body["counterfactual_stint_summary"]] == [
+        "INTERMEDIATE",
+        "SOFT",
+        "WET",
+    ]
+    assert sim_body["p10_delta_s"] < sim_body["p50_delta_s"] < sim_body["p90_delta_s"]
+
+    res_stints = client.get("/api/v1/analytics/stints?year=2026&grand_prix=Interlagos")
+    assert res_stints.status_code == 200
+    stints_body = res_stints.json()
+    assert "INTERMEDIATE" in stints_body["degradation_curves"]
+
+    res_inter_only = client.get(
+        "/api/v1/analytics/stints?year=2026&grand_prix=Interlagos&compound=INTERMEDIATE"
+    )
+    assert res_inter_only.status_code == 200
+    inter_body = res_inter_only.json()
+    assert inter_body["kpis"]["lap_count"] > 0
+    assert all(row["compound"] == "INTERMEDIATE" for row in inter_body["stints"])

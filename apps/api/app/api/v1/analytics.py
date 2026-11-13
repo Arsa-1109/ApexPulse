@@ -97,7 +97,9 @@ def get_filtered_stints(
     grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
     driver: Optional[str] = Query(default=None, description="3-letter driver code (e.g. PIA, LEC)"),
     team: Optional[str] = Query(default=None, description="Constructor/team name (e.g. Ferrari, McLaren)"),
-    compound: Optional[str] = Query(default=None, description="Tyre compound (SOFT, MEDIUM, HARD)"),
+    compound: Optional[str] = Query(
+        default=None, description="Tyre compound (SOFT, MEDIUM, HARD, INTERMEDIATE, WET)"
+    ),
     stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
     stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
 ) -> StintsResponse:

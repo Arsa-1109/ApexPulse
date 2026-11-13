@@ -39,24 +39,40 @@ LAPS_PATH = API_ROOT / "data" / "laps.parquet"
 CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
 
 _MODEL_BUNDLE: Optional[Dict[str, Any]] = None
+_MODEL_MTIME: Optional[float] = None
 _LAPS_DF: Optional[pd.DataFrame] = None
+_LAPS_MTIME: Optional[float] = None
 _BACKTEST_METRICS: Optional[Dict[str, Any]] = None
+_METRICS_MTIME: Optional[float] = None
 _CATALOG_DATA: Optional[Dict[str, Any]] = None
+_CATALOG_MTIME: Optional[float] = None
 
 
 def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
-    global _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS, _CATALOG_DATA
+    global _MODEL_BUNDLE, _MODEL_MTIME, _LAPS_DF, _LAPS_MTIME, _BACKTEST_METRICS, _METRICS_MTIME, _CATALOG_DATA, _CATALOG_MTIME
     if not MODEL_PATH.exists() or not METRICS_PATH.exists() or not LAPS_PATH.exists():
         run_training_and_backtest()
 
-    if _MODEL_BUNDLE is None:
+    model_mtime = MODEL_PATH.stat().st_mtime
+    if _MODEL_BUNDLE is None or _MODEL_MTIME != model_mtime:
         _MODEL_BUNDLE = joblib.load(MODEL_PATH)
-    if _LAPS_DF is None:
+        _MODEL_MTIME = model_mtime
+
+    laps_mtime = LAPS_PATH.stat().st_mtime
+    if _LAPS_DF is None or _LAPS_MTIME != laps_mtime:
         _LAPS_DF = pd.read_parquet(LAPS_PATH)
-    if _BACKTEST_METRICS is None:
+        _LAPS_MTIME = laps_mtime
+
+    metrics_mtime = METRICS_PATH.stat().st_mtime
+    if _BACKTEST_METRICS is None or _METRICS_MTIME != metrics_mtime:
         _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-    if _CATALOG_DATA is None and CATALOG_PATH.exists():
-        _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        _METRICS_MTIME = metrics_mtime
+
+    if CATALOG_PATH.exists():
+        catalog_mtime = CATALOG_PATH.stat().st_mtime
+        if _CATALOG_DATA is None or _CATALOG_MTIME != catalog_mtime:
+            _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            _CATALOG_MTIME = catalog_mtime
 
     return _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS
 
@@ -67,9 +83,12 @@ def get_backtest_metrics() -> Dict[str, Any]:
 
 
 def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: int) -> List[Dict[str, Any]]:
-    global _CATALOG_DATA
-    if _CATALOG_DATA is None and CATALOG_PATH.exists():
-        _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+    global _CATALOG_DATA, _CATALOG_MTIME
+    if CATALOG_PATH.exists():
+        catalog_mtime = CATALOG_PATH.stat().st_mtime
+        if _CATALOG_DATA is None or _CATALOG_MTIME != catalog_mtime:
+            _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            _CATALOG_MTIME = catalog_mtime
     if _CATALOG_DATA:
         season = _CATALOG_DATA.get("seasons", {}).get(str(year), {})
         for race in season.get("races", []):
@@ -86,6 +105,30 @@ def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: i
     ]
 
 
+DEFAULT_COMPOUND_SUPPORT: Dict[str, int] = {
+    "SOFT": 24,
+    "MEDIUM": 34,
+    "HARD": 44,
+    "INTERMEDIATE": 32,
+    "WET": 36,
+}
+
+
+def _canonical_compound(raw_compound: Any) -> str:
+    comp = str(raw_compound or "HARD").upper().strip()
+    if comp in COMPOUND_MAP:
+        return comp
+    if comp in ("INTER", "INTERS", "I"):
+        return "INTERMEDIATE"
+    if comp in ("FULL WET", "WETS", "W"):
+        return "WET"
+    if comp == "S":
+        return "SOFT"
+    if comp == "M":
+        return "MEDIUM"
+    return "HARD"
+
+
 def _normalize_stints(
     stints: List[Dict[str, Any]], total_laps: int
 ) -> List[Dict[str, Any]]:
@@ -93,7 +136,7 @@ def _normalize_stints(
     Normalize stint dictionaries whether passed as:
     - [{'stint_number': 1, 'compound': 'MEDIUM', 'start_lap': 1, 'end_lap': 16}, ...]
     - or [{'compound': 'MEDIUM', 'laps': 16}, ...]
-    Supports 1-Stop (2 stints), 2-Stop (3 stints), and 3-Stop (4 stints).
+    Supports 1-Stop (2 stints), 2-Stop (3 stints), and 3-Stop (4 stints) across all 5 compounds.
     """
     if not stints:
         pit_lap = max(2, int(total_laps * 0.32))
@@ -105,9 +148,7 @@ def _normalize_stints(
     normalized: List[Dict[str, Any]] = []
     current_lap = 1
     for idx, s in enumerate(stints, start=1):
-        comp = str(s.get("compound", "HARD")).upper()
-        if comp not in COMPOUND_MAP:
-            comp = "HARD"
+        comp = _canonical_compound(s.get("compound", "HARD"))
         if "start_lap" in s and "end_lap" in s:
             start_l = max(current_lap, int(s["start_lap"]))
             end_l = max(start_l, min(total_laps, int(s["end_lap"])))
@@ -130,6 +171,28 @@ def _normalize_stints(
     return normalized
 
 
+def _is_exact_baseline_strategy(
+    actual_norm: List[Dict[str, Any]],
+    cf_norm: List[Dict[str, Any]],
+    caution_windows: Optional[List[Dict[str, Any]]],
+) -> bool:
+    """Return True when counterfactual stints match actual stints with zero tyre age and no cautions."""
+    if caution_windows:
+        return False
+    if len(actual_norm) != len(cf_norm):
+        return False
+    for act_s, cf_s in zip(actual_norm, cf_norm):
+        if (
+            act_s["compound"] != cf_s["compound"]
+            or act_s["start_lap"] != cf_s["start_lap"]
+            or act_s["end_lap"] != cf_s["end_lap"]
+            or int(act_s.get("initial_tyre_age", 0)) != 0
+            or int(cf_s.get("initial_tyre_age", 0)) != 0
+        ):
+            return False
+    return True
+
+
 def _rollout_stints(
     bundle: Dict[str, Any],
     laps_df: pd.DataFrame,
@@ -139,6 +202,7 @@ def _rollout_stints(
     stints: List[Dict[str, Any]],
     check_traffic: bool = True,
     caution_windows: Optional[List[Dict[str, Any]]] = None,
+    baseline_traces: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     spec = CIRCUIT_SPECS.get(grand_prix, CIRCUIT_SPECS["Monza"])
     total_laps = int(spec["total_laps"])
@@ -151,7 +215,7 @@ def _rollout_stints(
     driver_offset = float(driver_prof["pace_offset_s"])
 
     support_map = bundle.get("support_horizon", {}).get(
-        grand_prix, {"SOFT": 24, "MEDIUM": 34, "HARD": 44}
+        grand_prix, DEFAULT_COMPOUND_SUPPORT
     )
 
     sc_laps: set[int] = set()
@@ -178,7 +242,7 @@ def _rollout_stints(
         stint_no = stint["stint_number"]
         comp = stint["compound"]
         comp_id = COMPOUND_MAP[comp]
-        max_hist_life = int(support_map.get(comp, 35))
+        max_hist_life = int(support_map.get(comp, DEFAULT_COMPOUND_SUPPORT.get(comp, 35)))
         initial_age = int(stint.get("initial_tyre_age", 0))
 
         for lap in range(stint["start_lap"], stint["end_lap"] + 1):
@@ -237,6 +301,10 @@ def _rollout_stints(
     cum_p50 = 0.0
     cum_p10 = 0.0
     cum_p90 = 0.0
+    cum_var_lo = 0.0
+    cum_var_hi = 0.0
+    cum_ood_spread = 0.0
+    has_diverged = baseline_traces is None
     traffic_laps: List[int] = []
     traffic_penalty_total = 0.0
     lap_traces: List[Dict[str, Any]] = []
@@ -279,9 +347,23 @@ def _rollout_stints(
         )
 
         provisional_cum = cum_p50 + p50_lap
+        if not has_diverged and baseline_traces is not None and idx < len(baseline_traces):
+            act_lap = baseline_traces[idx]
+            if (
+                r["compound"] != act_lap["compound"]
+                or r["tyre_life"] != act_lap["tyre_life"]
+                or r["stint_number"] != act_lap["stint_number"]
+                or bool(r["is_pit_in"]) != bool(act_lap["is_pit_in"])
+                or bool(r["is_pit_out"]) != bool(act_lap["is_pit_out"])
+                or lap in sc_laps
+                or lap in vsc_laps
+                or abs(provisional_cum - float(act_lap["cum_p50_s"])) >= 0.005
+            ):
+                has_diverged = True
+
         in_traffic = False
         rival_ahead_code: Optional[str] = None
-        if check_traffic and lap > 2 and not r["is_pit_in"]:
+        if check_traffic and has_diverged and lap > 2 and not r["is_pit_in"]:
             rivals = rival_rows_by_lap.get(lap, [])
             for r_info in rivals:
                 gap = provisional_cum - float(r_info["cumulative_race_time_s"])
@@ -301,9 +383,21 @@ def _rollout_stints(
         p10_lap = min(p10_lap, p50_lap)
         p90_lap = max(p90_lap, p50_lap)
 
+        lo_res = max(0.05, p50_lap - p10_lap)
+        hi_res = max(0.05, p90_lap - p50_lap)
+        cum_var_lo += lo_res ** 2
+        cum_var_hi += hi_res ** 2
+        if excess_laps > 0:
+            cum_ood_spread += 0.035 * excess_laps
+
+        # Root-N independent lap variance plus bounded stint/OOD uncertainty
+        stint_corr_s = min(0.85, 0.012 * (idx + 1))
+        band_lo = float(np.sqrt(cum_var_lo)) + stint_corr_s + cum_ood_spread
+        band_hi = float(np.sqrt(cum_var_hi)) + stint_corr_s + cum_ood_spread
+
         cum_p50 += p50_lap
-        cum_p10 += p10_lap
-        cum_p90 += p90_lap
+        cum_p10 = cum_p50 - band_lo
+        cum_p90 = cum_p50 + band_hi
 
         lap_traces.append(
             {
@@ -499,6 +593,10 @@ def simulate_counterfactual(
         else _lookup_actual_stints(year, gp_clean, driver, total_laps)
     )
 
+    actual_norm = _normalize_stints(effective_actual_stints, total_laps)
+    cf_norm = _normalize_stints(counterfactual_stints, total_laps)
+    is_baseline_parity = _is_exact_baseline_strategy(actual_norm, cf_norm, caution_windows)
+
     actual_rollout = _rollout_stints(
         bundle=bundle,
         laps_df=laps_df,
@@ -515,8 +613,9 @@ def simulate_counterfactual(
         grand_prix=gp_clean,
         driver=driver,
         stints=counterfactual_stints,
-        check_traffic=True,
+        check_traffic=not is_baseline_parity,
         caution_windows=caution_windows,
+        baseline_traces=actual_rollout["lap_traces"],
     )
 
     actual_total = actual_rollout["total_p50_s"]

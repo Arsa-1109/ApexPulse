@@ -241,8 +241,14 @@ def run_training_and_backtest() -> Dict[str, Any]:
         support_horizon.setdefault(str(gp_name), {})[str(comp)] = int(
             grp["tyre_life"].max()
         )
-    # Canonical F1 support caps for SOFT / MEDIUM / HARD so extreme stint tests trigger OOD reliably
-    default_compound_caps = {"SOFT": 24, "MEDIUM": 34, "HARD": 44}
+    # Canonical F1 support caps across all 5 Pirelli compounds so extreme stint tests trigger OOD reliably
+    default_compound_caps = {
+        "SOFT": 24,
+        "MEDIUM": 34,
+        "HARD": 44,
+        "INTERMEDIATE": 32,
+        "WET": 36,
+    }
     for gp_name in CIRCUIT_SPECS.keys():
         gp_sup = support_horizon.setdefault(gp_name, {})
         for comp, cap in default_compound_caps.items():
