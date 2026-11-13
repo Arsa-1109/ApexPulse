@@ -1,9 +1,9 @@
 import React from "react";
-import { COMPOUNDS, Compound3 } from "@/lib/racing";
+import { COMPOUNDS, CompoundType, normalizeCompound } from "@/lib/racing";
 import { TyreRing } from "@/components/visual/TyreRing";
 
 export interface TimelineStint {
-  compound: Compound3 | string;
+  compound: CompoundType | string;
   start: number;
   end: number;
   initialAge?: number;
@@ -13,6 +13,10 @@ export interface CautionWindowOverlay {
   caution_type: "VSC" | "SC";
   start_lap: number;
   end_lap: number;
+}
+
+function getCompoundMeta(compound: string) {
+  return COMPOUNDS[normalizeCompound(compound)];
 }
 
 /** Pirelli-style stint bar: Lap 1 ─── [PIT] ─── Lap N with optional caution overlay. */
@@ -29,65 +33,81 @@ export function TyreTimeline({
   tone?: "neutral" | "plan";
   cautionWindow?: CautionWindowOverlay | null;
 }) {
+  const safeTotalLaps = Math.max(1, totalLaps);
   const summary = stints
-    .map((s) => `${COMPOUNDS[s.compound as Compound3]?.label ?? s.compound} laps ${s.start} to ${s.end}`)
+    .map((s) => `${getCompoundMeta(s.compound).label} laps ${s.start} to ${s.end}`)
     .join(", then ");
 
   return (
     <figure className="flex flex-col gap-1.5" aria-label={`${label}: ${summary}`}>
-      <figcaption className="flex items-center justify-between text-xs">
+      <figcaption className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className={`font-semibold ${tone === "plan" ? "text-ink" : "text-ink-2"}`}>{label}</span>
-        <span className="font-mono tabular-nums text-muted">
+        <span className="font-mono tabular-nums text-muted whitespace-nowrap">
           Lap 1 — Lap {totalLaps}
         </span>
       </figcaption>
-      <div className="relative">
-        <div className="flex h-12 overflow-hidden rounded-2xl border border-hairline-strong bg-well">
+      <div className="relative pt-3.5">
+        <div className="relative flex h-12 overflow-hidden rounded-2xl border border-hairline-strong bg-well/80 shadow-inner">
           {stints.map((s, i) => {
-            const laps = s.end - s.start + 1;
-            const meta = COMPOUNDS[s.compound as Compound3] ?? COMPOUNDS.HARD;
+            const laps = Math.max(1, s.end - s.start + 1);
+            const meta = getCompoundMeta(s.compound);
             return (
               <div
-                key={`${s.start}-${s.end}`}
-                className={`relative flex min-w-0 items-center gap-2 px-2 ${
+                key={`${i}-${s.start}-${s.end}`}
+                className={`relative flex min-w-0 items-center gap-2 px-2.5 ${
                   i > 0 ? "border-l-2 border-canvas" : ""
                 }`}
                 style={{
-                  width: `${(laps / totalLaps) * 100}%`,
-                  backgroundColor: `color-mix(in srgb, ${meta.color} 22%, transparent)`,
-                  boxShadow: `inset 0 -4px 0 ${meta.color}`,
+                  width: `${(laps / safeTotalLaps) * 100}%`,
+                  backgroundImage: `linear-gradient(180deg, color-mix(in srgb, ${meta.color} 24%, rgb(var(--c-surface))) 0%, color-mix(in srgb, ${meta.color} 10%, rgb(var(--c-well))) 100%)`,
+                  boxShadow: `inset 0 -3px 0 ${meta.color}, inset 0 1px 0 rgb(var(--c-line) / 0.12)`,
                 }}
               >
-                <TyreRing compound={s.compound} size={26} />
-                <span className="hidden min-w-0 truncate font-mono text-[11px] font-semibold tabular-nums text-ink sm:inline">
-                  {meta.label} · {laps}L{s.initialAge ? ` (+${s.initialAge}L)` : ""}
-                </span>
+                <TyreRing compound={s.compound} size={24} />
+                <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
+                  <span className="truncate font-mono text-[11px] font-semibold tabular-nums text-ink">
+                    {meta.label} · {laps}L
+                  </span>
+                  <span className="hidden shrink-0 rounded-md border border-hairline bg-surface/75 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-2 md:inline">
+                    L{s.start}–{s.end}
+                  </span>
+                  {s.initialAge ? (
+                    <span className="hidden shrink-0 rounded-md bg-warn/20 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-warn lg:inline">
+                      +{s.initialAge}L
+                    </span>
+                  ) : null}
+                </div>
               </div>
             );
           })}
+
+          {cautionWindow && (
+            <div
+              className="pointer-events-none absolute inset-y-0 z-10 flex items-center justify-center border-x-2 border-amber-400 bg-amber-400/25 backdrop-blur-[0.5px]"
+              style={{
+                left: `${Math.max(0, (cautionWindow.start_lap - 1) / safeTotalLaps) * 100}%`,
+                width: `${Math.min(100, ((cautionWindow.end_lap - cautionWindow.start_lap + 1) / safeTotalLaps) * 100)}%`,
+              }}
+            >
+              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-xs whitespace-nowrap">
+                {cautionWindow.caution_type} L{cautionWindow.start_lap}–L{cautionWindow.end_lap}
+              </span>
+            </div>
+          )}
         </div>
-        {cautionWindow && (
-          <div
-            className="pointer-events-none absolute inset-y-0 z-10 flex items-center justify-center border-x-2 border-amber-400 bg-amber-400/25 backdrop-blur-[0.5px]"
-            style={{
-              left: `${Math.max(0, (cautionWindow.start_lap - 1) / totalLaps) * 100}%`,
-              width: `${Math.min(100, ((cautionWindow.end_lap - cautionWindow.start_lap + 1) / totalLaps) * 100)}%`,
-            }}
-          >
-            <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-xs">
-              {cautionWindow.caution_type} L{cautionWindow.start_lap}–L{cautionWindow.end_lap}
+
+        {stints.slice(0, -1).map((s, idx) => {
+          const pct = Math.min(94, Math.max(6, (s.end / safeTotalLaps) * 100));
+          return (
+            <span
+              key={`pit-${idx}-${s.end}`}
+              className="absolute top-0 z-20 -translate-x-1/2 rounded-full border border-hairline-strong bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas shadow-xs whitespace-nowrap"
+              style={{ left: `${pct}%` }}
+            >
+              PIT L{s.end}
             </span>
-          </div>
-        )}
-        {stints.slice(0, -1).map((s) => (
-          <span
-            key={`pit-${s.end}`}
-            className="absolute -top-2 -translate-x-1/2 rounded-full bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas"
-            style={{ left: `${(s.end / totalLaps) * 100}%` }}
-          >
-            PIT L{s.end}
-          </span>
-        ))}
+          );
+        })}
       </div>
     </figure>
   );

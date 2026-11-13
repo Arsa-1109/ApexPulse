@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Layers, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Check, Layers, RefreshCw, RotateCcw } from "lucide-react";
 import {
   apexApi,
   BacktestMetricsResponse,
@@ -11,9 +11,10 @@ import {
   StintConfig,
 } from "@/lib/api";
 import {
+  ALL_COMPOUNDS,
   CIRCUIT_DEFAULTS,
   COMPOUNDS,
-  Compound3,
+  CompoundType,
   DRIVER_LIST,
   GRAND_PRIX_LIST,
   LATEST_RACE,
@@ -21,6 +22,7 @@ import {
   SeasonYear,
   UPCOMING_2026_RACES,
   getTeamColor,
+  normalizeCompound,
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
@@ -38,11 +40,11 @@ function buildMultiStopStints(
   pit1: number,
   pit2: number,
   pit3: number,
-  compounds: [Compound3, Compound3, Compound3, Compound3],
+  compounds: [CompoundType, CompoundType, CompoundType, CompoundType],
   totalLaps: number,
   initialAges: [number, number, number, number] = [0, 0, 0, 0]
 ): StintConfig[] {
-  const p1 = Math.max(4, Math.min(pit1, totalLaps - stopCount * 3));
+  const p1 = Math.max(1, Math.min(pit1, totalLaps - stopCount));
   if (stopCount === 1) {
     return [
       {
@@ -61,7 +63,7 @@ function buildMultiStopStints(
       },
     ];
   }
-  const p2 = Math.max(p1 + 4, Math.min(pit2, totalLaps - (stopCount === 3 ? 6 : 3)));
+  const p2 = Math.max(p1 + 1, Math.min(pit2, totalLaps - (stopCount === 3 ? 2 : 1)));
   if (stopCount === 2) {
     return [
       {
@@ -87,7 +89,7 @@ function buildMultiStopStints(
       },
     ];
   }
-  const p3 = Math.max(p2 + 4, Math.min(pit3, totalLaps - 2));
+  const p3 = Math.max(p2 + 1, Math.min(pit3, totalLaps - 1));
   return [
     {
       stint_number: 1,
@@ -135,12 +137,9 @@ export function CounterfactualSimulator() {
   );
   const [pitLap2, setPitLap2] = useState<number>(46);
   const [pitLap3, setPitLap3] = useState<number>(58);
-  const [compounds, setCompounds] = useState<[Compound3, Compound3, Compound3, Compound3]>([
-    "MEDIUM",
-    "HARD",
-    "SOFT",
-    "SOFT",
-  ]);
+  const [compounds, setCompounds] = useState<
+    [CompoundType, CompoundType, CompoundType, CompoundType]
+  >(["MEDIUM", "HARD", "SOFT", "SOFT"]);
 
   // Initial tyre age per stint (0 = fresh set, >0 = used/scrubbed set e.g. +3L)
   const [stintInitialAges, setStintInitialAges] = useState<[number, number, number, number]>([
@@ -365,7 +364,7 @@ export function CounterfactualSimulator() {
       SEASON_YEARS.map((yr) => ({
         value: String(yr),
         label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/24 Races Run" : "24 Completed Races",
+        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
         badge: yr === 2026 ? "LIVE" : undefined,
       })),
     []
@@ -454,12 +453,49 @@ export function CounterfactualSimulator() {
     }
   };
 
-  const setCompoundAt = (idx: 0 | 1 | 2 | 3, c: Compound3) => {
+  const setCompoundAt = (idx: 0 | 1 | 2 | 3, c: CompoundType) => {
     setCompounds((prev) => {
-      const next: [Compound3, Compound3, Compound3, Compound3] = [...prev];
+      const next: [CompoundType, CompoundType, CompoundType, CompoundType] = [...prev];
       next[idx] = c;
       return next;
     });
+  };
+
+  const isMatchingActual = useMemo(() => {
+    if (cautionMode !== "NONE") return false;
+    if (stintInitialAges.some((a) => a !== 0)) return false;
+    if (counterfactualStints.length !== actualStints.length) return false;
+    return counterfactualStints.every((cf, i) => {
+      const act = actualStints[i];
+      return (
+        act &&
+        cf.compound === normalizeCompound(act.compound) &&
+        cf.start_lap === act.start_lap &&
+        cf.end_lap === act.end_lap
+      );
+    });
+  }, [cautionMode, stintInitialAges, counterfactualStints, actualStints]);
+
+  const handleMatchActualRace = () => {
+    const targetStops = Math.min(3, Math.max(1, actualStints.length - 1)) as StopCount;
+    setStopCount(targetStops);
+    setCompounds([
+      normalizeCompound(actualStints[0]?.compound),
+      normalizeCompound(actualStints[1]?.compound),
+      normalizeCompound(actualStints[2]?.compound ?? "SOFT"),
+      normalizeCompound(actualStints[3]?.compound ?? "SOFT"),
+    ]);
+    if (actualStints[0]?.end_lap) {
+      setPitLap1(actualStints[0].end_lap);
+    }
+    if (targetStops >= 2 && actualStints[1]?.end_lap) {
+      setPitLap2(actualStints[1].end_lap);
+    }
+    if (targetStops === 3 && actualStints[2]?.end_lap) {
+      setPitLap3(actualStints[2].end_lap);
+    }
+    setStintInitialAges([0, 0, 0, 0]);
+    setCautionMode("NONE");
   };
 
   const traces = useMemo(() => sim?.laps_trace ?? [], [sim]);
@@ -468,7 +504,7 @@ export function CounterfactualSimulator() {
   const trafficLaps = sim?.traffic_laps ?? [];
   const pitSummaryLabel = activePitLaps.map((l) => `L${l}`).join(", ");
   const stintCompoundSequence = counterfactualStints
-    .map((s) => COMPOUNDS[s.compound as Compound3]?.letter ?? s.compound[0])
+    .map((s) => COMPOUNDS[normalizeCompound(s.compound)].letter)
     .join(" → ");
 
   const verdict = (() => {
@@ -491,28 +527,52 @@ export function CounterfactualSimulator() {
   // Dual-mode chart geometry (Cumulative Delta vs Lap-by-Lap Pace)
   const chart = useMemo(() => {
     if (traces.length === 0) return null;
-    const toX = (lap: number) => 42 + ((lap - 1) / Math.max(1, totalLaps - 1)) * 580;
+    const plotLeft = 46;
+    const plotWidth = 578;
+    const plotTop = 20;
+    const plotBottom = 184;
+    const plotHeight = plotBottom - plotTop;
+    const toX = (lap: number) =>
+      plotLeft + ((lap - 1) / Math.max(1, totalLaps - 1)) * plotWidth;
+    const midLap = Math.max(2, Math.round((1 + totalLaps) / 2));
+    const xTicks = [
+      { lap: 1, label: "Lap 1", x: toX(1), anchor: "start" as const },
+      { lap: midLap, label: `Lap ${midLap}`, x: toX(midLap), anchor: "middle" as const },
+      { lap: totalLaps, label: `Lap ${totalLaps}`, x: toX(totalLaps), anchor: "end" as const },
+    ];
 
     if (chartMode === "delta") {
-      const vals = traces.flatMap((t) => [
-        t.cumulative_delta_p10_s ?? 0,
-        t.cumulative_delta_p50_s ?? 0,
-        t.cumulative_delta_p90_s ?? 0,
-      ]);
-      const minVal = Math.min(-6, ...vals);
-      const maxVal = Math.max(6, ...vals);
+      // Scale Y-axis tightly around cumulative_delta_p50_s (plus 0.00s baseline)
+      // so 1s-4s strategic gains/losses stand out vividly while P10-P90 fan clips cleanly.
+      const p50Vals = traces.map((t) => t.cumulative_delta_p50_s ?? 0);
+      const rawMin = Math.min(0, ...p50Vals);
+      const rawMax = Math.max(0, ...p50Vals);
+      const rawSpan = Math.max(1.2, rawMax - rawMin);
+      const pad = Math.max(0.35, rawSpan * 0.2);
+      const minVal = rawMin - pad;
+      const maxVal = rawMax + pad;
       const span = Math.max(1, maxVal - minVal);
-      const toY = (v: number) => 184 - ((v - minVal) / span) * 154;
-      const pts = (k: "cumulative_delta_p10_s" | "cumulative_delta_p50_s" | "cumulative_delta_p90_s") =>
-        traces.map((t) => `${toX(t.lap).toFixed(1)},${toY(t[k] ?? 0).toFixed(1)}`);
-      const p10 = pts("cumulative_delta_p10_s");
+      const toY = (v: number) => plotBottom - ((v - minVal) / span) * plotHeight;
+      const toYBounded = (v: number) => Math.max(-140, Math.min(340, toY(v)));
+      const pts = (
+        k: "cumulative_delta_p10_s" | "cumulative_delta_p50_s" | "cumulative_delta_p90_s",
+        bounded = false
+      ) =>
+        traces.map(
+          (t) =>
+            `${toX(t.lap).toFixed(1)},${(bounded ? toYBounded(t[k] ?? 0) : toY(t[k] ?? 0)).toFixed(1)}`
+        );
+      const p10 = pts("cumulative_delta_p10_s", true);
       const p50 = pts("cumulative_delta_p50_s");
-      const p90 = pts("cumulative_delta_p90_s").reverse();
+      const p90 = pts("cumulative_delta_p90_s", true).reverse();
 
-      const ticks = [minVal, minVal / 2, 0, maxVal / 2, maxVal].map((v) => ({
-        val: v,
-        y: toY(v),
-      }));
+      const rawTicks = [minVal, (minVal + 0) / 2, 0, maxVal / 2, maxVal];
+      const ticks = rawTicks
+        .filter((v, i, arr) => i === 0 || Math.abs(v - arr[i - 1]) > span * 0.08)
+        .map((v) => ({
+          val: v,
+          y: toY(v),
+        }));
 
       return {
         mode: "delta" as const,
@@ -520,10 +580,12 @@ export function CounterfactualSimulator() {
         secondaryPath: null,
         fan: `M ${p10.join(" L ")} L ${p90.join(" L ")} Z`,
         zeroY: toY(0),
+        span,
         pitMarkers: activePitLaps.map((l, idx) => ({ lap: l, x: toX(l), idx: idx + 1 })),
         crossoverX: sim?.crossover_lap ? toX(sim.crossover_lap) : null,
         trafficX: trafficLaps.map(toX),
         ticks,
+        xTicks,
         toX,
         toY,
       };
@@ -537,7 +599,7 @@ export function CounterfactualSimulator() {
       const span = Math.max(1, maxVal - minVal);
       const clampY = (v: number) => {
         const clamped = Math.min(maxVal, Math.max(minVal, v));
-        return 184 - ((clamped - minVal) / span) * 154;
+        return plotBottom - ((clamped - minVal) / span) * plotHeight;
       };
 
       const actualPts = traces.map((t) => `${toX(t.lap).toFixed(1)},${clampY(t.actual_lap_time).toFixed(1)}`);
@@ -558,10 +620,12 @@ export function CounterfactualSimulator() {
         secondaryPath: `M ${actualPts.join(" L ")}`,
         fan: `M ${p10Pts.join(" L ")} L ${p90Pts.join(" L ")} Z`,
         zeroY: null,
+        span,
         pitMarkers: activePitLaps.map((l, idx) => ({ lap: l, x: toX(l), idx: idx + 1 })),
         crossoverX: sim?.crossover_lap ? toX(sim.crossover_lap) : null,
         trafficX: trafficLaps.map(toX),
         ticks,
+        xTicks,
         toX,
         toY: clampY,
       };
@@ -640,8 +704,10 @@ export function CounterfactualSimulator() {
               setGrandPrix(LATEST_RACE.grandPrix);
               setDriver("NOR");
               setStopCount(1);
-              setPitLap1(24);
+              setPitLap1(CIRCUIT_DEFAULTS[LATEST_RACE.grandPrix]?.defaultCfPitLap ?? 21);
               setCompounds(["MEDIUM", "HARD", "SOFT", "SOFT"]);
+              setStintInitialAges([0, 0, 0, 0]);
+              setCautionMode("NONE");
             }}
             cards={[
               {
@@ -662,12 +728,12 @@ export function CounterfactualSimulator() {
               },
               {
                 title: "1-Stop, 2-Stop, or 3-Stop",
-                text: "Switch stop count, slide each pit-stop lap, and assign Soft, Medium, or Hard tyres to every stint.",
+                text: "Switch stop count, slide each pit-stop lap, and assign Soft, Medium, Hard, Inter, or Wet tyres to every stint.",
                 visual: (
-                  <div className="flex items-center gap-2">
-                    <TyreRing compound="SOFT" size={30} />
-                    <TyreRing compound="MEDIUM" size={30} />
-                    <TyreRing compound="HARD" size={30} />
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {ALL_COMPOUNDS.map((c) => (
+                      <TyreRing key={c} compound={c} size={26} />
+                    ))}
                   </div>
                 ),
               },
@@ -774,43 +840,63 @@ export function CounterfactualSimulator() {
         <div className="double-bezel-core flex flex-col gap-6 p-4 sm:p-6">
           {/* Strategy Stop-Count Switcher */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-4">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Layers className="size-4 text-accent" aria-hidden="true" />
               <span className="text-sm font-semibold text-ink">Strategy Architecture</span>
-              <span className="rounded-full border border-hairline bg-well px-2.5 py-0.5 font-mono text-[11px] text-ink-2">
+              <span className="rounded-full border border-hairline bg-well px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-2 whitespace-nowrap">
                 {stopCount + 1} Stints · {totalLaps} Laps
               </span>
             </div>
-            <div
-              className="flex items-center gap-1 rounded-xl border border-hairline-strong bg-well p-1"
-              role="radiogroup"
-              aria-label="Number of pit stops"
-            >
-              {([
-                [1, "1-Stop (2 Stints)"],
-                [2, "2-Stop (3 Stints)"],
-                [3, "3-Stop (4 Stints)"],
-              ] as const).map(([cnt, label]) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  role="radio"
-                  aria-checked={stopCount === cnt}
-                  onClick={() => handleStopCountChange(cnt)}
-                  className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
-                    stopCount === cnt
-                      ? "bg-accent text-white shadow-xs"
-                      : "text-ink-2 hover:text-ink"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleMatchActualRace}
+                aria-pressed={isMatchingActual}
+                title="Sync counterfactual stops, compounds, and pit laps to the real race strategy (0.00s baseline parity)"
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 font-mono text-xs font-bold transition-colors whitespace-nowrap ${
+                  isMatchingActual
+                    ? "border-gain/50 bg-gain/15 text-gain"
+                    : "border-hairline-strong bg-well text-ink hover:border-accent/60 hover:text-accent"
+                }`}
+              >
+                {isMatchingActual ? (
+                  <Check className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                )}
+                Match Actual Race
+              </button>
+              <div
+                className="flex items-center gap-1 rounded-xl border border-hairline-strong bg-well p-1"
+                role="radiogroup"
+                aria-label="Number of pit stops"
+              >
+                {([
+                  [1, "1-Stop (2 Stints)"],
+                  [2, "2-Stop (3 Stints)"],
+                  [3, "3-Stop (4 Stints)"],
+                ] as const).map(([cnt, label]) => (
+                  <button
+                    key={cnt}
+                    type="button"
+                    role="radio"
+                    aria-checked={stopCount === cnt}
+                    onClick={() => handleStopCountChange(cnt)}
+                    className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors whitespace-nowrap ${
+                      stopCount === cnt
+                        ? "bg-accent text-white shadow-xs"
+                        : "text-ink-2 hover:text-ink"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
           <TyreTimeline
-            label={`What actually happened (${driver} · ${actualStints.length - 1}-Stop)`}
+            label={`What actually happened (${driver} · ${Math.max(0, actualStints.length - 1)}-Stop)`}
             stints={actualStints.map((s) => ({
               compound: s.compound,
               start: s.start_lap,
@@ -862,11 +948,11 @@ export function CounterfactualSimulator() {
               <input
                 id="pit-lap-1"
                 type="range"
-                min={5}
+                min={Math.min(5, pitLap1)}
                 max={
                   stopCount === 1
-                    ? totalLaps - 4
-                    : Math.max(8, counterfactualStints[1].end_lap - 5)
+                    ? totalLaps - 1
+                    : Math.max(8, counterfactualStints[1].end_lap - 2)
                 }
                 value={counterfactualStints[0].end_lap}
                 onChange={(e) => {
@@ -899,28 +985,28 @@ export function CounterfactualSimulator() {
                 <input
                   id="pit-lap-2"
                   type="range"
-                  min={counterfactualStints[0].end_lap + 4}
+                  min={counterfactualStints[0].end_lap + 1}
                   max={
                     stopCount === 2
-                      ? totalLaps - 3
-                      : Math.max(counterfactualStints[0].end_lap + 6, (counterfactualStints[2]?.end_lap ?? totalLaps) - 4)
+                      ? totalLaps - 1
+                      : Math.max(counterfactualStints[0].end_lap + 2, (counterfactualStints[2]?.end_lap ?? totalLaps) - 1)
                   }
                   value={counterfactualStints[1].end_lap}
                   onChange={(e) => {
                     const nextP2 = Number(e.target.value);
                     setPitLap2(nextP2);
-                    if (stopCount === 3 && pitLap3 <= nextP2 + 4) {
-                      setPitLap3(Math.min(totalLaps - 2, nextP2 + 6));
+                    if (stopCount === 3 && pitLap3 <= nextP2 + 1) {
+                      setPitLap3(Math.min(totalLaps - 1, nextP2 + 4));
                     }
                   }}
                   className="h-2 w-full cursor-pointer accent-accent"
                 />
                 <div className="flex justify-between font-mono text-[10px] text-muted">
-                  <span>Min L{counterfactualStints[0].end_lap + 4}</span>
+                  <span>Min L{counterfactualStints[0].end_lap + 1}</span>
                   <span>
                     Stint 2: {counterfactualStints[1].end_lap - counterfactualStints[1].start_lap + 1} laps
                   </span>
-                  <span>Max L{totalLaps - 3}</span>
+                  <span>Max L{totalLaps - 1}</span>
                 </div>
               </div>
             )}
@@ -939,18 +1025,18 @@ export function CounterfactualSimulator() {
                 <input
                   id="pit-lap-3"
                   type="range"
-                  min={counterfactualStints[1].end_lap + 4}
-                  max={totalLaps - 2}
+                  min={counterfactualStints[1].end_lap + 1}
+                  max={totalLaps - 1}
                   value={counterfactualStints[2].end_lap}
                   onChange={(e) => setPitLap3(Number(e.target.value))}
                   className="h-2 w-full cursor-pointer accent-accent"
                 />
                 <div className="flex justify-between font-mono text-[10px] text-muted">
-                  <span>Min L{counterfactualStints[1].end_lap + 4}</span>
+                  <span>Min L{counterfactualStints[1].end_lap + 1}</span>
                   <span>
                     Stint 3: {counterfactualStints[2].end_lap - counterfactualStints[2].start_lap + 1} laps
                   </span>
-                  <span>Max L{totalLaps - 2}</span>
+                  <span>Max L{totalLaps - 1}</span>
                 </div>
               </div>
             )}
@@ -1055,27 +1141,32 @@ export function CounterfactualSimulator() {
                     </span>
                   </div>
                   <div
-                    className="flex items-center gap-1.5"
+                    className="grid grid-cols-5 gap-1"
                     role="radiogroup"
                     aria-label={stintLabels[stintIdx]}
                   >
-                    {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => {
+                    {ALL_COMPOUNDS.map((c) => {
                       const active = compounds[stintIdx] === c;
+                      const shortLabel = c === "MEDIUM" ? "Med" : COMPOUNDS[c].label;
                       return (
                         <button
                           key={c}
                           type="button"
                           role="radio"
                           aria-checked={active}
+                          aria-label={COMPOUNDS[c].label}
+                          title={`${COMPOUNDS[c].label} — ${COMPOUNDS[c].note}`}
                           onClick={() => setCompoundAt(stintIdx, c)}
-                          className={`flex flex-1 flex-col items-center gap-1 rounded-xl border px-2 py-2 text-xs font-semibold transition-colors ${
+                          className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-1.5 text-xs font-semibold transition-colors ${
                             active
                               ? "border-ink bg-well text-ink shadow-xs"
                               : "border-hairline text-ink-2 hover:border-hairline-strong"
                           }`}
                         >
-                          <TyreRing compound={c} size={24} />
-                          <span className="text-[11px]">{COMPOUNDS[c].label}</span>
+                          <TyreRing compound={c} size={20} />
+                          <span className="max-w-full truncate text-[10px] leading-none">
+                            {shortLabel}
+                          </span>
                         </button>
                       );
                     })}
@@ -1263,35 +1354,37 @@ export function CounterfactualSimulator() {
 
               {/* Live Scrubber Readout Strip */}
               {hoveredTrace && (
-                <div className="grid grid-cols-2 gap-2 rounded-xl border border-hairline bg-well px-3 py-2 font-mono text-[11px] sm:grid-cols-4">
-                  <div>
-                    <span className="text-muted">LAP </span>
-                    <span className="font-bold text-ink">
-                      {hoveredTrace.lap} / {totalLaps}
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 rounded-xl border border-hairline bg-well px-3 py-2 font-mono text-[11px]">
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-muted">LAP</span>
+                    <span className="font-bold tabular-nums text-ink">
+                      {hoveredTrace.lap}/{totalLaps}
                     </span>
-                    <span className="ml-1.5 text-[10px] text-ink-2">
-                      ({hoveredTrace.compound} · {hoveredTrace.tyre_life ?? 0}L)
+                    <span className="rounded-md border border-hairline bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-ink-2 whitespace-nowrap">
+                      {hoveredTrace.compound} · {hoveredTrace.tyre_life ?? 0}L
                     </span>
                   </div>
-                  <div>
-                    <span className="text-muted">ACTUAL </span>
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-muted">ACTUAL</span>
                     <span className="font-semibold tabular-nums text-ink">
                       {hoveredTrace.actual_lap_time.toFixed(3)}s
                     </span>
                   </div>
-                  <div>
-                    <span className="text-muted">PLAN P50 </span>
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-muted">PLAN P50</span>
                     <span className="font-semibold tabular-nums text-accent">
                       {hoveredTrace.p50_lap_time.toFixed(3)}s
                     </span>
                   </div>
-                  <div>
-                    <span className="text-muted">CUM. Δt </span>
+                  <div className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-muted">CUM. Δt</span>
                     <span
                       className={`font-bold tabular-nums ${
-                        (hoveredTrace.cumulative_delta_p50_s ?? 0) < 0
+                        (hoveredTrace.cumulative_delta_p50_s ?? 0) < -0.005
                           ? "text-gain"
-                          : "text-warn"
+                          : (hoveredTrace.cumulative_delta_p50_s ?? 0) > 0.005
+                            ? "text-warn"
+                            : "text-ink"
                       }`}
                     >
                       {(hoveredTrace.cumulative_delta_p50_s ?? 0) > 0 ? "+" : ""}
@@ -1303,23 +1396,29 @@ export function CounterfactualSimulator() {
 
               {chart ? (
                 <svg
-                  viewBox="0 0 640 210"
+                  viewBox="0 0 640 226"
                   className="h-auto w-full cursor-crosshair select-none"
                   role="img"
                   aria-label={`Interactive strategy chart. Final net delta ${net.toFixed(2)} seconds.`}
                   onMouseMove={(e) => {
                     const rect = e.currentTarget.getBoundingClientRect();
                     const relX = ((e.clientX - rect.left) / rect.width) * 640;
-                    const lap = Math.round(1 + ((relX - 42) / 580) * (totalLaps - 1));
+                    const lap = Math.round(1 + ((relX - 46) / 578) * (totalLaps - 1));
                     setHoverLap(Math.max(1, Math.min(totalLaps, lap)));
                   }}
                   onMouseLeave={() => setHoverLap(null)}
                 >
+                  <defs>
+                    <clipPath id="sim-chart-clip">
+                      <rect x="46" y="16" width="578" height="172" rx="4" />
+                    </clipPath>
+                  </defs>
+
                   {/* Y-axis gridlines & labels */}
                   {chart.ticks.map((t, idx) => (
                     <g key={idx}>
                       <line
-                        x1="42"
+                        x1="46"
                         x2="624"
                         y1={t.y}
                         y2={t.y}
@@ -1327,14 +1426,14 @@ export function CounterfactualSimulator() {
                         strokeDasharray="2 3"
                       />
                       <text
-                        x="36"
+                        x="40"
                         y={t.y + 3}
                         textAnchor="end"
                         className="fill-muted font-mono"
                         fontSize="9"
                       >
                         {chart.mode === "delta"
-                          ? `${t.val > 0 ? "+" : ""}${t.val.toFixed(1)}s`
+                          ? `${t.val > 0 ? "+" : ""}${chart.span < 4 ? t.val.toFixed(2) : t.val.toFixed(1)}s`
                           : `${t.val.toFixed(1)}s`}
                       </text>
                     </g>
@@ -1342,23 +1441,23 @@ export function CounterfactualSimulator() {
 
                   {/* Caution Window Amber Shading */}
                   {cautionMode !== "NONE" && (
-                    <g>
+                    <g clipPath="url(#sim-chart-clip)">
                       <rect
                         x={chart.toX(cautionStartLap)}
-                        y="14"
+                        y="16"
                         width={Math.max(
                           8,
                           chart.toX(Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))) -
                             chart.toX(cautionStartLap)
                         )}
-                        height="174"
+                        height="172"
                         fill="rgba(245, 158, 11, 0.16)"
                         stroke="rgba(245, 158, 11, 0.6)"
                         strokeDasharray="3 3"
                       />
                       <text
                         x={chart.toX(cautionStartLap) + 4}
-                        y="26"
+                        y="28"
                         className="text-warn fill-current font-mono text-[9px] font-bold"
                       >
                         {cautionMode} L{cautionStartLap}–L{Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))}
@@ -1370,7 +1469,7 @@ export function CounterfactualSimulator() {
                   {chart.zeroY !== null && (
                     <>
                       <line
-                        x1="42"
+                        x1="46"
                         x2="624"
                         y1={chart.zeroY}
                         y2={chart.zeroY}
@@ -1379,38 +1478,38 @@ export function CounterfactualSimulator() {
                         strokeOpacity="0.7"
                       />
                       <text
-                        x="46"
-                        y={Math.max(14, chart.zeroY - 5)}
+                        x="50"
+                        y={Math.max(26, chart.zeroY - 5)}
                         className="fill-muted font-mono"
-                        fontSize="9.5"
+                        fontSize="9"
                       >
                         Real race baseline (0.00s) · below line = time gained
                       </text>
                     </>
                   )}
 
-                  {/* P10–P90 Uncertainty Fan */}
-                  <path d={chart.fan} className="fill-accent/20" />
+                  {/* Clipped Uncertainty Fan & Strategy Traces */}
+                  <g clipPath="url(#sim-chart-clip)">
+                    <path d={chart.fan} className="fill-accent/18" />
 
-                  {/* Secondary trace (Actual lap pace in Pace mode) */}
-                  {chart.secondaryPath && (
+                    {chart.secondaryPath && (
+                      <path
+                        d={chart.secondaryPath}
+                        fill="none"
+                        stroke="#94A3B8"
+                        strokeWidth="1.6"
+                        strokeDasharray="3 3"
+                      />
+                    )}
+
                     <path
-                      d={chart.secondaryPath}
+                      d={chart.primaryPath}
                       fill="none"
-                      stroke="#94A3B8"
-                      strokeWidth="1.6"
-                      strokeDasharray="3 3"
+                      className="stroke-accent"
+                      strokeWidth="2.5"
+                      strokeLinejoin="round"
                     />
-                  )}
-
-                  {/* Primary P50 trace */}
-                  <path
-                    d={chart.primaryPath}
-                    fill="none"
-                    className="stroke-accent"
-                    strokeWidth="2.4"
-                    strokeLinejoin="round"
-                  />
+                  </g>
 
                   {/* Pit Stop Vertical Lines */}
                   {chart.pitMarkers.map((pm) => (
@@ -1418,7 +1517,7 @@ export function CounterfactualSimulator() {
                       <line
                         x1={pm.x}
                         x2={pm.x}
-                        y1="14"
+                        y1="16"
                         y2="188"
                         className="stroke-gain"
                         strokeWidth="1.5"
@@ -1426,17 +1525,16 @@ export function CounterfactualSimulator() {
                       />
                       <rect
                         x={Math.min(568, pm.x + 4)}
-                        y="14"
-                        width="52"
+                        y="16"
+                        width="54"
                         height="15"
                         rx="4"
-                        fill="#0E1712"
-                        stroke="#10B981"
+                        className="fill-surface stroke-gain"
                         strokeWidth="1"
                       />
                       <text
-                        x={Math.min(568, pm.x + 4) + 26}
-                        y="24.5"
+                        x={Math.min(568, pm.x + 4) + 27}
+                        y="26.5"
                         textAnchor="middle"
                         className="fill-gain font-mono"
                         fontSize="8.5"
@@ -1453,28 +1551,26 @@ export function CounterfactualSimulator() {
                       <line
                         x1={chart.crossoverX}
                         x2={chart.crossoverX}
-                        y1="14"
+                        y1="16"
                         y2="188"
-                        stroke="#38BDF8"
+                        className="stroke-contender"
                         strokeWidth="1.4"
                         strokeDasharray="2 2"
                       />
                       <rect
-                        x={Math.max(44, Math.min(535, chart.crossoverX - 42))}
-                        y="32"
-                        width="84"
+                        x={Math.max(46, Math.min(535, chart.crossoverX - 42))}
+                        y="34"
+                        width="86"
                         height="15"
                         rx="4"
-                        fill="#0C1924"
-                        stroke="#38BDF8"
+                        className="fill-surface stroke-contender"
                         strokeWidth="1"
                       />
                       <text
-                        x={Math.max(44, Math.min(535, chart.crossoverX - 42)) + 42}
-                        y="42.5"
+                        x={Math.max(46, Math.min(535, chart.crossoverX - 42)) + 43}
+                        y="44.5"
                         textAnchor="middle"
-                        fill="#38BDF8"
-                        fontFamily="monospace"
+                        className="fill-contender font-mono"
                         fontSize="8.5"
                         fontWeight="bold"
                       >
@@ -1483,9 +1579,32 @@ export function CounterfactualSimulator() {
                     </g>
                   )}
 
+                  {/* X-axis baseline & Lap Ticks */}
+                  <line x1="46" x2="624" y1="188" y2="188" className="stroke-hairline-strong" />
+                  {chart.xTicks.map((xt) => (
+                    <g key={`xt-${xt.lap}`}>
+                      <line
+                        x1={xt.x}
+                        x2={xt.x}
+                        y1="188"
+                        y2="193"
+                        className="stroke-hairline-strong"
+                      />
+                      <text
+                        x={xt.x}
+                        y="214"
+                        textAnchor={xt.anchor}
+                        className="fill-muted font-mono"
+                        fontSize="9.5"
+                      >
+                        {xt.label}
+                      </text>
+                    </g>
+                  ))}
+
                   {/* Dirty Air Dots on Bottom Axis */}
                   {chart.trafficX.map((x, i) => (
-                    <circle key={`tr-${i}`} cx={x} cy="194" r="3" className="fill-warn" />
+                    <circle key={`tr-${i}`} cx={x} cy="196" r="3" className="fill-warn" />
                   ))}
 
                   {/* Hover Cursor Line */}
@@ -1493,11 +1612,11 @@ export function CounterfactualSimulator() {
                     <line
                       x1={chart.toX(hoveredTrace.lap)}
                       x2={chart.toX(hoveredTrace.lap)}
-                      y1="14"
+                      y1="16"
                       y2="188"
-                      stroke="#FFFFFF"
+                      className="stroke-ink"
                       strokeWidth="1"
-                      strokeOpacity="0.6"
+                      strokeOpacity="0.5"
                     />
                   )}
                 </svg>

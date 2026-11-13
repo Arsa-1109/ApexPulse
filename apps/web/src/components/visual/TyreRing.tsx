@@ -1,15 +1,16 @@
 import React from "react";
-import { COMPOUNDS, Compound3 } from "@/lib/racing";
+import { COMPOUNDS, CompoundType, normalizeCompound } from "@/lib/racing";
 
 /** Pirelli-style tyre ring: coloured sidewall band around a dark hub with the compound letter. */
 export function TyreRing({
   compound,
   size = 28,
 }: {
-  compound: Compound3 | string;
+  compound: CompoundType | string;
   size?: number;
 }) {
-  const meta = COMPOUNDS[(compound as Compound3) in COMPOUNDS ? (compound as Compound3) : "HARD"];
+  const canonical = normalizeCompound(compound);
+  const meta = COMPOUNDS[canonical];
   return (
     <span
       role="img"

@@ -259,7 +259,7 @@ export function TelemetryCanvas() {
       SEASON_YEARS.map((yr) => ({
         value: String(yr),
         label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/24 Races Run" : "24 Completed Races",
+        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
         badge: yr === 2026 ? "LIVE" : undefined,
       })),
     []

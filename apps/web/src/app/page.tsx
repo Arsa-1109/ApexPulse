@@ -126,7 +126,7 @@ export default function HomePage() {
               Championship Status
             </span>
             <span className="font-mono text-xs font-semibold tabular-nums text-ink">
-              20 / 24 Completed · Next Up: Round 21 Las Vegas Strip Circuit
+              20 / 23 Completed · Next Up: Round 21 Las Vegas Grand Prix
             </span>
           </div>
           <span className="font-mono text-[11px] text-ink-2">
@@ -137,7 +137,7 @@ export default function HomePage() {
         {/* 4 One-Click Scenario Launch Cards */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <Link
-            href="/telemetry?year=2026&gp=Mexico%20City&d1=NOR&d2=VER&session=Q"
+            href="/telemetry?year=2026&gp=Interlagos&d1=NOR&d2=VER&session=R"
             className="group double-bezel-shell transition-transform hover:-translate-y-0.5"
           >
             <div className="double-bezel-core flex h-full flex-col justify-between gap-3 p-4">
@@ -149,14 +149,14 @@ export default function HomePage() {
                   <ArrowUpRight className="size-4 text-muted group-hover:text-accent transition-colors" />
                 </div>
                 <h3 className="font-display text-base font-bold text-ink text-balance">
-                  2026 Active Aero Debut
+                  São Paulo 2026 Active Aero
                 </h3>
                 <p className="text-xs text-ink-2 text-pretty">
-                  Norris vs Verstappen Q3 pace in Mexico City with 6th X/Z-Mode &amp; 350kW MGU-K SoC channel.
+                  Norris vs Verstappen at Interlagos with 6th X/Z-Mode &amp; 350kW MGU-K SoC channel.
                 </p>
               </div>
               <div className="flex items-center justify-between border-t border-hairline pt-2 font-mono text-[11px] text-muted">
-                <span>NOR vs VER</span>
+                <span>NOR vs VER · R20</span>
                 <span className="text-accent font-semibold">Launch Trace →</span>
               </div>
             </div>
@@ -472,7 +472,7 @@ export default function HomePage() {
                 Season Analytics Workbench
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
-                Multi-dimensional green-flag stint telemetry querying 100,530 clean laps across
+                Multi-dimensional green-flag stint telemetry querying 101,981 clean laps across
                 2023–2026 seasons. Inspect compound degradation curves, constructor pace
                 consistency, and pit-window stint breakdowns.
               </p>
@@ -480,7 +480,7 @@ export default function HomePage() {
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <BarChart3 className="size-3.5 text-contender" /> 100,530 Laps · 2023–2026
+                <BarChart3 className="size-3.5 text-contender" /> 101,981 Laps · 2023–2026
               </span>
               <span className="flex items-center gap-1 font-mono text-contender group-hover:translate-x-0.5">
                 Explore Analytics <ArrowUpRight className="size-3.5" />
@@ -531,7 +531,7 @@ export default function HomePage() {
               Clean Laps Corpus
             </span>
             <span className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              100,530
+              101,981
             </span>
             <span className="text-xs text-ink-2">24 circuits · 2023–2026 seasons</span>
           </div>

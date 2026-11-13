@@ -22,10 +22,11 @@ import {
   StintsResponse,
 } from "@/lib/api";
 import {
+  ALL_COMPOUNDS,
   CIRCUIT_DEFAULTS,
   COMPOUNDS,
   CONSTRUCTOR_LIST,
-  Compound3,
+  CompoundType,
   DEG_SLOPE,
   DRIVER_LIST,
   GRAND_PRIX_LIST,
@@ -43,7 +44,7 @@ import { TyreRing } from "@/components/visual/TyreRing";
 
 type Gp = "All" | (typeof GRAND_PRIX_LIST)[number];
 type Drv = "All" | (typeof DRIVER_LIST)[number]["code"];
-type Cmp = "All" | Compound3;
+type Cmp = "All" | CompoundType;
 type SortField = "mean_lap_time" | "fastest_lap" | "deg_slope_sec_per_lap" | "lap_count" | "start_lap";
 
 export function AnalyticsWorkbench() {
@@ -184,7 +185,7 @@ export function AnalyticsWorkbench() {
       SEASON_YEARS.map((yr) => ({
         value: String(yr),
         label: `${yr} Season`,
-        sublabel: yr === 2026 ? "Current · 20/24 Races Run" : "24 Completed Races",
+        sublabel: yr === 2026 ? "Current · 20/23 Races Run" : "24 Completed Races",
         badge: yr === 2026 ? "LIVE" : undefined,
       })),
     []
@@ -341,13 +342,17 @@ export function AnalyticsWorkbench() {
     const softPts = [...(curvesMap["SOFT"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
     const medPts = [...(curvesMap["MEDIUM"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
     const hardPts = [...(curvesMap["HARD"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
-    const allPts = [...softPts, ...medPts, ...hardPts];
+    const interPts = [...(curvesMap["INTERMEDIATE"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
+    const wetPts = [...(curvesMap["WET"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
+    const allPts = [...softPts, ...medPts, ...hardPts, ...interPts, ...wetPts];
     if (allPts.length === 0) return null;
 
     const byCompound = {
       SOFT: softPts,
       MEDIUM: medPts,
       HARD: hardPts,
+      INTERMEDIATE: interPts,
+      WET: wetPts,
     };
 
     const maxAge = Math.max(25, ...allPts.map((c) => c.tyre_life));
@@ -386,6 +391,8 @@ export function AnalyticsWorkbench() {
         SOFT: buildPath(byCompound.SOFT),
         MEDIUM: buildPath(byCompound.MEDIUM),
         HARD: buildPath(byCompound.HARD),
+        INTERMEDIATE: buildPath(byCompound.INTERMEDIATE),
+        WET: buildPath(byCompound.WET),
       },
       points: byCompound,
       yTicks,
@@ -642,7 +649,7 @@ export function AnalyticsWorkbench() {
                   >
                     All
                   </button>
-                  {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => (
+                  {ALL_COMPOUNDS.map((c) => (
                     <button
                       key={c}
                       type="button"
@@ -977,6 +984,24 @@ export function AnalyticsWorkbench() {
                   })}
 
                 {/* Compound Curve Paths */}
+                {degChart.paths.WET && (
+                  <path
+                    d={degChart.paths.WET}
+                    fill="none"
+                    stroke="#0EA5E9"
+                    strokeWidth="2.4"
+                    strokeLinejoin="round"
+                  />
+                )}
+                {degChart.paths.INTERMEDIATE && (
+                  <path
+                    d={degChart.paths.INTERMEDIATE}
+                    fill="none"
+                    stroke="#10B981"
+                    strokeWidth="2.5"
+                    strokeLinejoin="round"
+                  />
+                )}
                 {degChart.paths.HARD && (
                   <path
                     d={degChart.paths.HARD}
@@ -1012,15 +1037,21 @@ export function AnalyticsWorkbench() {
             )}
 
             <ul className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2 text-xs text-ink-2">
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3">
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-4 rounded-full bg-[#E10600]" /> Soft (C4/C5 · +0.115s/L)
+                  <span className="h-1 w-4 rounded-full bg-[#E10600]" /> Soft
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-4 rounded-full bg-[#F5B800]" /> Medium (C3 · +0.072s/L)
+                  <span className="h-1 w-4 rounded-full bg-[#F5B800]" /> Medium
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-4 rounded-full bg-[#E2E8F0]" /> Hard (C1/C2 · +0.044s/L)
+                  <span className="h-1 w-4 rounded-full bg-[#E2E8F0]" /> Hard
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <span className="h-1 w-4 rounded-full bg-[#10B981]" /> Inter
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <span className="h-1 w-4 rounded-full bg-[#0EA5E9]" /> Wet
                 </li>
               </div>
               <span className="font-mono text-[11px] text-muted">X-axis: Tyre Age (Laps)</span>
@@ -1039,7 +1070,7 @@ export function AnalyticsWorkbench() {
                 </p>
               </div>
               <ul className="flex flex-col gap-3">
-                {(["SOFT", "MEDIUM", "HARD"] as const).map((c) => {
+                {ALL_COMPOUNDS.map((c) => {
                   const dim = compound !== "All" && compound !== c;
                   return (
                     <li
@@ -1720,7 +1751,7 @@ export function AnalyticsWorkbench() {
                         </td>
                         <td className="px-3 py-2.5">
                           <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
-                            <TyreRing compound={s.compound as Compound3} size={16} />
+                            <TyreRing compound={s.compound} size={16} />
                             {s.compound}
                           </span>
                         </td>

@@ -181,7 +181,7 @@ export function TrafficStrip({
           </div>
 
           {/* Track Lane with Wake Zone */}
-          <div className="relative h-16 overflow-hidden rounded-xl border border-hairline-strong bg-canvas px-3">
+          <div className="relative h-24 overflow-hidden rounded-xl border border-hairline-strong bg-canvas px-3">
             {/* Center dashed track line */}
             <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 border-t border-dashed border-hairline-strong" />
 
@@ -191,73 +191,69 @@ export function TrafficStrip({
               style={{ left: "50%", width: "18.75%" }}
               title="1.5s Dirty Air Wake Zone (+0.45s/lap degradation & aero loss)"
             >
-              <span className="absolute top-0.5 right-1 font-mono text-[9px] font-semibold text-warn">
+              <span className="absolute top-1 right-1.5 font-mono text-[9px] font-bold tracking-tight text-warn whitespace-nowrap">
                 &lt;1.5s WAKE
               </span>
             </div>
 
-            {/* Rivals Behind (left side: 5% to 44%) */}
+            {/* Rivals Behind (left side: 7% to 39% — clear of YOU at 50%) */}
             {rivalsBehind.slice(0, 2).map((rival, idx) => {
               const clampedGap = Math.min(3.8, Math.max(0.4, Math.abs(rival.gap_s)));
-              const leftPct = Math.max(6, 50 - (clampedGap / 4.0) * 44);
+              const rawLeft = 50 - (clampedGap / 4.0) * 44;
+              const leftPct = Math.max(7, Math.min(39, rawLeft));
               const rivalMeta = DRIVER_LIST.find((d) => d.code === rival.driver);
               const rColor = getTeamColor(rivalMeta?.team ?? rival.team);
+              const laneClass = idx % 2 === 0 ? "bottom-1.5" : "top-4";
               return (
                 <div
                   key={`behind-${rival.driver}-${idx}`}
-                  className="absolute top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+                  className={`absolute ${laneClass} z-10 flex -translate-x-1/2 flex-col items-center`}
                   style={{ left: `${leftPct}%` }}
                 >
                   <span
-                    className="rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink shadow-sm"
-                    style={{
-                      backgroundColor: "#13131B",
-                      borderColor: rColor,
-                    }}
+                    className="rounded-md border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink shadow-sm whitespace-nowrap"
+                    style={{ borderColor: rColor }}
                   >
                     {rival.driver}
                   </span>
-                  <span className="mt-0.5 font-mono text-[9px] tabular-nums text-muted">
-                    {rival.gap_s.toFixed(1)}s
+                  <span className="mt-0.5 font-mono text-[9px] tabular-nums text-muted whitespace-nowrap">
+                    {rival.gap_s > 0 ? `-${rival.gap_s.toFixed(1)}s` : `${rival.gap_s.toFixed(1)}s`}
                   </span>
                 </div>
               );
             })}
 
-            {/* YOU (Center 50%) */}
-            <div
-              className="absolute top-1/2 left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
-            >
+            {/* YOU (Center 50% on primary axis) */}
+            <div className="absolute top-1/2 left-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
               <span
-                className="rounded-lg border-2 px-2 py-0.5 font-mono text-[11px] font-extrabold text-white shadow-md"
-                style={{
-                  backgroundColor: driverColor,
-                  borderColor: "#FFFFFF",
-                }}
+                className="rounded-lg border-2 border-white/90 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-white shadow-md whitespace-nowrap"
+                style={{ backgroundColor: driverColor }}
               >
                 YOU · {driver}
               </span>
-              <span className="mt-0.5 font-mono text-[9px] font-bold text-ink">
+              <span className="mt-0.5 rounded bg-canvas/90 px-1 font-mono text-[9px] font-bold tabular-nums text-ink whitespace-nowrap">
                 P{posAfter} EXIT
               </span>
             </div>
 
-            {/* Rivals Ahead (right side: 54% to 94%) */}
+            {/* Rivals Ahead (right side: 61% to 93% — clear of YOU and staggered top/bottom) */}
             {rivalsAhead.slice(0, 2).map((rival, idx) => {
               const clampedGap = Math.min(3.8, Math.max(0.35, Math.abs(rival.gap_s)));
-              const leftPct = Math.min(93, 50 + (clampedGap / 4.0) * 44);
+              const rawLeft = 50 + (clampedGap / 4.0) * 44;
+              const leftPct = Math.min(93, Math.max(61, rawLeft));
               const inWake = clampedGap < 1.5;
               const rivalMeta = DRIVER_LIST.find((d) => d.code === rival.driver);
               const rColor = getTeamColor(rivalMeta?.team ?? rival.team);
+              const laneClass = idx % 2 === 0 ? "bottom-1.5" : "top-4";
               return (
                 <div
                   key={`ahead-${rival.driver}-${idx}`}
-                  className="absolute top-1/2 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center"
+                  className={`absolute ${laneClass} z-10 flex -translate-x-1/2 flex-col items-center`}
                   style={{ left: `${leftPct}%` }}
                 >
                   <span
-                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold shadow-sm ${
-                      inWake ? "bg-warn/20 text-warn" : "bg-well text-ink"
+                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-bold shadow-sm whitespace-nowrap ${
+                      inWake ? "bg-surface text-warn" : "bg-surface text-ink"
                     }`}
                     style={{
                       borderColor: inWake ? "#F59E0B" : rColor,
@@ -266,7 +262,7 @@ export function TrafficStrip({
                     {rival.driver}
                   </span>
                   <span
-                    className={`mt-0.5 font-mono text-[9px] font-semibold tabular-nums ${
+                    className={`mt-0.5 font-mono text-[9px] font-semibold tabular-nums whitespace-nowrap ${
                       inWake ? "text-warn" : "text-gain"
                     }`}
                   >
@@ -281,28 +277,30 @@ export function TrafficStrip({
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {rivalsAhead[0] && (
               <div
-                className={`flex items-center justify-between rounded-xl border px-3 py-2 ${
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 ${
                   !isCleanAir
                     ? "border-warn/40 bg-warn/10"
-                    : "border-hairline bg-canvas/60"
+                    : "border-hairline bg-surface/80"
                 }`}
               >
-                <div className="flex items-center gap-2">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <TyreRing compound={rivalsAhead[0].compound} size={22} />
-                  <div className="flex flex-col">
-                    <span className="font-mono text-xs font-bold text-ink">
-                      Ahead: {rivalsAhead[0].driver}{" "}
-                      <span className="font-normal text-ink-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-ink">
+                        Ahead: {rivalsAhead[0].driver}
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-ink-2">
                         ({rivalsAhead[0].team})
                       </span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted">
+                    </div>
+                    <span className="whitespace-nowrap font-mono text-[10px] tabular-nums text-muted">
                       {rivalsAhead[0].compound} · {rivalsAhead[0].tyre_age}L old
                     </span>
                   </div>
                 </div>
                 <span
-                  className={`font-mono text-xs font-bold tabular-nums ${
+                  className={`shrink-0 whitespace-nowrap font-mono text-xs font-bold tabular-nums ${
                     !isCleanAir ? "text-warn" : "text-gain"
                   }`}
                 >
@@ -312,22 +310,24 @@ export function TrafficStrip({
             )}
 
             {rivalsBehind[0] && (
-              <div className="flex items-center justify-between rounded-xl border border-hairline bg-canvas/60 px-3 py-2">
-                <div className="flex items-center gap-2">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-hairline bg-surface/80 px-3 py-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
                   <TyreRing compound={rivalsBehind[0].compound} size={22} />
-                  <div className="flex flex-col">
-                    <span className="font-mono text-xs font-bold text-ink">
-                      Behind: {rivalsBehind[0].driver}{" "}
-                      <span className="font-normal text-ink-2">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-ink">
+                        Behind: {rivalsBehind[0].driver}
+                      </span>
+                      <span className="truncate font-mono text-[11px] text-ink-2">
                         ({rivalsBehind[0].team})
                       </span>
-                    </span>
-                    <span className="font-mono text-[10px] text-muted">
+                    </div>
+                    <span className="whitespace-nowrap font-mono text-[10px] tabular-nums text-muted">
                       {rivalsBehind[0].compound} · {rivalsBehind[0].tyre_age}L old
                     </span>
                   </div>
                 </div>
-                <span className="font-mono text-xs font-bold tabular-nums text-ink-2">
+                <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold tabular-nums text-ink-2">
                   −{gapBehind.toFixed(2)}s
                 </span>
               </div>
@@ -358,7 +358,7 @@ export function TrafficStrip({
                 title={`Lap ${lap}${isPit ? " · PIT STOP" : isDirty ? " · Dirty Air (<1.5s)" : " · Clean Air"}`}
                 className={`flex-1 rounded-[2px] transition-colors ${
                   isPit
-                    ? "bg-white"
+                    ? "bg-ink"
                     : isDirty
                       ? "bg-warn"
                       : "bg-gain/45"
@@ -381,7 +381,7 @@ export function TrafficStrip({
               <span className="size-2 rounded-xs bg-warn" /> Wake (&lt;1.5s)
             </span>
             <span className="flex items-center gap-1">
-              <span className="size-2 rounded-xs bg-white" /> Pit Lap
+              <span className="size-2 rounded-xs bg-ink" /> Pit Lap
             </span>
           </div>
         </div>

@@ -4,7 +4,26 @@
  */
 import type { StintConfig } from "@/lib/api";
 
-export type Compound3 = "SOFT" | "MEDIUM" | "HARD";
+export type CompoundType = "SOFT" | "MEDIUM" | "HARD" | "INTERMEDIATE" | "WET";
+export type Compound3 = CompoundType;
+
+export const ALL_COMPOUNDS: readonly CompoundType[] = [
+  "SOFT",
+  "MEDIUM",
+  "HARD",
+  "INTERMEDIATE",
+  "WET",
+] as const;
+
+export function normalizeCompound(compound?: string): CompoundType {
+  const c = String(compound ?? "").toUpperCase().trim();
+  if (c === "SOFT" || c === "S") return "SOFT";
+  if (c === "MEDIUM" || c === "M") return "MEDIUM";
+  if (c === "HARD" || c === "H") return "HARD";
+  if (c === "INTERMEDIATE" || c === "INTER" || c === "INTERS" || c === "I") return "INTERMEDIATE";
+  if (c === "WET" || c === "FULL WET" || c === "WETS" || c === "W") return "WET";
+  return "MEDIUM";
+}
 
 export const STRATEGIST_ID = "student_1ms24ci024";
 
@@ -13,10 +32,10 @@ export type SeasonYear = (typeof SEASON_YEARS)[number];
 
 export const LATEST_RACE = {
   year: 2026 as SeasonYear,
-  grandPrix: "Mexico City" as GrandPrixName,
-  round: 19,
-  date: "2026-11-01",
-  raceName: "Mexico City Grand Prix",
+  grandPrix: "Interlagos" as GrandPrixName,
+  round: 20,
+  date: "2026-11-08",
+  raceName: "Brazilian Grand Prix",
 };
 
 export const GRAND_PRIX_LIST = [
@@ -48,7 +67,6 @@ export const GRAND_PRIX_LIST = [
 export type GrandPrixName = (typeof GRAND_PRIX_LIST)[number];
 
 export const UPCOMING_2026_RACES = new Set<string>([
-  "Interlagos",
   "Las Vegas",
   "Lusail",
   "Yas Marina",
@@ -135,18 +153,22 @@ export const DRIVER_MAP: Record<string, { code: string; name: string; team: stri
 );
 
 export const COMPOUNDS: Record<
-  Compound3,
+  CompoundType,
   { label: string; letter: string; color: string; note: string }
 > = {
   SOFT: { label: "Soft", letter: "S", color: "#E10600", note: "Fast, wears quickly" },
   MEDIUM: { label: "Medium", letter: "M", color: "#F5B800", note: "Balanced" },
   HARD: { label: "Hard", letter: "H", color: "var(--tyre-hard)", note: "Durable, lasts long" },
+  INTERMEDIATE: { label: "Inter", letter: "I", color: "#10B981", note: "Damp / drying track" },
+  WET: { label: "Wet", letter: "W", color: "#0EA5E9", note: "Heavy standing water" },
 };
 
-export const DEG_SLOPE: Record<Compound3, number> = {
+export const DEG_SLOPE: Record<CompoundType, number> = {
   SOFT: 0.068,
   MEDIUM: 0.038,
   HARD: 0.022,
+  INTERMEDIATE: 0.048,
+  WET: 0.032,
 };
 
 export interface CircuitSpec {

@@ -24,9 +24,26 @@ export interface F1CircuitMapProps {
   driver2Code?: string;
 }
 
-function parseSvgPoints(svgPath: string): Array<{ x: number; y: number }> {
+interface Point2D {
+  x: number;
+  y: number;
+}
+
+interface OccupiedBox {
+  x: number;
+  y: number;
+  halfW: number;
+  halfH: number;
+}
+
+const VIEWBOX_MIN_X = -24;
+const VIEWBOX_MIN_Y = -18;
+const VIEWBOX_MAX_X = 584; // -24 + 608
+const VIEWBOX_MAX_Y = 338; // -18 + 356
+
+function parseSvgPoints(svgPath: string): Point2D[] {
   const regex = /([ML])\s*([-0-9.]+)[,\s]+([-0-9.]+)/gi;
-  const pts: Array<{ x: number; y: number }> = [];
+  const pts: Point2D[] = [];
   let match: RegExpExecArray | null;
   while ((match = regex.exec(svgPath)) !== null) {
     pts.push({
@@ -35,6 +52,134 @@ function parseSvgPoints(svgPath: string): Array<{ x: number; y: number }> {
     });
   }
   return pts;
+}
+
+function wrapAngle(a: number): number {
+  let out = a;
+  while (out > Math.PI) out -= 2 * Math.PI;
+  while (out < -Math.PI) out += 2 * Math.PI;
+  return out;
+}
+
+function buildArcLoop(rawPts: Point2D[]) {
+  const pts = [...rawPts];
+  while (pts.length > 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (Math.hypot(last.x - first.x, last.y - first.y) < 0.5) {
+      pts.pop();
+    } else {
+      break;
+    }
+  }
+  const n = pts.length;
+  const cumLen = new Array<number>(n + 1).fill(0);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    cumLen[i + 1] = cumLen[i] + Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  const totalArcLen = cumLen[n] || 1;
+
+  const pointAtArc = (s: number): Point2D => {
+    const wrapped = ((s % totalArcLen) + totalArcLen) % totalArcLen;
+    let lo = 0;
+    let hi = n - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (cumLen[mid] <= wrapped) lo = mid;
+      else hi = mid - 1;
+    }
+    const segLen = cumLen[lo + 1] - cumLen[lo];
+    const t = segLen > 1e-6 ? (wrapped - cumLen[lo]) / segLen : 0;
+    const a = pts[lo];
+    const b = pts[(lo + 1) % n];
+    return {
+      x: a.x + (b.x - a.x) * t,
+      y: a.y + (b.y - a.y) * t,
+    };
+  };
+
+  return { pts, totalArcLen, pointAtArc };
+}
+
+function clampToViewBox(x: number, y: number, halfW: number, halfH: number, pad = 4): Point2D {
+  return {
+    x: Math.min(VIEWBOX_MAX_X - halfW - pad, Math.max(VIEWBOX_MIN_X + halfW + pad, x)),
+    y: Math.min(VIEWBOX_MAX_Y - halfH - pad, Math.max(VIEWBOX_MIN_Y + halfH + pad, y)),
+  };
+}
+
+function boxesOverlap(a: OccupiedBox, b: OccupiedBox, gap = 3): boolean {
+  return (
+    Math.abs(a.x - b.x) < a.halfW + b.halfW + gap &&
+    Math.abs(a.y - b.y) < a.halfH + b.halfH + gap
+  );
+}
+
+function placeNonOverlapping(
+  anchor: Point2D,
+  normal: Point2D,
+  tangent: Point2D,
+  halfW: number,
+  halfH: number,
+  occupied: OccupiedBox[],
+  trackSamples: Point2D[]
+): Point2D {
+  const offsets: Array<[number, number]> = [
+    [normal.x * 22, normal.y * 22],
+    [normal.x * 28 + tangent.x * 16, normal.y * 28 + tangent.y * 16],
+    [normal.x * 28 - tangent.x * 16, normal.y * 28 - tangent.y * 16],
+    [-normal.x * 22, -normal.y * 22],
+    [-normal.x * 28 + tangent.x * 16, -normal.y * 28 + tangent.y * 16],
+    [-normal.x * 28 - tangent.x * 16, -normal.y * 28 - tangent.y * 16],
+    [normal.x * 38, normal.y * 38],
+    [-normal.x * 38, -normal.y * 38],
+    [0, -24],
+    [0, 24],
+    [36, -18],
+    [-36, -18],
+    [36, 18],
+    [-36, 18],
+    [normal.x * 48, normal.y * 48],
+    [-normal.x * 48, -normal.y * 48],
+  ];
+
+  let best = clampToViewBox(anchor.x + offsets[0][0], anchor.y + offsets[0][1], halfW, halfH);
+  let bestScore = Infinity;
+
+  for (let idx = 0; idx < offsets.length; idx++) {
+    const [dx, dy] = offsets[idx];
+    const c = clampToViewBox(anchor.x + dx, anchor.y + dy, halfW, halfH);
+    const box: OccupiedBox = { x: c.x, y: c.y, halfW, halfH };
+    let penalty = idx * 0.5;
+
+    for (const occ of occupied) {
+      if (boxesOverlap(box, occ, 3)) {
+        const ox = Math.max(0, box.halfW + occ.halfW + 3 - Math.abs(box.x - occ.x));
+        const oy = Math.max(0, box.halfH + occ.halfH + 3 - Math.abs(box.y - occ.y));
+        penalty += 500 + ox * oy * 10;
+      }
+    }
+
+    let minTrackD = Infinity;
+    for (let s = 0; s < trackSamples.length; s += 2) {
+      const tp = trackSamples[s];
+      const d = Math.hypot(c.x - tp.x, c.y - tp.y);
+      if (d < minTrackD) minTrackD = d;
+    }
+    if (minTrackD < 13) {
+      penalty += (13 - minTrackD) * 8;
+    }
+
+    if (penalty < bestScore) {
+      bestScore = penalty;
+      best = c;
+    }
+    if (penalty < 10) break;
+  }
+
+  return best;
 }
 
 export function F1CircuitMap({
@@ -51,8 +196,8 @@ export function F1CircuitMap({
   driver2Code,
 }: F1CircuitMapProps) {
   const geo = useMemo(() => {
-    const pts = parseSvgPoints(circuit.svgPath);
-    if (pts.length < 10) {
+    const rawPts = parseSvgPoints(circuit.svgPath);
+    if (rawPts.length < 10) {
       return {
         center: { x: 280, y: 160 },
         s1Len: 333,
@@ -61,16 +206,33 @@ export function F1CircuitMap({
         s1Mid: { x: 180, y: 90 },
         s2Mid: { x: 350, y: 90 },
         s3Mid: { x: 280, y: 250 },
-        drsSubPath: "",
+        s1Anchor: { x: 180, y: 90 },
+        s2Anchor: { x: 350, y: 90 },
+        s3Anchor: { x: 280, y: 250 },
+        drsSubPaths: [] as string[],
         drsDetPt: { x: 180, y: 220 },
+        drsPillPos: { x: 180, y: 200 },
         speedTrapPt: { x: 420, y: 180 },
+        speedTrapPillPos: { x: 420, y: 198 },
         sfTangentAngle: 0,
+        sfLabelPos: { x: circuit.startFinish.x, y: circuit.startFinish.y - 16 },
+        cornerBadges: circuit.corners.map((c) => ({ x: c.x, y: c.y })),
         microPaths: [] as string[],
       };
     }
 
+    const { pts, totalArcLen, pointAtArc } = buildArcLoop(rawPts);
     const cx = pts.reduce((acc, p) => acc + p.x, 0) / pts.length;
     const cy = pts.reduce((acc, p) => acc + p.y, 0) / pts.length;
+
+    // Loop orientation via shoelace signed area (SVG coords: x right, y down)
+    let signedArea2 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      signedArea2 += a.x * b.y - b.x * a.y;
+    }
+    const outwardLeft = signedArea2 >= 0 ? 1 : -1;
 
     const s1Ratio = circuit.sectors[0]
       ? Math.min(0.45, Math.max(0.24, circuit.sectors[0].distM / circuit.lengthM))
@@ -83,68 +245,320 @@ export function F1CircuitMap({
     const s2Len = Math.round((s2EndRatio - s1Ratio) * 1000);
     const s3Len = Math.max(100, 1000 - s1Len - s2Len);
 
-    const ptAtRatio = (r: number) => {
-      const idx = Math.min(pts.length - 1, Math.max(0, Math.floor(r * pts.length)));
-      return pts[idx];
-    };
-
-    const s1Mid = ptAtRatio(s1Ratio * 0.52);
-    const s2Mid = ptAtRatio(s1Ratio + (s2EndRatio - s1Ratio) * 0.5);
-    const s3Mid = ptAtRatio(s2EndRatio + (1 - s2EndRatio) * 0.5);
-
-    // Build 25 contiguous SVG microPaths along the centerline
+    // Build 25 contiguous arc-length microPaths along the centerline
     const microPaths: string[] = [];
-    if (pts.length >= 25) {
-      const segLen = pts.length / 25;
-      for (let i = 0; i < 25; i++) {
-        const start = Math.floor(i * segLen);
-        const end = i === 24 ? pts.length : Math.min(pts.length, Math.floor((i + 1) * segLen) + 1);
-        const segPts = pts.slice(start, end);
-        if (i === 24 && pts.length > 0) {
-          segPts.push(pts[0]);
-        }
-        if (segPts.length > 1) {
-          microPaths.push(
-            segPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
-          );
+    const subStepsPerMicro = 10;
+    for (let i = 0; i < 25; i++) {
+      const sStart = (i / 25) * totalArcLen;
+      const sEnd = ((i + 1) / 25) * totalArcLen;
+      const segPts: Point2D[] = [];
+      for (let k = 0; k <= subStepsPerMicro; k++) {
+        segPts.push(pointAtArc(sStart + ((sEnd - sStart) * k) / subStepsPerMicro));
+      }
+      microPaths.push(
+        segPts.map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ")
+      );
+    }
+
+    // Uniform arc-length resampling around closed loop (spacing-invariant)
+    const M = 280;
+    const ds = totalArcLen / M;
+    const samples: Point2D[] = new Array(M);
+    for (let k = 0; k < M; k++) {
+      samples[k] = pointAtArc(k * ds);
+    }
+
+    // Local tangent & scale-invariant curvature |dTheta / ds| * totalArcLen (rad/lap)
+    const thetas = new Array<number>(M);
+    for (let k = 0; k < M; k++) {
+      const prev = samples[(k - 1 + M) % M];
+      const next = samples[(k + 1) % M];
+      thetas[k] = Math.atan2(next.y - prev.y, next.x - prev.x);
+    }
+
+    const rawCurv = new Array<number>(M);
+    for (let k = 0; k < M; k++) {
+      const t1 = thetas[(k - 1 + M) % M];
+      const t2 = thetas[(k + 1) % M];
+      rawCurv[k] = Math.abs(wrapAngle(t2 - t1)) / (2 / M);
+    }
+    const normCurvature = new Array<number>(M);
+    for (let k = 0; k < M; k++) {
+      normCurvature[k] =
+        (rawCurv[(k - 1 + M) % M] + 2 * rawCurv[k] + rawCurv[(k + 1) % M]) / 4;
+    }
+
+    const straightThreshold = 7.2;
+    const isStraight = normCurvature.map((c) => c < straightThreshold);
+
+    // Merge micro-gaps (< 3% of loop) only when collinear (no chicane bridging)
+    const maxGap = Math.max(2, Math.floor(M * 0.03));
+    const filled = [...isStraight];
+    if (!filled.every(Boolean) && filled.some(Boolean)) {
+      const firstTrue = filled.indexOf(true);
+      let i = firstTrue;
+      let scanned = 0;
+      while (scanned < M) {
+        if (!filled[i % M]) {
+          const gapStart = i;
+          let count = 0;
+          while (count < M && !filled[(gapStart + count) % M]) {
+            count++;
+          }
+          if (count > 0 && count <= maxGap) {
+            const pA = samples[(gapStart - 1 + M) % M];
+            const pB = samples[(gapStart + count) % M];
+            const chordDx = pB.x - pA.x;
+            const chordDy = pB.y - pA.y;
+            const chordLen = Math.hypot(chordDx, chordDy) || 1;
+            const turnAcross = Math.abs(
+              wrapAngle(thetas[(gapStart + count) % M] - thetas[(gapStart - 1 + M) % M])
+            );
+            let maxDev = 0;
+            let maxGapCurv = 0;
+            for (let g = 0; g < count; g++) {
+              const p = samples[(gapStart + g) % M];
+              const perp = Math.abs((p.x - pA.x) * chordDy - (p.y - pA.y) * chordDx) / chordLen;
+              if (perp > maxDev) maxDev = perp;
+              const c = normCurvature[(gapStart + g) % M];
+              if (c > maxGapCurv) maxGapCurv = c;
+            }
+            if (turnAcross < 0.25 && maxDev < 2.0 && maxGapCurv < 13) {
+              for (let g = 0; g < count; g++) filled[(gapStart + g) % M] = true;
+            }
+          }
+          i += count;
+          scanned += count;
         } else {
-          microPaths.push("");
+          i++;
+          scanned++;
         }
       }
     }
 
-    // Build parallel green dashed DRS zone along a straight segment (~55% to 72% of lap)
-    const drsStartIdx = Math.floor(pts.length * 0.56);
-    const drsEndIdx = Math.min(pts.length - 1, Math.floor(pts.length * 0.72));
-    const drsSlice = pts.slice(drsStartIdx, drsEndIdx + 1);
-    const drsOffsetPts = drsSlice.map((p, i) => {
-      const next = drsSlice[Math.min(drsSlice.length - 1, i + 1)];
-      const prev = drsSlice[Math.max(0, i - 1)];
-      const dx = next.x - prev.x;
-      const dy = next.y - prev.y;
-      const len = Math.hypot(dx, dy) || 1;
-      let nx = -dy / len;
-      let ny = dx / len;
-      // Push outward from track center
-      if ((p.x - cx) * nx + (p.y - cy) * ny < 0) {
-        nx = -nx;
-        ny = -ny;
+    // Extract contiguous closed-loop straight runs (preserving wrap-around across index 0)
+    const runs: Array<{ start: number; len: number }> = [];
+    if (filled.every(Boolean)) {
+      runs.push({ start: 0, len: M });
+    } else if (filled.some(Boolean)) {
+      const firstFalse = filled.indexOf(false);
+      let idx = (firstFalse + 1) % M;
+      let visited = 0;
+      while (visited < M) {
+        if (filled[idx]) {
+          const start = idx;
+          let len = 0;
+          while (visited < M && filled[idx]) {
+            len++;
+            idx = (idx + 1) % M;
+            visited++;
+          }
+          runs.push({ start, len });
+        } else {
+          idx = (idx + 1) % M;
+          visited++;
+        }
       }
-      return { x: p.x + nx * 13, y: p.y + ny * 13 };
+    }
+
+    const minRunSteps = Math.max(8, Math.round(M * 0.035));
+    const scoredRuns = runs
+      .filter((r) => r.len >= minRunSteps)
+      .map((r) => {
+        const trim = Math.max(1, Math.round(r.len * 0.12));
+        const tLen = Math.max(4, r.len - 2 * trim);
+        const tStart = (r.start + trim) % M;
+
+        let maxC = 0;
+        for (let t = 0; t < tLen; t++) {
+          const c = normCurvature[(tStart + t) % M];
+          if (c > maxC) maxC = c;
+        }
+        const pA = samples[tStart];
+        const pB = samples[(tStart + tLen - 1) % M];
+        const chordLen = Math.hypot(pB.x - pA.x, pB.y - pA.y);
+        const arcLen = (r.len - 1) * ds;
+        const trimmedArcLen = (tLen - 1) * ds;
+        const straightness = chordLen / Math.max(1e-6, trimmedArcLen);
+
+        let containsSF = false;
+        for (let k = 0; k < r.len; k++) {
+          if ((r.start + k) % M === 0) {
+            containsSF = true;
+            break;
+          }
+        }
+        const score = arcLen * straightness * straightness * (containsSF ? 1.35 : 1.0);
+        return { ...r, tStart, tLen, trimmedArcLen, straightness, maxC, containsSF, score };
+      })
+      .filter((r) => r.straightness >= 0.96 && r.maxC < 14)
+      .sort((a, b) => b.score - a.score);
+
+    const targetZones = Math.min(3, Math.max(1, circuit.drsZones));
+    const pickedZones = scoredRuns.slice(0, targetZones);
+
+    // Outward tangent/normal helper over +/-20px arc-length window
+    const halfTanPxSteps = Math.max(2, Math.round(20 / ds));
+    const tangentNormalAtSample = (k: number) => {
+      const pPrev = samples[(k - halfTanPxSteps + M) % M];
+      const pNext = samples[(k + halfTanPxSteps) % M];
+      const dx = pNext.x - pPrev.x;
+      const dy = pNext.y - pPrev.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const tx = dx / len;
+      const ty = dy / len;
+      const nx = outwardLeft > 0 ? ty : -ty;
+      const ny = outwardLeft > 0 ? -tx : tx;
+      return { t: { x: tx, y: ty }, n: { x: nx, y: ny } };
+    };
+
+    // Offset parallel Straight Mode / DRS paths cleanly outside the track casing
+    const OFFSET_DIST = 13.5;
+    const isNearZone = (k: number, start: number, len: number, margin: number) => {
+      for (let d = -margin; d < len + margin; d++) {
+        if (((start + d) % M + M) % M === k) return true;
+      }
+      return false;
+    };
+
+    const drsSubPaths = pickedZones.map((zone) => {
+      const rawNormals: Point2D[] = [];
+      for (let t = 0; t < zone.tLen; t++) {
+        rawNormals.push(tangentNormalAtSample((zone.tStart + t) % M).n);
+      }
+      const smoothNormals = rawNormals.map((_, idx) => {
+        let sx = 0;
+        let sy = 0;
+        for (let w = -2; w <= 2; w++) {
+          const j = Math.min(rawNormals.length - 1, Math.max(0, idx + w));
+          sx += rawNormals[j].x;
+          sy += rawNormals[j].y;
+        }
+        const sl = Math.hypot(sx, sy) || 1;
+        return { x: sx / sl, y: sy / sl };
+      });
+
+      const minClearanceForSide = (sign: number) => {
+        let minClear = Infinity;
+        for (let t = 0; t < zone.tLen; t++) {
+          const base = samples[(zone.tStart + t) % M];
+          const n = smoothNormals[t];
+          const ox = base.x + sign * n.x * OFFSET_DIST;
+          const oy = base.y + sign * n.y * OFFSET_DIST;
+          for (let j = 0; j < M; j++) {
+            if (isNearZone(j, zone.tStart, zone.tLen, 8)) continue;
+            const d = Math.hypot(ox - samples[j].x, oy - samples[j].y);
+            if (d < minClear) minClear = d;
+          }
+        }
+        return minClear;
+      };
+
+      const clearPos = minClearanceForSide(1);
+      const clearNeg = minClearanceForSide(-1);
+      const sideSign = clearPos < 14 && clearNeg > clearPos + 1.5 ? -1 : 1;
+
+      const offsetPts = smoothNormals.map((n, t) => {
+        const base = samples[(zone.tStart + t) % M];
+        return {
+          x: base.x + sideSign * n.x * OFFSET_DIST,
+          y: base.y + sideSign * n.y * OFFSET_DIST,
+        };
+      });
+      return offsetPts
+        .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+        .join(" ");
     });
-    const drsSubPath =
-      drsOffsetPts.length > 1
-        ? drsOffsetPts
-            .map((p, idx) => `${idx === 0 ? "M" : "L"} ${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-            .join(" ")
-        : "";
 
-    const drsDetPt = ptAtRatio(0.53);
-    const speedTrapPt = ptAtRatio(0.86);
+    const primaryZone = pickedZones[0] ?? null;
+    const longestZone =
+      pickedZones.length > 0
+        ? pickedZones.reduce(
+            (best, z) => (z.trimmedArcLen > best.trimmedArcLen ? z : best),
+            pickedZones[0]
+          )
+        : null;
 
-    const p0 = pts[0];
-    const p1 = pts[Math.min(pts.length - 1, 4)];
-    const sfTangentAngle = (Math.atan2(p1.y - p0.y, p1.x - p0.x) * 180) / Math.PI;
+    // Precompute corner badge positions and register occupied bounding boxes
+    const occupied: OccupiedBox[] = [];
+    const cornerBadges = circuit.corners.map((c) => {
+      const vx = c.x - cx;
+      const vy = c.y - cy;
+      const vLen = Math.hypot(vx, vy) || 1;
+      const bx = Math.min(556, Math.max(4, c.x + (vx / vLen) * 18));
+      const by = Math.min(318, Math.max(4, c.y + (vy / vLen) * 18));
+      occupied.push({ x: bx, y: by, halfW: 11, halfH: 11 });
+      return { x: bx, y: by };
+    });
+    occupied.push({
+      x: circuit.startFinish.x,
+      y: circuit.startFinish.y,
+      halfW: 11,
+      halfH: 11,
+    });
+
+    // S/F tangent angle & non-overlapping S/F badge
+    const sfPrev = pointAtArc(-6);
+    const sfNext = pointAtArc(6);
+    const sfTangentAngle = (Math.atan2(sfNext.y - sfPrev.y, sfNext.x - sfPrev.x) * 180) / Math.PI;
+    const sfTN = tangentNormalAtSample(0);
+    const sfLabelPos = placeNonOverlapping(
+      circuit.startFinish,
+      sfTN.n,
+      sfTN.t,
+      14,
+      7,
+      occupied,
+      samples
+    );
+    occupied.push({ x: sfLabelPos.x, y: sfLabelPos.y, halfW: 14, halfH: 7 });
+
+    // Sector callout pills along arc-length midpoints avoiding collisions
+    const s1AnchorIdx = Math.round(s1Ratio * 0.52 * M) % M;
+    const s2AnchorIdx = Math.round((s1Ratio + (s2EndRatio - s1Ratio) * 0.5) * M) % M;
+    const s3AnchorIdx = Math.round((s2EndRatio + (1 - s2EndRatio) * 0.5) * M) % M;
+
+    const s1Anchor = samples[s1AnchorIdx];
+    const s1TN = tangentNormalAtSample(s1AnchorIdx);
+    const s1Mid = placeNonOverlapping(s1Anchor, s1TN.n, s1TN.t, 27, 7.5, occupied, samples);
+    occupied.push({ x: s1Mid.x, y: s1Mid.y, halfW: 27, halfH: 7.5 });
+
+    const s2Anchor = samples[s2AnchorIdx];
+    const s2TN = tangentNormalAtSample(s2AnchorIdx);
+    const s2Mid = placeNonOverlapping(s2Anchor, s2TN.n, s2TN.t, 27, 7.5, occupied, samples);
+    occupied.push({ x: s2Mid.x, y: s2Mid.y, halfW: 27, halfH: 7.5 });
+
+    const s3Anchor = samples[s3AnchorIdx];
+    const s3TN = tangentNormalAtSample(s3AnchorIdx);
+    const s3Mid = placeNonOverlapping(s3Anchor, s3TN.n, s3TN.t, 27, 7.5, occupied, samples);
+    occupied.push({ x: s3Mid.x, y: s3Mid.y, halfW: 27, halfH: 7.5 });
+
+    // Primary Straight Mode / DRS detection dot & pill near entry of primary straightaway
+    const drsEntryOffset = primaryZone
+      ? Math.min(primaryZone.tLen - 1, Math.max(0, Math.round(primaryZone.tLen * 0.08)))
+      : 0;
+    const drsIdx = primaryZone ? (primaryZone.tStart + drsEntryOffset) % M : Math.round(M * 0.05);
+    const drsDetPt = samples[drsIdx];
+    const drsTN = tangentNormalAtSample(drsIdx);
+    const drsPillPos = placeNonOverlapping(drsDetPt, drsTN.n, drsTN.t, 48, 8.5, occupied, samples);
+    occupied.push({ x: drsPillPos.x, y: drsPillPos.y, halfW: 48, halfH: 8.5 });
+
+    // Speed trap dot & pill at ~88% of the single longest straightaway before braking zone
+    const trapOffset = longestZone
+      ? Math.min(longestZone.tLen - 1, Math.max(0, Math.round(longestZone.tLen * 0.88)))
+      : 0;
+    const trapIdx = longestZone ? (longestZone.tStart + trapOffset) % M : Math.round(M * 0.88);
+    const speedTrapPt = samples[trapIdx];
+    const trapTN = tangentNormalAtSample(trapIdx);
+    const speedTrapPillPos = placeNonOverlapping(
+      speedTrapPt,
+      trapTN.n,
+      trapTN.t,
+      34,
+      8.5,
+      occupied,
+      samples
+    );
 
     return {
       center: { x: cx, y: cy },
@@ -154,10 +568,17 @@ export function F1CircuitMap({
       s1Mid,
       s2Mid,
       s3Mid,
-      drsSubPath,
+      s1Anchor,
+      s2Anchor,
+      s3Anchor,
+      drsSubPaths,
       drsDetPt,
+      drsPillPos,
       speedTrapPt,
+      speedTrapPillPos,
       sfTangentAngle,
+      sfLabelPos,
+      cornerBadges,
       microPaths,
     };
   }, [circuit]);
@@ -212,14 +633,14 @@ export function F1CircuitMap({
               Speed Heatmap
             </button>
           </div>
-          <span className="font-mono text-[11px] text-muted">
+          <span className="font-mono text-[11px] tabular-nums text-muted">
             Click turn badge (01–{String(circuit.corners.length).padStart(2, "0")})
           </span>
         </div>
       )}
 
       {/* Dynamic Map Legend */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-1 font-mono text-[11px] tabular-nums">
         {mapMode === "dominance" ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
@@ -261,18 +682,18 @@ export function F1CircuitMap({
               <span className="h-2.5 w-4 rounded-xs bg-[#F5C400]" />
               SECTOR 3
             </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#18C93E]">
-              <span className="h-2 w-3.5 border-b-2 border-dashed border-[#18C93E]" />
-              DRS ZONE ({circuit.drsZones})
+            <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
+              <span className="h-2 w-4 border-b-2 border-dashed border-[#18C93E]" />
+              STRAIGHT / DRS ZONES ({geo.drsSubPaths.length || circuit.drsZones})
             </span>
-            <span className="inline-flex items-center gap-1.5 font-semibold text-[#FF00D4]">
+            <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
               <span className="size-2 rounded-full bg-[#FF00D4]" />
               SPEED TRAP
             </span>
           </div>
         )}
         {!onMapModeChange && (
-          <span className="text-muted">
+          <span className="tabular-nums text-muted">
             Click turn badge (01–{String(circuit.corners.length).padStart(2, "0")})
           </span>
         )}
@@ -290,37 +711,47 @@ export function F1CircuitMap({
           role="img"
           aria-label={`Official F1 3-Sector broadcast circuit map of ${circuit.officialName}`}
         >
-          {/* 1. Outer Subtle Kerb / Casing */}
+          {/* 1. Outer Kerb Edge & Track Casing */}
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="#2E2E3A"
-            strokeWidth="20"
+            stroke="#3C3C4E"
+            strokeWidth="21"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <path
+            d={circuit.svgPath}
+            fill="none"
+            stroke="#242430"
+            strokeWidth="18.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* 2. Thick Dark Asphalt Track Bed (#15151E) */}
+          {/* 2. Thick Dark Asphalt Track Bed (#14141D) */}
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="#15151E"
-            strokeWidth="15"
+            stroke="#14141D"
+            strokeWidth="14.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* 3. Parallel Green Dashed DRS Zone Line */}
-          {geo.drsSubPath && (
+          {/* 3. Parallel Green Dashed Straight Mode / DRS Zone Lines */}
+          {geo.drsSubPaths.map((subPath, idx) => (
             <path
-              d={geo.drsSubPath}
+              key={`drs-zone-${idx}`}
+              d={subPath}
               fill="none"
               stroke="#18C93E"
-              strokeWidth="3.5"
-              strokeDasharray="3 3.5"
+              strokeWidth="3.2"
+              strokeDasharray="4 3.5"
               strokeLinecap="butt"
+              strokeLinejoin="round"
             />
-          )}
+          ))}
 
           {/* 4. Racing Line: Micro-Sectors (Dominance / Speed) or Discrete 3-Sector Colored Line */}
           {mapMode === "dominance" && microSectors && microSectors.length > 0 && geo.microPaths.length > 0 ? (
@@ -411,151 +842,206 @@ export function F1CircuitMap({
             </g>
           ))}
 
-          {/* 6. Inline Sector Callout Pills */}
+          {/* 6. Inline Sector Callout Pills (collision-avoided) */}
           {!compact && (
             <>
-              <g transform={`translate(${geo.s1Mid.x}, ${geo.s1Mid.y})`}>
-                <rect
-                  x="-26"
-                  y="-7"
-                  width="52"
-                  height="14"
-                  rx="4"
-                  fill="#15151E"
+              <g>
+                <line
+                  x1={geo.s1Anchor.x}
+                  y1={geo.s1Anchor.y}
+                  x2={geo.s1Mid.x}
+                  y2={geo.s1Mid.y}
                   stroke="#E10600"
-                  strokeWidth="1.2"
+                  strokeOpacity="0.45"
+                  strokeWidth="1"
                 />
-                <text
-                  x="0"
-                  y="3"
-                  textAnchor="middle"
-                  fontSize="7.5"
-                  fontWeight="800"
-                  fill="#E10600"
-                  className="font-mono"
-                >
-                  SECTOR 1
-                </text>
+                <g transform={`translate(${geo.s1Mid.x.toFixed(1)}, ${geo.s1Mid.y.toFixed(1)})`}>
+                  <rect
+                    x="-26"
+                    y="-7"
+                    width="52"
+                    height="14"
+                    rx="4"
+                    fill="#111119"
+                    stroke="#E10600"
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x="0"
+                    y="2.8"
+                    textAnchor="middle"
+                    fontSize="7.2"
+                    fontWeight="800"
+                    fill="#FF5A54"
+                    className="font-mono"
+                  >
+                    SECTOR 1
+                  </text>
+                </g>
               </g>
-              <g transform={`translate(${geo.s2Mid.x}, ${geo.s2Mid.y})`}>
-                <rect
-                  x="-26"
-                  y="-7"
-                  width="52"
-                  height="14"
-                  rx="4"
-                  fill="#15151E"
+              <g>
+                <line
+                  x1={geo.s2Anchor.x}
+                  y1={geo.s2Anchor.y}
+                  x2={geo.s2Mid.x}
+                  y2={geo.s2Mid.y}
                   stroke="#00C3FF"
-                  strokeWidth="1.2"
+                  strokeOpacity="0.45"
+                  strokeWidth="1"
                 />
-                <text
-                  x="0"
-                  y="3"
-                  textAnchor="middle"
-                  fontSize="7.5"
-                  fontWeight="800"
-                  fill="#00C3FF"
-                  className="font-mono"
-                >
-                  SECTOR 2
-                </text>
+                <g transform={`translate(${geo.s2Mid.x.toFixed(1)}, ${geo.s2Mid.y.toFixed(1)})`}>
+                  <rect
+                    x="-26"
+                    y="-7"
+                    width="52"
+                    height="14"
+                    rx="4"
+                    fill="#111119"
+                    stroke="#00C3FF"
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x="0"
+                    y="2.8"
+                    textAnchor="middle"
+                    fontSize="7.2"
+                    fontWeight="800"
+                    fill="#38BDF8"
+                    className="font-mono"
+                  >
+                    SECTOR 2
+                  </text>
+                </g>
               </g>
-              <g transform={`translate(${geo.s3Mid.x}, ${geo.s3Mid.y})`}>
-                <rect
-                  x="-26"
-                  y="-7"
-                  width="52"
-                  height="14"
-                  rx="4"
-                  fill="#15151E"
+              <g>
+                <line
+                  x1={geo.s3Anchor.x}
+                  y1={geo.s3Anchor.y}
+                  x2={geo.s3Mid.x}
+                  y2={geo.s3Mid.y}
                   stroke="#F5C400"
-                  strokeWidth="1.2"
+                  strokeOpacity="0.45"
+                  strokeWidth="1"
                 />
-                <text
-                  x="0"
-                  y="3"
-                  textAnchor="middle"
-                  fontSize="7.5"
-                  fontWeight="800"
-                  fill="#F5C400"
-                  className="font-mono"
-                >
-                  SECTOR 3
-                </text>
+                <g transform={`translate(${geo.s3Mid.x.toFixed(1)}, ${geo.s3Mid.y.toFixed(1)})`}>
+                  <rect
+                    x="-26"
+                    y="-7"
+                    width="52"
+                    height="14"
+                    rx="4"
+                    fill="#111119"
+                    stroke="#F5C400"
+                    strokeWidth="1.2"
+                  />
+                  <text
+                    x="0"
+                    y="2.8"
+                    textAnchor="middle"
+                    fontSize="7.2"
+                    fontWeight="800"
+                    fill="#FACC15"
+                    className="font-mono"
+                  >
+                    SECTOR 3
+                  </text>
+                </g>
               </g>
             </>
           )}
 
-          {/* 7. DRS Detection Marker (Green Dot + Badge) */}
+          {/* 7. Straight Mode / DRS Detection Marker & Pill */}
           <g>
+            {!compact && (
+              <line
+                x1={geo.drsDetPt.x}
+                y1={geo.drsDetPt.y}
+                x2={geo.drsPillPos.x}
+                y2={geo.drsPillPos.y}
+                stroke="#18C93E"
+                strokeOpacity="0.55"
+                strokeWidth="1.1"
+              />
+            )}
             <circle
               cx={geo.drsDetPt.x}
               cy={geo.drsDetPt.y}
-              r="5.5"
+              r="5.2"
               fill="#18C93E"
               stroke="#0B0B10"
               strokeWidth="1.8"
             />
             {!compact && (
               <g
-                transform={`translate(${
-                  geo.drsDetPt.x + (geo.drsDetPt.x > geo.center.x ? 38 : -38)
-                }, ${geo.drsDetPt.y - 18})`}
+                transform={`translate(${geo.drsPillPos.x.toFixed(1)}, ${geo.drsPillPos.y.toFixed(1)})`}
               >
                 <rect
-                  x="-32"
-                  y="-9"
-                  width="64"
-                  height="18"
+                  x="-47"
+                  y="-8"
+                  width="94"
+                  height="16"
                   rx="4"
-                  fill="#18C93E"
+                  fill="#111119"
+                  stroke="#18C93E"
+                  strokeWidth="1.25"
                 />
                 <text
                   x="0"
-                  y="3"
+                  y="2.6"
                   textAnchor="middle"
-                  fontSize="7"
+                  fontSize="6.6"
                   fontWeight="800"
-                  fill="#FFFFFF"
+                  fill="#4ADE80"
                   className="font-mono"
                 >
-                  DRS ZONE
+                  STRAIGHT MODE / DRS
                 </text>
               </g>
             )}
           </g>
 
-          {/* 8. Speed Trap Marker (Magenta Dot + Badge) */}
+          {/* 8. Speed Trap Marker & Pill (at ~88% of single longest straightaway) */}
           <g>
+            {!compact && (
+              <line
+                x1={geo.speedTrapPt.x}
+                y1={geo.speedTrapPt.y}
+                x2={geo.speedTrapPillPos.x}
+                y2={geo.speedTrapPillPos.y}
+                stroke="#FF00D4"
+                strokeOpacity="0.55"
+                strokeWidth="1.1"
+              />
+            )}
             <circle
               cx={geo.speedTrapPt.x}
               cy={geo.speedTrapPt.y}
-              r="5.5"
+              r="5.2"
               fill="#FF00D4"
               stroke="#0B0B10"
               strokeWidth="1.8"
             />
             {!compact && (
               <g
-                transform={`translate(${
-                  geo.speedTrapPt.x + (geo.speedTrapPt.x > geo.center.x ? 38 : -38)
-                }, ${geo.speedTrapPt.y + 18})`}
+                transform={`translate(${geo.speedTrapPillPos.x.toFixed(1)}, ${geo.speedTrapPillPos.y.toFixed(1)})`}
               >
                 <rect
-                  x="-32"
-                  y="-9"
-                  width="64"
-                  height="18"
+                  x="-33"
+                  y="-8"
+                  width="66"
+                  height="16"
                   rx="4"
-                  fill="#FF00D4"
+                  fill="#111119"
+                  stroke="#FF00D4"
+                  strokeWidth="1.25"
                 />
                 <text
                   x="0"
-                  y="3"
+                  y="2.6"
                   textAnchor="middle"
-                  fontSize="7"
+                  fontSize="6.8"
                   fontWeight="800"
-                  fill="#FFFFFF"
+                  fill="#F472B6"
                   className="font-mono"
                 >
                   SPEED TRAP
@@ -564,31 +1050,58 @@ export function F1CircuitMap({
             )}
           </g>
 
-          {/* 9. Start / Finish Line Checkered Marker & Direction Arrow */}
-          <g transform={`translate(${circuit.startFinish.x}, ${circuit.startFinish.y})`}>
-            <rect
-              x="-8"
-              y="-8"
-              width="16"
-              height="16"
-              rx="3"
-              fill="#FFFFFF"
-              stroke="#0B0B10"
-              strokeWidth="1.5"
+          {/* 9. Start / Finish Line Checkered Strip (tangent-aligned) & S/F Pill */}
+          <g>
+            <line
+              x1={circuit.startFinish.x}
+              y1={circuit.startFinish.y}
+              x2={geo.sfLabelPos.x}
+              y2={geo.sfLabelPos.y}
+              stroke="#E2E8F0"
+              strokeOpacity="0.5"
+              strokeWidth="1"
             />
-            <rect x="-8" y="-8" width="8" height="8" fill="#15151E" />
-            <rect x="0" y="0" width="8" height="8" fill="#15151E" />
-            <text
-              x="0"
-              y="-13"
-              textAnchor="middle"
-              fontSize="8"
-              fontWeight="800"
-              fill="#FFFFFF"
-              className="font-mono"
+            <g
+              transform={`translate(${circuit.startFinish.x}, ${circuit.startFinish.y}) rotate(${geo.sfTangentAngle.toFixed(1)})`}
             >
-              S/F
-            </text>
+              <rect
+                x="-3.5"
+                y="-8.5"
+                width="7"
+                height="17"
+                rx="1.2"
+                fill="#FFFFFF"
+                stroke="#0B0B10"
+                strokeWidth="1.2"
+              />
+              <rect x="-3.5" y="-8.5" width="3.5" height="4.25" fill="#14141D" />
+              <rect x="0" y="-4.25" width="3.5" height="4.25" fill="#14141D" />
+              <rect x="-3.5" y="0" width="3.5" height="4.25" fill="#14141D" />
+              <rect x="0" y="4.25" width="3.5" height="4.25" fill="#14141D" />
+            </g>
+            <g transform={`translate(${geo.sfLabelPos.x.toFixed(1)}, ${geo.sfLabelPos.y.toFixed(1)})`}>
+              <rect
+                x="-13"
+                y="-6.5"
+                width="26"
+                height="13"
+                rx="3.5"
+                fill="#111119"
+                stroke="#E2E8F0"
+                strokeWidth="1.1"
+              />
+              <text
+                x="0"
+                y="2.6"
+                textAnchor="middle"
+                fontSize="7.2"
+                fontWeight="800"
+                fill="#FFFFFF"
+                className="font-mono"
+              >
+                S/F
+              </text>
+            </g>
           </g>
 
           {/* 10. Zero-Padded Dark Circular Corner Badges Offset From Apexes */}
@@ -596,20 +1109,14 @@ export function F1CircuitMap({
             const isSelected = idx === activeCornerIdx;
             const rawNum = c.short.replace(/[^0-9]/g, "") || String(idx + 1);
             const paddedNum = rawNum.padStart(2, "0");
-
-            // Compute radial outward vector from track center so badge sits neatly off the racing line
-            const vx = c.x - geo.center.x;
-            const vy = c.y - geo.center.y;
-            const vLen = Math.hypot(vx, vy) || 1;
-            const offsetDist = 18;
-            const bx = Math.min(556, Math.max(4, c.x + (vx / vLen) * offsetDist));
-            const by = Math.min(318, Math.max(4, c.y + (vy / vLen) * offsetDist));
+            const badgePos = geo.cornerBadges[idx] ?? { x: c.x, y: c.y };
 
             return (
               <g
                 key={c.name}
                 role={onSelectCorner ? "button" : undefined}
                 tabIndex={onSelectCorner ? 0 : undefined}
+                aria-label={onSelectCorner ? `Select ${c.name} (Turn ${paddedNum})` : undefined}
                 onClick={() => onSelectCorner?.(idx)}
                 onKeyDown={(e) => {
                   if (onSelectCorner && (e.key === "Enter" || e.key === " ")) {
@@ -617,15 +1124,15 @@ export function F1CircuitMap({
                     onSelectCorner(idx);
                   }
                 }}
-                className={onSelectCorner ? "cursor-pointer" : ""}
+                className={onSelectCorner ? "cursor-pointer focus:outline-none" : ""}
               >
                 {/* Leader pin from apex to badge */}
                 <line
                   x1={c.x}
                   y1={c.y}
-                  x2={bx}
-                  y2={by}
-                  stroke={isSelected ? "#E10600" : "#525264"}
+                  x2={badgePos.x}
+                  y2={badgePos.y}
+                  stroke={isSelected ? "#E10600" : "#5A5A70"}
                   strokeWidth="1.2"
                 />
                 {/* Small apex dot on track */}
@@ -637,21 +1144,21 @@ export function F1CircuitMap({
                 />
                 {/* Dark circular badge */}
                 <circle
-                  cx={bx}
-                  cy={by}
-                  r={isSelected ? "11.5" : "9.5"}
-                  fill={isSelected ? "#E10600" : "#15151E"}
-                  stroke={isSelected ? "#FFFFFF" : "#3F3F50"}
+                  cx={badgePos.x}
+                  cy={badgePos.y}
+                  r={isSelected ? "11" : "9.5"}
+                  fill={isSelected ? "#D00500" : "#14141E"}
+                  stroke={isSelected ? "#FFFFFF" : "#5A5A70"}
                   strokeWidth={isSelected ? "2" : "1.5"}
                 />
                 <text
-                  x={bx}
-                  y={by + 3.2}
+                  x={badgePos.x}
+                  y={badgePos.y + 3.1}
                   textAnchor="middle"
-                  fontSize="8.5"
+                  fontSize="8.2"
                   fontWeight="800"
                   fill="#FFFFFF"
-                  className="font-mono"
+                  className="font-mono tabular-nums"
                 >
                   {paddedNum}
                 </text>
