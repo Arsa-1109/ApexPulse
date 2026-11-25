@@ -1,7 +1,7 @@
 import json
 from typing import List, Optional, Union
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     # FastF1 Cache Directory
     FASTF1_CACHE_DIR: str = "./.fastf1_cache"
 
+    # Optional AI / LLM API keys (set via environment or .env; never commit real keys)
+    GEMINI_API_KEY: Optional[str] = None
+    GOOGLE_API_KEY: Optional[str] = None
+
     @field_validator("BACKEND_CORS_ORIGINS", mode="after")
     @classmethod
     def assemble_cors_origins(cls, v: Union[str, List[str]]) -> List[str]:
@@ -49,8 +53,12 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in v if str(item).strip()]
         return []
 
-    class Config:
-        case_sensitive = True
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=True,
+        extra="ignore",
+    )
 
 
 settings = Settings()

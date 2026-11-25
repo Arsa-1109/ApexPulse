@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
 from fastapi import APIRouter
 
+from app.core.config import settings
 from app.models.schemas import AiActionItem, AiDiagnoseRequest, AiDiagnoseResponse
 
 logger = logging.getLogger("apexpulse.ai")
@@ -273,7 +274,12 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     Evaluates current user filters, counterfactual pit rollout, and telemetry deltas.
     """
     # 1. Check if external Gemini API key is available
-    api_key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+    api_key = (
+        os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GOOGLE_API_KEY")
+        or settings.GEMINI_API_KEY
+        or settings.GOOGLE_API_KEY
+    )
     fallback_reason = "missing_api_key"
 
     if api_key:

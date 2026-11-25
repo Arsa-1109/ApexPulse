@@ -1,14 +1,14 @@
 # ApexPulse: Formula 1 Strategy & Spatial Telemetry Platform
 
-[![Course](https://img.shields.io/badge/Course-24CIE554%20Full%20Stack-red.svg)](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/SPEC.md)
-[![UI Spec](https://img.shields.io/badge/UI%20Spec-Multi--Page%20Visual%20UX-blue.svg)](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md)
-[![Status](https://img.shields.io/badge/Status-Milestone%203%20Active-emerald.svg)](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/ROADMAP.md)
+![Course](https://img.shields.io/badge/Course-24CIE554%20Full%20Stack-red.svg)
+![UI Spec](https://img.shields.io/badge/UI%20Spec-Multi--Page%20Visual%20UX-blue.svg)
+[![Deployment](https://img.shields.io/badge/Deploy-Vercel%20%2B%20Render-emerald.svg)](./DEPLOYMENT.md)
 
 **ApexPulse** is a visual-first Formula 1 race-engineering and strategy platform built for **24CIE554 Full Stack Development** (Ramaiah Institute of Technology) by **Arya Salimatt (`1MS24CI024`)** and **Aditya Jibrael (`1MS24CI008`)**.
 
 ---
 
-## Multi-Page Architecture & UX Features ([`.planning/UI-SPEC.md`](file:///C:/Users/arsal/Desktop/Codes/ApexPulse/.planning/UI-SPEC.md))
+## Multi-Page Architecture & UX Features
 
 - **Dedicated Feature Routes (Zero Single-Page Scroll Clutter):**
   - `/` — **Visual Landing Page & Route Hub** *(Bespoke visual design co-created with Arya)*.

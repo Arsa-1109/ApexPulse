@@ -43,3 +43,10 @@ next-env.d.ts
 Thumbs.db
 .vscode/
 .idea/
+
+# Internal planning, spec, and audit docs (local only)
+.planning/
+BRANCH_SPEC_AUDIT.md
+GUIDELINES.md
+LANDING-PAGE-PLAN.md
+SPEC.md

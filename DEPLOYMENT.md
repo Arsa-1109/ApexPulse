@@ -7,8 +7,8 @@ This guide provides the deployment strategy for **ApexPulse** (Course: **24CIE55
 ## 1. Architecture & Deployment Strategy
 
 ApexPulse consists of two independent tiers:
-1. **Frontend:** Next.js 14 Web App in [`apps/web`](file:///c:/Users/arsal/Desktop/Codes/ApexPulse/apps/web) &rarr; Deployed to **Vercel**.
-2. **Backend:** FastAPI API in [`apps/api`](file:///c:/Users/arsal/Desktop/Codes/ApexPulse/apps/api) &rarr; Deployed to **Render** (or Docker).
+1. **Frontend:** Next.js 14 Web App in [`apps/web`](apps/web) &rarr; Deployed to **Vercel**.
+2. **Backend:** FastAPI API in [`apps/api`](apps/api) &rarr; Deployed to **Render** (or Docker).
 3. **Emergency Classroom Fallback:** Instant HTTPS Local Tunnel (**Cloudflare Tunnel** or **Localtunnel**) directly from your laptop to protect against free-tier sleeping or slow campus Wi-Fi.
 
 ```
@@ -44,7 +44,7 @@ ApexPulse consists of two independent tiers:
 2. Log in to [Render Dashboard](https://dashboard.render.com/).
 3. Click **"New +"** &rarr; **"Blueprint"**.
 4. Select your `ApexPulse` repository.
-5. Render will automatically detect [`render.yaml`](file:///c:/Users/arsal/Desktop/Codes/ApexPulse/render.yaml) and configure the web service with:
+5. Render will automatically detect [`render.yaml`](render.yaml) and configure the web service with:
    - **Root Directory:** `apps/api`
    - **Build Command:** `pip install -r requirements.txt`
    - **Start Command:** `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
