@@ -2,7 +2,7 @@
 
 ![Course](https://img.shields.io/badge/Course-24CIE554%20Full%20Stack-red.svg)
 ![UI Spec](https://img.shields.io/badge/UI%20Spec-Multi--Page%20Visual%20UX-blue.svg)
-[![Deployment](https://img.shields.io/badge/Deploy-Vercel%20%2B%20Render-emerald.svg)](./DEPLOYMENT.md)
+![Deployment](https://img.shields.io/badge/Deploy-Vercel%20%2B%20Render-emerald.svg)
 
 **ApexPulse** is a visual-first Formula 1 race-engineering and strategy platform built for **24CIE554 Full Stack Development** (Ramaiah Institute of Technology) by **Arya Salimatt (`1MS24CI024`)** and **Aditya Jibrael (`1MS24CI008`)**.
 
