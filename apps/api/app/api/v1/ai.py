@@ -19,26 +19,13 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter
 
 from app.core.config import settings
+from app.core.data_store import get_session_catalog
 from app.models.schemas import AiActionItem, AiDiagnoseRequest, AiDiagnoseResponse
 from app.services.jolpica_sync import _load_snapshot_for_year
 
 logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
-
-API_ROOT = Path(__file__).resolve().parents[3]
-CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
-_CATALOG_CACHE: Optional[Dict[str, Any]] = None
-
-
-def _get_catalog() -> Dict[str, Any]:
-    global _CATALOG_CACHE
-    if _CATALOG_CACHE is None and CATALOG_PATH.exists():
-        try:
-            _CATALOG_CACHE = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-        except Exception:
-            _CATALOG_CACHE = {}
-    return _CATALOG_CACHE or {}
 
 
 def _load_season_grounding(year: int) -> Dict[str, Any]:
@@ -65,7 +52,7 @@ def _load_season_grounding(year: int) -> Dict[str, Any]:
         for c in (snap.get("constructors") or [])[:12]
     ]
 
-    catalog = _get_catalog()
+    catalog = get_session_catalog()
     latest_race = catalog.get("latest_race") or {}
     latest_results: List[Dict[str, Any]] = []
     latest_year = str(latest_race.get("year") or year)

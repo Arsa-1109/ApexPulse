@@ -29,26 +29,22 @@ from scripts.build_dataset import (
     DRIVER_PROFILES,
     GAMMA_FUEL_SEC_PER_LAP,
 )
+from app.core.data_store import get_laps_df, get_session_catalog
 from app.ml.train_and_backtest import FEATURE_COLS, run_training_and_backtest
 
 API_ROOT = Path(__file__).resolve().parents[2]
 MODEL_PATH = API_ROOT / "models" / "lgbm_pace_v1.joblib"
 METRICS_PATH = API_ROOT / "models" / "backtest_metrics.json"
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
-CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
 
 _MODEL_BUNDLE: Optional[Dict[str, Any]] = None
 _MODEL_MTIME: Optional[float] = None
-_LAPS_DF: Optional[pd.DataFrame] = None
-_LAPS_MTIME: Optional[float] = None
 _BACKTEST_METRICS: Optional[Dict[str, Any]] = None
 _METRICS_MTIME: Optional[float] = None
-_CATALOG_DATA: Optional[Dict[str, Any]] = None
-_CATALOG_MTIME: Optional[float] = None
 
 
 def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
-    global _MODEL_BUNDLE, _MODEL_MTIME, _LAPS_DF, _LAPS_MTIME, _BACKTEST_METRICS, _METRICS_MTIME, _CATALOG_DATA, _CATALOG_MTIME
+    global _MODEL_BUNDLE, _MODEL_MTIME, _BACKTEST_METRICS, _METRICS_MTIME
     if not MODEL_PATH.exists() or not METRICS_PATH.exists() or not LAPS_PATH.exists():
         run_training_and_backtest()
 
@@ -57,23 +53,12 @@ def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, 
         _MODEL_BUNDLE = joblib.load(MODEL_PATH)
         _MODEL_MTIME = model_mtime
 
-    laps_mtime = LAPS_PATH.stat().st_mtime
-    if _LAPS_DF is None or _LAPS_MTIME != laps_mtime:
-        _LAPS_DF = pd.read_parquet(LAPS_PATH)
-        _LAPS_MTIME = laps_mtime
-
     metrics_mtime = METRICS_PATH.stat().st_mtime
     if _BACKTEST_METRICS is None or _METRICS_MTIME != metrics_mtime:
         _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
         _METRICS_MTIME = metrics_mtime
 
-    if CATALOG_PATH.exists():
-        catalog_mtime = CATALOG_PATH.stat().st_mtime
-        if _CATALOG_DATA is None or _CATALOG_MTIME != catalog_mtime:
-            _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-            _CATALOG_MTIME = catalog_mtime
-
-    return _MODEL_BUNDLE, _LAPS_DF, _BACKTEST_METRICS
+    return _MODEL_BUNDLE, get_laps_df(), _BACKTEST_METRICS
 
 
 def get_backtest_metrics() -> Dict[str, Any]:
@@ -82,14 +67,9 @@ def get_backtest_metrics() -> Dict[str, Any]:
 
 
 def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: int) -> List[Dict[str, Any]]:
-    global _CATALOG_DATA, _CATALOG_MTIME
-    if CATALOG_PATH.exists():
-        catalog_mtime = CATALOG_PATH.stat().st_mtime
-        if _CATALOG_DATA is None or _CATALOG_MTIME != catalog_mtime:
-            _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-            _CATALOG_MTIME = catalog_mtime
-    if _CATALOG_DATA:
-        season = _CATALOG_DATA.get("seasons", {}).get(str(year), {})
+    catalog_data = get_session_catalog()
+    if catalog_data:
+        season = catalog_data.get("seasons", {}).get(str(year), {})
         for race in season.get("races", []):
             if str(race.get("grand_prix", "")).lower() == grand_prix.lower():
                 for d_meta in race.get("drivers", []):

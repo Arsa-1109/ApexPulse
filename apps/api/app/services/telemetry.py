@@ -20,6 +20,7 @@ import numpy as np
 import pandas as pd
 
 from app.core.config import settings
+from app.core.data_store import get_laps_df
 from scripts.build_dataset import (
     CIRCUIT_SPECS,
     build_all,
@@ -31,7 +32,6 @@ logger = logging.getLogger(__name__)
 API_ROOT = Path(__file__).resolve().parents[2]
 TELEMETRY_CACHE_PATH = API_ROOT / "data" / "telemetry_cache.parquet"
 
-_TELEMETRY_CACHE_DF: Optional[pd.DataFrame] = None
 _FASTF1_MODULE: Optional[Any] = None
 
 
@@ -47,15 +47,8 @@ def _get_fastf1() -> Any:
     return _FASTF1_MODULE
 
 
-LAPS_PARQUET_PATH = API_ROOT / "data" / "laps.parquet"
-_LAPS_DF_CACHE: Optional[pd.DataFrame] = None
-
-
 def _get_laps_df() -> pd.DataFrame:
-    global _LAPS_DF_CACHE
-    if _LAPS_DF_CACHE is None and LAPS_PARQUET_PATH.exists():
-        _LAPS_DF_CACHE = pd.read_parquet(LAPS_PARQUET_PATH)
-    return _LAPS_DF_CACHE if _LAPS_DF_CACHE is not None else pd.DataFrame()
+    return get_laps_df()
 
 
 def _enrich_aero_and_soc_columns(df: pd.DataFrame) -> pd.DataFrame:
@@ -126,13 +119,21 @@ def get_driver_session_laps(
     return {"year": year, "grand_prix": canonical_gp, "drivers": result}
 
 
-def _get_cached_telemetry_df() -> pd.DataFrame:
-    global _TELEMETRY_CACHE_DF
+def _load_telemetry_slice(year: int, canonical_gp: str, drivers: List[str]) -> pd.DataFrame:
+    """Read only the requested (year, grand_prix, drivers) rows via Parquet predicate pushdown."""
     if not TELEMETRY_CACHE_PATH.exists():
         build_all(API_ROOT / "data")
-    if _TELEMETRY_CACHE_DF is None:
-        _TELEMETRY_CACHE_DF = pd.read_parquet(TELEMETRY_CACHE_PATH)
-    return _TELEMETRY_CACHE_DF
+    try:
+        return pd.read_parquet(
+            TELEMETRY_CACHE_PATH,
+            filters=[
+                ("year", "==", int(year)),
+                ("grand_prix", "==", canonical_gp),
+                ("driver", "in", drivers),
+            ],
+        )
+    except Exception:
+        return pd.DataFrame()
 
 
 def _resolve_canonical_gp(grand_prix: str) -> Optional[str]:
@@ -221,21 +222,17 @@ def get_dual_driver_comparison(
     canonical_gp = _resolve_canonical_gp(grand_prix) or grand_prix
 
     try:
-        cache_df = _get_cached_telemetry_df()
-        gp_matches = cache_df[
-            (cache_df["grand_prix"].str.lower() == canonical_gp.strip().lower())
-            & (cache_df["year"] == int(year))
-        ]
-
         d1_df = pd.DataFrame()
         d2_df = pd.DataFrame()
         source_tag = "parquet_hero_cache"
 
-        if driver1_lap is None and session_type.upper() == "R" and not gp_matches.empty:
-            d1_df = gp_matches[gp_matches["driver"] == d1_code].reset_index(drop=True)
-
-        if driver2_lap is None and session_type.upper() == "R" and not gp_matches.empty:
-            d2_df = gp_matches[gp_matches["driver"] == d2_code].reset_index(drop=True)
+        if session_type.upper() == "R" and (driver1_lap is None or driver2_lap is None) and canonical_gp is not None:
+            gp_matches = _load_telemetry_slice(int(year), canonical_gp, [d1_code, d2_code])
+            if not gp_matches.empty:
+                if driver1_lap is None:
+                    d1_df = gp_matches[gp_matches["driver"] == d1_code].reset_index(drop=True)
+                if driver2_lap is None:
+                    d2_df = gp_matches[gp_matches["driver"] == d2_code].reset_index(drop=True)
 
         laps_df = _get_laps_df()
 

@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Query
 
+from app.core.data_store import get_laps_df, get_session_catalog
 from app.models.schemas import (
     DegradationCurvePoint,
     DriverPaceItem,
@@ -30,42 +31,13 @@ from scripts.build_dataset import CIRCUIT_SPECS
 
 router = APIRouter(prefix="/analytics", tags=["Season & Stint Analytics"])
 
-API_ROOT = Path(__file__).resolve().parents[3]
-LAPS_PATH = API_ROOT / "data" / "laps.parquet"
-CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
-
-_LAPS_CACHE_DF: Optional[pd.DataFrame] = None
-_CATALOG_CACHE: Optional[Dict[str, Any]] = None
-
 
 def _get_laps_df() -> pd.DataFrame:
-    global _LAPS_CACHE_DF
-    if _LAPS_CACHE_DF is None:
-        if LAPS_PATH.exists():
-            _LAPS_CACHE_DF = pd.read_parquet(LAPS_PATH)
-        else:
-            _LAPS_CACHE_DF = pd.DataFrame()
-    return _LAPS_CACHE_DF
+    return get_laps_df()
 
 
 def _get_session_catalog() -> Dict[str, Any]:
-    global _CATALOG_CACHE
-    if _CATALOG_CACHE is None:
-        if CATALOG_PATH.exists():
-            _CATALOG_CACHE = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
-        else:
-            _CATALOG_CACHE = {
-                "latest_race": {
-                    "year": 2026,
-                    "grand_prix": "Mexico City",
-                    "round": 19,
-                    "date": "2026-11-01",
-                    "race_name": "Mexico City Grand Prix",
-                },
-                "seasons": {},
-                "all_drivers": [],
-            }
-    return _CATALOG_CACHE
+    return get_session_catalog()
 
 
 @router.get("/catalog")
