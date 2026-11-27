@@ -1,6 +1,5 @@
 """
-ApexPulse Analytics Router (REQ-01, AC-04)
-Owner: Aditya Jibrael (1MS24CI008)
+ApexPulse Analytics Router
 
 Provides:
 - GET /api/v1/analytics/standings: Live Jolpica-synced driver/constructor standings (2023-2026)

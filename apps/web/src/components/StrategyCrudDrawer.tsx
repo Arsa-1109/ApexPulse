@@ -303,7 +303,7 @@ export function StrategyCrudDrawer() {
           >
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p className="text-pretty">
-              FastAPI on :8000 is not reachable, so artifacts cannot be saved or loaded right now.
+              Unable to reach the server right now, so saved strategies and pins cannot be synced.
             </p>
           </div>
         )}

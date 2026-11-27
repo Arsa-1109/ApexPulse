@@ -12,7 +12,7 @@ from app.api.v1.ai import router as ai_router
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
-    description="Formula 1 Telemetry Intelligence & AI-Powered Race Strategy Platform (24CIE554 Academic Project)",
+    description="Formula 1 Telemetry Intelligence & Race Strategy Platform",
 )
 
 # CORS configuration for Next.js frontend (permits localhost, preview, and production domains)

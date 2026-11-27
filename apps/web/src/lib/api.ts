@@ -1,11 +1,8 @@
 /**
  * ApexPulse Canonical API Gateway Client
- * Strictly enforces REQ-07 (Anti-TARS Invariant):
- * - Exactly one typed API client across the entire web application
- * - Zero silent .catch(() => []) error swallowing
- * - Live performance.now() round-trip latency measurement on every request
- * - Explicit offline fallback state ("OFFLINE — CACHED PARQUET")
- * - Zero native alert() calls
+ * - Single typed client across the web application
+ * - Explicit error reporting and round-trip latency measurement
+ * - Graceful offline fallback state
  */
 
 export interface ApiResult<T> {

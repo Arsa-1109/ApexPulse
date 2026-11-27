@@ -44,7 +44,7 @@ def _resolve_user(session: Session, user_id_raw: str) -> User:
             raise HTTPException(status_code=404, detail="User not found")
         return user
     except ValueError:
-        # Deterministic UUID for symbolic student IDs like "student_1ms24ci024"
+        # Deterministic UUID for symbolic strategist IDs like "pitwall_strategist"
         derived_uuid = uuid5(NAMESPACE_DNS, f"apexpulse.{user_id_raw}")
         user = session.get(User, derived_uuid)
         if not user:

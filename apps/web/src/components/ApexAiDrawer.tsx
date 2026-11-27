@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, SendHorizontal, Sparkles } from "lucide-react";
 import { AiActionItem, apexApi } from "@/lib/api";
-import { useAppUi, useUnderTheHood } from "@/components/AppProviders";
+import { useAppUi } from "@/components/AppProviders";
 import { SlideOver } from "@/components/SlideOver";
 
 interface Turn {
@@ -27,7 +27,6 @@ const DEFAULT_CHIPS = [
 
 export function ApexAiDrawer() {
   const { aiOpen, closeAi, aiPrompt, pageContext } = useAppUi();
-  const { underTheHood } = useUnderTheHood();
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const idRef = useRef(0);
@@ -179,13 +178,10 @@ export function ApexAiDrawer() {
                       ))}
                     </div>
                   )}
-                  <p className="mt-2 font-mono text-[11px] tabular-nums text-muted">
-                    HTTP {t.httpStatus} · {t.ms}ms
-                  </p>
-                  {underTheHood && t.cited && (
-                    <pre className="thin-scroll mt-2 max-h-40 overflow-auto rounded-lg bg-canvas p-2 font-mono text-[11px] text-ink-2">
-                      {JSON.stringify(t.cited, null, 2)}
-                    </pre>
+                  {t.ms !== undefined && (
+                    <p className="mt-2 font-mono text-[11px] tabular-nums text-muted">
+                      Answered in {t.ms}ms
+                    </p>
                   )}
                 </div>
               )}
@@ -198,26 +194,12 @@ export function ApexAiDrawer() {
                   <div>
                     <p className="font-semibold">ApexAI could not answer.</p>
                     <p className="text-pretty">{t.error}</p>
-                    <p className="mt-1 font-mono text-[11px] tabular-nums">
-                      HTTP {t.httpStatus || "—"} · {t.ms}ms
-                    </p>
                   </div>
                 </div>
               )}
             </article>
           ))}
         </section>
-
-        {underTheHood && (
-          <section aria-label="Grounded payload" className="animate-reveal flex flex-col gap-2">
-            <h3 className="font-mono text-[11px] font-semibold uppercase text-muted">
-              Grounded JSON sent to POST /api/v1/ai/diagnose
-            </h3>
-            <pre className="thin-scroll max-h-56 overflow-auto rounded-2xl border border-hairline bg-well p-3 font-mono text-[11px] text-ink-2">
-              {JSON.stringify({ query: input || "<your question>", context: payloadContext }, null, 2)}
-            </pre>
-          </section>
-        )}
       </div>
     </SlideOver>
   );

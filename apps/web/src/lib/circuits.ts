@@ -1,7 +1,7 @@
 /**
  * Authentic FIA Formula 1 Track Centerline Coordinates & High-Precision SVGs
  * Extracted directly from surveyed FIA GPS GeoJSON centerlines (f1-circuits.geojson)
- * across all 24 Formula 1 World Championship circuits (REQ-04).
+ * across all 24 Formula 1 World Championship circuits.
  */
 
 export interface CircuitCornerMarker {

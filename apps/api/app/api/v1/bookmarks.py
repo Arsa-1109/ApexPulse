@@ -1,6 +1,5 @@
 """
-ApexPulse Telemetry Bookmark CRUD Router (REQ-05, AC-06)
-Owner: Aditya Jibrael (1MS24CI008)
+ApexPulse Telemetry Bookmark CRUD Router
 
 Provides full relational CRUD for corner telemetry pins and bookmarks in SQLite / PostgreSQL.
 """
@@ -31,7 +30,7 @@ def _resolve_user(session: Session, user_id_raw: str) -> User:
             raise HTTPException(status_code=404, detail="User not found")
         return user
     except ValueError:
-        # Deterministic UUID for symbolic student IDs like "student_1ms24ci008"
+        # Deterministic UUID for symbolic strategist IDs like "pitwall_strategist"
         derived_uuid = uuid5(NAMESPACE_DNS, f"apexpulse.{user_id_raw}")
         user = session.get(User, derived_uuid)
         if not user:
@@ -66,7 +65,7 @@ def list_bookmarks(
 @router.post("/", response_model=TelemetryBookmarkRead, status_code=status.HTTP_201_CREATED)
 def create_bookmark(
     bookmark_in: TelemetryBookmarkCreate,
-    user_id: str = Query(default="student_1ms24ci008", description="User UUID or student identifier"),
+    user_id: str = Query(default="pitwall_strategist", description="User UUID or strategist identifier"),
     session: Session = Depends(get_session),
 ):
     """Save a corner telemetry bookmark pinning a critical delta or braking zone."""

@@ -1,6 +1,5 @@
 """
-ApexPulse Jolpica F1 Season & Standings Sync Service (REQ-01, AC-04)
-Owner: Aditya Jibrael (1MS24CI008)
+ApexPulse Jolpica F1 Season & Standings Sync Service
 
 Provides live-synced driver and constructor standings from Jolpica F1 REST API
 (https://api.jolpi.ca/ergast/f1/) across 2023, 2024, 2025, and 2026 seasons

@@ -1,6 +1,5 @@
 """
-ApexPulse Fuel-Corrected LightGBM Quantile Training & Held-Out Backtesting (REQ-02, AC-01, AC-02)
-Owner: Arya Salimatt (1MS24CI024)
+ApexPulse Fuel-Corrected LightGBM Quantile Training & Held-Out Backtesting
 
 Usage (from apps/api):
     python -m app.ml.train_and_backtest

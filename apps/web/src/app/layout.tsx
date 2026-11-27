@@ -32,14 +32,8 @@ export const metadata: Metadata = {
     "Formula 1",
     "Telemetry",
     "Counterfactual Strategy",
-    "LightGBM",
-    "FastF1",
     "Race Engineering",
     "Undercut Simulation",
-  ],
-  authors: [
-    { name: "Arya Salimatt (1MS24CI024)" },
-    { name: "Aditya Jibrael (1MS24CI008)" },
   ],
 };
 

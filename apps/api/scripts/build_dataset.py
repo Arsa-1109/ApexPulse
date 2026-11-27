@@ -1,6 +1,5 @@
 """
-ApexPulse Dataset & Spatial Telemetry Cache Builder (REQ-02, REQ-04, AC-01)
-Owner: Arya Salimatt (1MS24CI024)
+ApexPulse Dataset & Spatial Telemetry Cache Builder
 
 Generates:
 1. apps/api/data/laps.parquet

@@ -25,7 +25,7 @@ export function normalizeCompound(compound?: string): CompoundType {
   return "MEDIUM";
 }
 
-export const STRATEGIST_ID = "student_1ms24ci024";
+export const STRATEGIST_ID = "pitwall_strategist";
 
 export const SEASON_YEARS = [2026, 2025, 2024, 2023] as const;
 export type SeasonYear = (typeof SEASON_YEARS)[number];

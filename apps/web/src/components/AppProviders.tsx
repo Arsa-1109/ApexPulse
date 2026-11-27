@@ -39,16 +39,6 @@ function readStoredTheme(): ThemeChoice {
 }
 
 /* ------------------------------------------------------------------ */
-/* Under the Hood (evaluator mode) — OFF by default                     */
-/* ------------------------------------------------------------------ */
-interface UnderTheHoodValue {
-  underTheHood: boolean;
-  setUnderTheHood: (next: boolean) => void;
-}
-
-const UnderTheHoodContext = createContext<UnderTheHoodValue | null>(null);
-
-/* ------------------------------------------------------------------ */
 /* Drawers + active page context (grounds ApexAI on the current page)   */
 /* ------------------------------------------------------------------ */
 export interface PageContextPayload {
@@ -90,12 +80,6 @@ export function useTheme(): ThemeContextValue {
   return ctx;
 }
 
-export function useUnderTheHood(): UnderTheHoodValue {
-  const ctx = useContext(UnderTheHoodContext);
-  if (!ctx) throw new Error("useUnderTheHood must be used within <AppProviders>");
-  return ctx;
-}
-
 export function useAppUi(): AppUiValue {
   const ctx = useContext(AppUiContext);
   if (!ctx) throw new Error("useAppUi must be used within <AppProviders>");
@@ -119,7 +103,6 @@ export function useRegisterPageContext(payload: PageContextPayload): void {
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const [theme, setThemeState] = useState<ThemeChoice>("system");
   const [systemDark, setSystemDark] = useState(true);
-  const [underTheHood, setUnderTheHood] = useState(false);
 
   const [aiOpen, setAiOpen] = useState(false);
   const [crudOpen, setCrudOpen] = useState(false);
@@ -168,11 +151,6 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
     [theme, resolvedTheme, setTheme]
   );
 
-  const hoodValue = useMemo<UnderTheHoodValue>(
-    () => ({ underTheHood, setUnderTheHood }),
-    [underTheHood]
-  );
-
   const openAi = useCallback((prompt?: string) => {
     if (prompt) setAiPrompt({ text: prompt, nonce: Date.now() });
     setCrudOpen(false);
@@ -204,22 +182,20 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={themeValue}>
-      <UnderTheHoodContext.Provider value={hoodValue}>
-        <AppUiContext.Provider value={uiValue}>
-          <a
-            href="#main-content"
-            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-tour focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-white"
-          >
-            Skip to main content
-          </a>
-          <FluidIslandNav />
-          <main id="main-content" className="relative min-h-[100dvh] pt-24">
-            {children}
-          </main>
-          <ApexAiDrawer />
-          <StrategyCrudDrawer />
-        </AppUiContext.Provider>
-      </UnderTheHoodContext.Provider>
+      <AppUiContext.Provider value={uiValue}>
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-tour focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-white"
+        >
+          Skip to main content
+        </a>
+        <FluidIslandNav />
+        <main id="main-content" className="relative min-h-[100dvh] pt-24">
+          {children}
+        </main>
+        <ApexAiDrawer />
+        <StrategyCrudDrawer />
+      </AppUiContext.Provider>
     </ThemeContext.Provider>
   );
 }

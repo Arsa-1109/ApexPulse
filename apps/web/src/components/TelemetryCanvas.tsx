@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Pause, Play, RefreshCw } from "lucide-react";
+import { AlertTriangle, Bookmark, Bot, Pause, Play, RefreshCw } from "lucide-react";
 import {
   apexApi,
   DriverLapOption,
@@ -22,7 +22,6 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
-import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { CircuitMapMode, F1CircuitMap, MicroSectorDominance } from "@/components/visual/F1CircuitMap";
 
@@ -91,8 +90,6 @@ export function TelemetryCanvas() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [playSpeed, setPlaySpeed] = useState<0.5 | 1 | 2>(1);
   const [loading, setLoading] = useState(false);
-  const [roundtripMs, setRoundtripMs] = useState(0);
-  const [httpStatus, setHttpStatus] = useState(0);
   const [apiError, setApiError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
   const [canvasWidth, setCanvasWidth] = useState(0);
@@ -238,13 +235,11 @@ export function TelemetryCanvas() {
       });
       if (id !== requestId.current) return;
       setLoading(false);
-      setRoundtripMs(res.measured_roundtrip_ms);
-      setHttpStatus(res.status);
       if (res.ok && res.data && res.data.driver1?.telemetry?.length) {
         setTelemetryData(res.data);
         setApiError(null);
       } else {
-        setApiError(res.error || "FastAPI backend unreachable on :8000");
+        setApiError(res.error || "Telemetry service temporarily unavailable");
         setTelemetryData(null);
       }
     }, 150);
@@ -1003,7 +998,7 @@ export function TelemetryCanvas() {
           <span className="flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             <span className="text-pretty">
-              FastAPI offline ({apiError}). Showing the local 1.0m buffer instead of live parquet laps.
+              Live telemetry temporarily unavailable. Showing cached 1.0m reference laps.
             </span>
           </span>
           <button
@@ -1012,7 +1007,7 @@ export function TelemetryCanvas() {
             className="flex items-center gap-1.5 rounded-full border border-warn/50 px-3 py-1 text-xs font-semibold"
           >
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            Retry API
+            Retry
           </button>
         </div>
       )}
@@ -1500,51 +1495,6 @@ export function TelemetryCanvas() {
         </div>
       </div>
 
-      <UnderTheHoodPanel title="Spatial interpolation and cache latency">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-well p-4">
-            <h4 className="text-sm font-semibold text-ink">Uniform distance grid</h4>
-            <p className="overflow-x-auto font-mono text-sm text-ink">
-              Δd = 1.0 m &nbsp;·&nbsp; Δt(d) = ∫<sub>0</sub>
-              <sup>d</sup> (1/v<sub>2</sub>(s) − 1/v<sub>1</sub>(s)) ds
-            </p>
-            <p className="text-xs text-ink-2 text-pretty">
-              Both laps are resampled onto the same 1-metre grid, so the time gap is a running
-              integral of inverse speed and traces line up exactly across all corners.
-            </p>
-          </div>
-          <dl className="grid grid-cols-2 gap-3 rounded-2xl border border-hairline bg-well p-4 font-mono text-xs">
-            {[
-              ["Source", telemetryData?.source ?? "—"],
-              [
-                "Samples",
-                `${(telemetryData?.samples_count ?? totalSamples).toLocaleString()} @ ${telemetryData?.step_meters ?? 1.0}m`,
-              ],
-              ["Round trip", `${roundtripMs}ms (HTTP ${httpStatus || "—"})`],
-              [
-                "Server latency",
-                telemetryData?.latency_ms !== undefined
-                  ? `${telemetryData.latency_ms}ms`
-                  : "not reported",
-              ],
-            ].map(([k, v]) => (
-              <div key={k} className="flex flex-col">
-                <dt className="text-muted">{k}</dt>
-                <dd className="font-semibold tabular-nums text-ink">{v}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-        <p className="font-mono text-[11px] text-muted">
-          GET /api/v1/telemetry/compare · {apiError ? "offline, local buffer in use" : "live"} ·
-          Parquet cache filtered by ({seasonYear}, {grandPrix}, {driver1} vs {driver2}).
-        </p>
-      </UnderTheHoodPanel>
-
-      <p className="flex items-center gap-1 text-xs text-muted">
-        <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        Turn on “Under the Hood” in the top bar to see how the 1.0m grid is built.
-      </p>
     </div>
   );
 }

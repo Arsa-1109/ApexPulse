@@ -1,6 +1,5 @@
 """
-ApexPulse Counterfactual Strategy Simulation Router (REQ-02, REQ-03, AC-02, AC-03)
-Owner: Arya Salimatt (1MS24CI024)
+ApexPulse Counterfactual Strategy Simulation Router
 """
 
 from typing import Any, Dict, List, Optional

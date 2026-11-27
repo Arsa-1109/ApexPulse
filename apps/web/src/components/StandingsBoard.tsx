@@ -68,7 +68,7 @@ export function StandingsBoard({
                   {activeYear} FIA Formula 1 World Championship Standings
                 </h2>
                 <span className="rounded-md border border-hairline bg-well px-2 py-0.5 font-mono text-[10px] font-semibold text-muted">
-                  {standings?.source === "jolpica_live" ? "Jolpica Live API" : "Verified Archive"}
+                  {standings?.source === "jolpica_live" ? "Live Feed" : "Verified Archive"}
                 </span>
               </div>
               <p className="text-xs text-ink-2">

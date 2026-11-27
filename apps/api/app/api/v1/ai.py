@@ -1,11 +1,10 @@
 """
-ApexPulse Grounded AI Race Engineer Endpoint (REQ-06, AC-07)
-Owner: Aditya Jibrael (1MS24CI008)
+ApexPulse Grounded AI Race Engineer Endpoint
 
 Provides data-grounded strategic diagnosis via POST /api/v1/ai/diagnose.
 Inspects active route context (stint KPIs, counterfactual simulation output,
 traffic gaps, telemetry deltas) and generates cited race-engineering briefs.
-Includes guaranteed offline deterministic fallback for high-stakes viva defense.
+Includes an offline deterministic fallback when no LLM API key is configured.
 """
 
 from __future__ import annotations
@@ -270,7 +269,7 @@ def _generate_grounded_diagnosis(
 @router.post("/diagnose", response_model=AiDiagnoseResponse)
 def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     """
-    Context-grounded strategic diagnosis engine (REQ-06).
+    Context-grounded strategic diagnosis engine.
     Evaluates current user filters, counterfactual pit rollout, and telemetry deltas.
     """
     # 1. Check if external Gemini API key is available

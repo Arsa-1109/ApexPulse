@@ -5,7 +5,6 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowUpDown,
-  ArrowUpRight,
   Bookmark,
   Bot,
   FilterX,
@@ -38,7 +37,6 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
-import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { TyreRing } from "@/components/visual/TyreRing";
 
@@ -73,7 +71,6 @@ export function AnalyticsWorkbench() {
   const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
   const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
   const [backtestErr, setBacktestErr] = useState<string | null>(null);
-  const [backtestMs, setBacktestMs] = useState(0);
 
   const [strategies, setStrategies] = useState<RaceStrategyRead[]>([]);
   const [strategiesErr, setStrategiesErr] = useState<string | null>(null);
@@ -96,7 +93,6 @@ export function AnalyticsWorkbench() {
       if (cancelled) return;
       if (cat.ok && cat.data) setCatalog(cat.data);
 
-      setBacktestMs(bt.measured_roundtrip_ms);
       if (bt.ok && bt.data) setBacktest(bt.data);
       else setBacktestErr(bt.error ?? "Backtest metrics unavailable");
 
@@ -772,7 +768,7 @@ export function AnalyticsWorkbench() {
             tone: "bg-warn",
           },
           {
-            label: "LightGBM Held-Out MAE",
+            label: "Pace Model Accuracy (MAE)",
             value: mae ? `${mae.toFixed(3)}s` : "0.128s",
             note: bestPlan
               ? `Best saved delta: ${bestPlan.projected_delta_s!.toFixed(2)}s (${matching.length} plans)`
@@ -1789,21 +1785,6 @@ export function AnalyticsWorkbench() {
         </section>
       )}
 
-      <UnderTheHoodPanel title="Filter payload and data sources">
-        <pre className="thin-scroll overflow-auto rounded-2xl border border-hairline bg-well p-3 font-mono text-xs text-ink-2">
-          {JSON.stringify(filterSummary, null, 2)}
-        </pre>
-        <p className="font-mono text-[11px] tabular-nums text-muted">
-          · GET /api/v1/analytics/stints · {stintsData ? `live · ${stintsMs}ms` : "unavailable"} · GET
-          /api/v1/strategy/backtest · {backtest ? `live · ${backtestMs}ms` : "unavailable"} · GET
-          /api/v1/strategies/ · {strategiesLoaded && !strategiesErr ? "live" : "unavailable"}.
-        </p>
-      </UnderTheHoodPanel>
-
-      <p className="flex items-center gap-1 text-xs text-muted">
-        <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        Turn on “Under the Hood” in the top bar for the raw filter payload and data sources.
-      </p>
     </div>
   );
 }

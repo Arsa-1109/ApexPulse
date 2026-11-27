@@ -1,6 +1,5 @@
 """
-ApexPulse Spatial Telemetry Resampler & 24-Circuit FIA GeoJSON Service (REQ-04, AC-05)
-Owner: Arya Salimatt (1MS24CI024)
+ApexPulse Spatial Telemetry Resampler & 24-Circuit FIA GeoJSON Service
 
 Upgrades:
 - Uniform spatial interpolation at step_meters = 1.0 m across all 24 FIA Formula 1 circuits

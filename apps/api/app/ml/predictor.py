@@ -1,6 +1,5 @@
 """
-ApexPulse Counterfactual Pit-Stop Strategy Simulation Engine (REQ-03, AC-03)
-Owner: Arya Salimatt (1MS24CI024)
+ApexPulse Counterfactual Pit-Stop Strategy Simulation Engine
 
 Implements:
 - Fast inference (< 25ms) over pre-trained LightGBM Quantile models (P10/P50/P90)

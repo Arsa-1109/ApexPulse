@@ -196,7 +196,7 @@
   animation: heroFadeUp 460ms ease-out 250ms both;
 }
 
-/* Progressive disclosure reveal ("Under the Hood") */
+/* Reveal transition */
 @keyframes revealIn {
   from {
     opacity: 0;

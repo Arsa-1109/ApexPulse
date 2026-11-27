@@ -54,7 +54,7 @@ def test_strategy_crud_lifecycle():
     """Verify complete CRUD lifecycle on Race Strategy entity (UUID + frontend payload)."""
     with Session(test_engine) as session:
         test_user = User(
-            email="arya@example.com",
+            email="strategist@apexpulse.app",
             hashed_password="fakehashsecret",
             role=UserRole.STRATEGIST,
         )
@@ -274,7 +274,7 @@ def test_telemetry_bookmark_crud_lifecycle():
         "corner_or_sector": "Variante del Rettifilo - Turn 1",
         "notes": "Leclerc brakes 12m later than Piastri on Lap 37.",
     }
-    res_create = client.post("/api/v1/bookmarks/?user_id=student_1ms24ci008", json=create_payload)
+    res_create = client.post("/api/v1/bookmarks/?user_id=pitwall_strategist", json=create_payload)
     assert res_create.status_code == 201
     created = res_create.json()
     bookmark_id = created["id"]

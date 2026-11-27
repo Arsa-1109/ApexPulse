@@ -44,7 +44,7 @@ export default function HomePage() {
       setHealthError(null);
     } else {
       setHealth(null);
-      setHealthError(hRes.error || "FastAPI backend unreachable on :8000");
+      setHealthError(hRes.error || "Live data service temporarily unavailable");
     }
     if (cRes.ok && cRes.data) {
       setCatalog(cRes.data);
@@ -84,10 +84,10 @@ export default function HomePage() {
               }`}
             />
             {healthLoading
-              ? "Probing API Gateway…"
+              ? "Connecting…"
               : health
-                ? `FastAPI Core Online (${healthLatency}ms)`
-                : `FastAPI Disconnected`}
+                ? `Live Telemetry Online (${healthLatency}ms)`
+                : "Service Offline"}
           </span>
           <span className="rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-muted">
             Latest Completed GP: {LATEST_RACE.year} {LATEST_RACE.grandPrix} (Round {LATEST_RACE.round})
@@ -100,8 +100,8 @@ export default function HomePage() {
           </h1>
           <p className="max-w-2xl text-base text-ink-2 sm:text-lg text-pretty">
             High-precision 1.0m spatial telemetry comparison across all 24 FIA World
-            Championship circuits, fuel-corrected LightGBM quantile regression for multi-stop
-            race strategies, and live-synced Jolpica championship analytics.
+            Championship circuits, fuel-corrected multi-stop race strategy simulation,
+            and live championship analytics.
           </p>
         </div>
 
@@ -111,12 +111,9 @@ export default function HomePage() {
             className="flex w-full flex-wrap items-center justify-between gap-3 rounded-2xl border border-warn/40 bg-warn/10 p-3.5 text-xs text-warn"
           >
             <div className="flex items-center gap-2">
-              <span className="font-bold uppercase tracking-wider">Gateway Notice:</span>
+              <span className="font-bold uppercase tracking-wider">Connection notice:</span>
               <span>
-                {healthError}. Start FastAPI with:{" "}
-                <code className="rounded bg-black/20 px-1 py-0.5 font-mono">
-                  .\.venv\Scripts\python.exe -m uvicorn --app-dir apps/api app.main:app --port 8000
-                </code>
+                Unable to reach the race-data service right now. Please retry in a moment.
               </span>
             </div>
             <button
@@ -413,7 +410,7 @@ export default function HomePage() {
                 <span className="rounded-full bg-accent/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-accent">
                   Spatial Telemetry
                 </span>
-                <span className="font-mono text-xs text-muted">REQ-04</span>
+                <span className="font-mono text-xs text-muted">1.0m Grid</span>
               </div>
               <h3 className="font-display text-2xl font-bold text-ink">
                 1.0m Spatial Telemetry
@@ -447,13 +444,13 @@ export default function HomePage() {
                 <span className="rounded-full bg-gain/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-gain">
                   AI Strategy
                 </span>
-                <span className="font-mono text-xs text-muted">REQ-02 &amp; REQ-03</span>
+                <span className="font-mono text-xs text-muted">Multi-Stop</span>
               </div>
               <h3 className="font-display text-2xl font-bold text-ink">
                 Counterfactual Simulator
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
-                Test 1-Stop, 2-Stop, and 3-Stop pit strategies. Fuel-corrected LightGBM quantile
+                Test 1-Stop, 2-Stop, and 3-Stop pit strategies. Fuel-corrected quantile
                 regression simulates P10/P50/P90 lap traces, pit-exit rival traffic rejoin gaps,
                 crossover laps, and out-of-distribution stint warnings.
               </p>
@@ -461,7 +458,7 @@ export default function HomePage() {
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <Sliders className="size-3.5 text-gain" /> Multi-Stop LightGBM Engine
+                <Sliders className="size-3.5 text-gain" /> Multi-Stop Strategy Engine
               </span>
               <span className="flex items-center gap-1 font-mono text-gain group-hover:translate-x-0.5">
                 Launch Simulator <ArrowUpRight className="size-3.5" />
@@ -481,7 +478,7 @@ export default function HomePage() {
                 <span className="rounded-full bg-contender/15 px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-contender">
                   Season Analytics
                 </span>
-                <span className="font-mono text-xs text-muted">REQ-01</span>
+                <span className="font-mono text-xs text-muted">2023–2026</span>
               </div>
               <h3 className="font-display text-2xl font-bold text-ink">
                 Season Analytics Workbench
@@ -528,7 +525,7 @@ export default function HomePage() {
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <Trophy className="size-3.5 text-accent" /> Jolpica Live F1 API
+                <Trophy className="size-3.5 text-accent" /> Live Championship Feed
               </span>
               <span className="flex items-center gap-1 font-mono text-accent group-hover:translate-x-0.5">
                 View Standings <ArrowUpRight className="size-3.5" />
@@ -580,12 +577,12 @@ export default function HomePage() {
         </div>
       </section>
 
-      {/* Academic Footer */}
+      {/* Footer */}
       <footer className="flex flex-col gap-1 border-t border-hairline pt-6 text-xs text-ink-2">
         <p>
-          <span className="font-display font-bold text-ink">APEXPULSE</span> · 24CIE554 · Full Stack Development · Department of Artificial Intelligence &amp; Machine Learning · Ramaiah Institute of Technology, Bengaluru
+          <span className="font-display font-bold text-ink">APEXPULSE</span> · Formula 1 Telemetry &amp; Race Strategy Platform
         </p>
-        <p>Arya Salimatt (1MS24CI024) &amp; Aditya Jibrael (1MS24CI008)</p>
+        <p>Unofficial F1 analytics platform. All circuit telemetry and strategy simulations are provided for analytical use.</p>
       </footer>
     </div>
   );

@@ -4,8 +4,8 @@ import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { apexApi, HealthResponse } from "@/lib/api";
-import { useAppUi, useTheme, useUnderTheHood, ThemeChoice } from "@/components/AppProviders";
-import { Bot, Bookmark, Menu, Monitor, Moon, Sun, Wrench, X } from "lucide-react";
+import { useAppUi, useTheme, ThemeChoice } from "@/components/AppProviders";
+import { Bot, Bookmark, Menu, Monitor, Moon, Sun, X } from "lucide-react";
 
 const NAV_LINKS = [
   { href: "/", label: "Home" },
@@ -52,43 +52,6 @@ function ThemeSwitcher() {
   );
 }
 
-function UnderTheHoodToggle() {
-  const { underTheHood, setUnderTheHood } = useUnderTheHood();
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={underTheHood}
-      onClick={() => setUnderTheHood(!underTheHood)}
-      title="OFF = clean visual mode. ON = evaluator math and benchmarks."
-      className={`flex items-center gap-2 rounded-full border py-1 pl-2.5 pr-1 font-mono text-[11px] font-semibold transition-colors ${
-        underTheHood
-          ? "border-accent/60 bg-accent/10 text-ink"
-          : "border-hairline bg-well text-ink-2 hover:text-ink"
-      }`}
-    >
-      <Wrench className="size-3.5" aria-hidden="true" />
-      <span className="whitespace-nowrap">Under the Hood</span>
-      <span className="flex items-center rounded-full bg-canvas/60 p-0.5" aria-hidden="true">
-        <span
-          className={`rounded-full px-2 py-0.5 ${
-            !underTheHood ? "bg-ink text-canvas" : "text-muted"
-          }`}
-        >
-          OFF
-        </span>
-        <span
-          className={`rounded-full px-2 py-0.5 ${
-            underTheHood ? "bg-accent text-white" : "text-muted"
-          }`}
-        >
-          ON
-        </span>
-      </span>
-    </button>
-  );
-}
-
 export function FluidIslandNav() {
   const pathname = usePathname();
   const { openAi, openCrud } = useAppUi();
@@ -131,8 +94,8 @@ export function FluidIslandNav() {
       onClick={probeBackend}
       title={
         health.ok
-          ? `FastAPI online at 127.0.0.1:8000 (round trip ${health.ms}ms). Click to re-probe.`
-          : `FastAPI unreachable${health.error ? `: ${health.error}` : ""}. Click to re-probe.`
+          ? `Live data connected (${health.ms}ms). Click to refresh.`
+          : `Live data unavailable. Click to retry.`
       }
       className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
         health.ok
@@ -146,10 +109,10 @@ export function FluidIslandNav() {
       />
       <span className="tabular-nums">
         {health.loading && !health.ok && health.ms === 0
-          ? "API checking"
+          ? "Connecting…"
           : health.ok
-            ? `API LIVE ${health.ms}ms`
-            : "API OFFLINE"}
+            ? `LIVE ${health.ms}ms`
+            : "OFFLINE"}
       </span>
     </button>
   );
@@ -214,7 +177,7 @@ export function FluidIslandNav() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 xl:flex"><UnderTheHoodToggle />
+        <div className="hidden items-center gap-2 xl:flex">
           <ThemeSwitcher />
           {aiButton}
           {crudButton}
@@ -256,7 +219,6 @@ export function FluidIslandNav() {
             ))}
           </nav>
           <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-4">
-            <UnderTheHoodToggle />
             <ThemeSwitcher />
             {aiButton}
             {crudButton}

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowUpRight, Bookmark, Bot, Check, CloudRain, Layers, RefreshCw, RotateCcw, Share2, Sun, Zap } from "lucide-react";
+import { AlertTriangle, Bookmark, Bot, Check, CloudRain, Layers, RefreshCw, RotateCcw, Share2, Sun, Zap } from "lucide-react";
 import {
   apexApi,
   BacktestMetricsResponse,
@@ -29,7 +29,6 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
-import { UnderTheHoodPanel } from "@/components/UnderTheHoodPanel";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { TyreRing } from "@/components/visual/TyreRing";
 import { TyreTimeline } from "@/components/visual/TyreTimeline";
@@ -169,12 +168,10 @@ export function CounterfactualSimulator() {
   const [sim, setSim] = useState<CounterfactualSimResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [roundtripMs, setRoundtripMs] = useState(0);
-  const [httpStatus, setHttpStatus] = useState(0);
   const [apiError, setApiError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
   const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
-  const [backtestError, setBacktestError] = useState<string | null>(null);
 
   const requestId = useRef(0);
   const spec = CIRCUIT_DEFAULTS[grandPrix] ?? CIRCUIT_DEFAULTS["Mexico City"];
@@ -237,9 +234,6 @@ export function CounterfactualSimulator() {
       if (cancelled) return;
       if (res.ok && res.data) {
         setBacktest(res.data);
-        setBacktestError(null);
-      } else {
-        setBacktestError(res.error ?? "Backtest metrics unavailable");
       }
     });
     return () => {
@@ -350,12 +344,11 @@ export function CounterfactualSimulator() {
       if (id !== requestId.current) return;
       setLoading(false);
       setRoundtripMs(res.measured_roundtrip_ms);
-      setHttpStatus(res.status);
       if (res.ok && res.data) {
         setSim(res.data);
         setApiError(null);
       } else {
-        setApiError(res.error || "FastAPI backend unreachable on :8000");
+        setApiError(res.error || "Strategy engine temporarily unavailable");
         setSim(null);
       }
     }, 150);
@@ -766,7 +759,6 @@ export function CounterfactualSimulator() {
   const mae = agg?.single_lap_mae_s ?? null;
   const olsMae = agg?.baseline_ols_mae_s ?? null;
   const reduction = agg?.mae_reduction_vs_ols_pct ?? null;
-  const races = backtest ? Object.values(backtest.held_out_races) : [];
 
   const stintLabels = ["Stint 1 (Start)", "Stint 2", "Stint 3", "Stint 4"];
 
@@ -882,7 +874,7 @@ export function CounterfactualSimulator() {
           <span className="flex items-center gap-2">
             <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
             <span className="text-pretty">
-              FastAPI offline ({apiError}). Showing the local calibrated rollout instead.
+              Live engine temporarily unavailable. Showing a local calibrated rollout.
             </span>
           </span>
           <button
@@ -891,7 +883,7 @@ export function CounterfactualSimulator() {
             className="flex items-center gap-1.5 rounded-full border border-warn/50 px-3 py-1 text-xs font-semibold"
           >
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            Retry API
+            Retry
           </button>
         </div>
       )}
@@ -1475,8 +1467,8 @@ export function CounterfactualSimulator() {
             {loading
               ? "Recalculating…"
               : apiError
-                ? `Backend offline · ${roundtripMs}ms`
-                : `Live LightGBM · ${roundtripMs}ms`}
+                ? `Offline fallback · ${roundtripMs}ms`
+                : `Live Model · ${roundtripMs}ms`}
           </span>
         </div>
 
@@ -1955,99 +1947,6 @@ export function CounterfactualSimulator() {
         ) : null}
       </div>
 
-      <UnderTheHoodPanel title="Pace model, constraints and held-out proof">
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <div className="flex flex-col gap-2 rounded-2xl border border-hairline bg-well p-4">
-            <h4 className="text-sm font-semibold text-ink">Fuel-corrected pace residual</h4>
-            <p
-              className="overflow-x-auto font-mono text-sm text-ink"
-              aria-label="Residual pace equals lap time minus base pace minus fuel gamma times laps remaining"
-            >
-              T̃<sub>i,l</sub> = T<sub>i,l</sub> − T<sub>base</sub>(c,s) − γ<sub>fuel</sub>(c) · (L
-              <sub>total</sub> − l)
-            </p>
-            <p className="text-xs text-ink-2 text-pretty">
-              γ<sub>fuel</sub> = 0.033 s/lap strips fuel burn so the trees cannot confuse a lighter
-              car with fresher tyres. Quantiles α ∈ {"{"}0.10, 0.50, 0.90{"}"}.
-            </p>
-          </div>
-          <div className="flex flex-col gap-3 rounded-2xl border border-hairline bg-well p-4">
-            <h4 className="text-sm font-semibold text-ink">Monotonic constraint proof</h4>
-            <ul className="flex flex-wrap gap-2 font-mono text-xs">
-              {["tyre_life", "driver_pace_offset", "traffic_flag"].map((f) => (
-                <li key={f} className="rounded-full bg-gain/15 px-2.5 py-1 font-semibold text-gain">
-                  +1 {f}
-                </li>
-              ))}
-            </ul>
-            <p className="text-xs text-ink-2 text-pretty">
-              Predicted lap time can only rise as these features rise, all else equal. P10–P90
-              coverage on held-out races:{" "}
-              <span className="font-mono font-semibold tabular-nums text-ink">
-                {agg?.p10_p90_empirical_coverage_pct ?? null}%
-              </span>
-              .
-            </p>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto rounded-2xl border border-hairline">
-          <table className="w-full min-w-[34rem] text-left text-sm">
-            <caption className="sr-only">Held-out benchmark: LightGBM vs baselines</caption>
-            <thead className="bg-well font-mono text-[11px] uppercase text-muted">
-              <tr>
-                <th scope="col" className="px-3 py-2">Model</th>
-                <th scope="col" className="px-3 py-2">Held-out MAE</th>
-                <th scope="col" className="px-3 py-2">vs OLS</th>
-              </tr>
-            </thead>
-            <tbody className="font-mono tabular-nums text-ink">
-              <tr className="border-t border-hairline">
-                <td className="px-3 py-2">Baseline 0 · Naive median</td>
-                <td className="px-3 py-2">{agg ? `${agg.baseline_naive_mae_s.toFixed(3)}s` : "—"}</td>
-                <td className="px-3 py-2 text-muted">—</td>
-              </tr>
-              <tr className="border-t border-hairline">
-                <td className="px-3 py-2">Baseline 1 · OLS slope</td>
-                <td className="px-3 py-2">{olsMae !== null ? `${olsMae.toFixed(3)}s` : "—"}</td>
-                <td className="px-3 py-2 text-muted">reference</td>
-              </tr>
-              <tr className="border-t border-hairline bg-gain/10 font-semibold">
-                <td className="px-3 py-2">ApexPulse LightGBM quantile</td>
-                <td className="px-3 py-2 text-gain">MAE: {mae !== null ? `${mae.toFixed(3)}s` : "—"}</td>
-                <td className="px-3 py-2 text-gain">{reduction !== null ? `−${reduction}%` : "—"}</td>
-              </tr>
-              {races.map((r) => (
-                <tr key={r.session_key} className="border-t border-hairline text-ink-2">
-                  <td className="px-3 py-2">
-                    ↳ {r.year} {r.grand_prix}
-                  </td>
-                  <td className="px-3 py-2">
-                    {r.apexpulse_lightgbm_quantile.single_lap_mae_s.toFixed(3)}s
-                  </td>
-                  <td className="px-3 py-2">
-                    −{r.apexpulse_lightgbm_quantile.mae_reduction_vs_ols_pct}%
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="font-mono text-[11px] tabular-nums text-muted">
-          {backtest
-            ? `GET /api/v1/strategy/backtest · live · ${backtest.total_corpus_laps.toLocaleString()} clean laps · ${backtest.validation_scheme}`
-            : `Backtest endpoint unavailable (${backtestError ?? "loading"}). Showing reference values from the recorded held-out run.`}
-        </p>
-        <p className="font-mono text-[11px] tabular-nums text-muted">
-          POST /api/v1/strategy/simulate · HTTP {httpStatus || "—"} · {roundtripMs}ms
-          {sim?.inference_latency_ms !== undefined ? ` · model ${sim.inference_latency_ms}ms` : ""}
-        </p>
-      </UnderTheHoodPanel>
-
-      <p className="flex items-center gap-1 text-xs text-muted">
-        <ArrowUpRight className="size-3.5" aria-hidden="true" />
-        Turn on “Under the Hood” in the top bar to see the maths and benchmarks behind this verdict.
-      </p>
     </div>
   );
 }
