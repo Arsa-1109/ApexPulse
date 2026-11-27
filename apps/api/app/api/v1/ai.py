@@ -9,24 +9,93 @@ Includes an offline deterministic fallback when no LLM API key is configured.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
 from fastapi import APIRouter
 
 from app.core.config import settings
 from app.models.schemas import AiActionItem, AiDiagnoseRequest, AiDiagnoseResponse
+from app.services.jolpica_sync import _load_snapshot_for_year
 
 logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
 
+API_ROOT = Path(__file__).resolve().parents[3]
+CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
+_CATALOG_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _get_catalog() -> Dict[str, Any]:
+    global _CATALOG_CACHE
+    if _CATALOG_CACHE is None and CATALOG_PATH.exists():
+        try:
+            _CATALOG_CACHE = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _CATALOG_CACHE = {}
+    return _CATALOG_CACHE or {}
+
+
+def _load_season_grounding(year: int) -> Dict[str, Any]:
+    """Load championship standings and latest completed race results for full-season grounding."""
+    snap = _load_snapshot_for_year(year)
+    drivers = [
+        {
+            "pos": d.get("position"),
+            "code": d.get("code"),
+            "name": d.get("name"),
+            "team": d.get("team"),
+            "points": d.get("points"),
+            "wins": d.get("wins"),
+        }
+        for d in (snap.get("drivers") or [])[:24]
+    ]
+    constructors = [
+        {
+            "pos": c.get("position"),
+            "name": c.get("name"),
+            "points": c.get("points"),
+            "wins": c.get("wins"),
+        }
+        for c in (snap.get("constructors") or [])[:12]
+    ]
+
+    catalog = _get_catalog()
+    latest_race = catalog.get("latest_race") or {}
+    latest_results: List[Dict[str, Any]] = []
+    latest_year = str(latest_race.get("year") or year)
+    latest_gp = str(latest_race.get("grand_prix") or "")
+    for race in catalog.get("seasons", {}).get(latest_year, {}).get("races", []):
+        if race.get("grand_prix") == latest_gp:
+            latest_results = [
+                {
+                    "pos": drv.get("position"),
+                    "code": drv.get("code"),
+                    "name": drv.get("name"),
+                    "team": drv.get("team"),
+                    "points": drv.get("points"),
+                }
+                for drv in (race.get("drivers") or [])[:10]
+            ]
+            break
+
+    return {
+        "season_year": year,
+        "drivers_standings": drivers,
+        "constructors_standings": constructors,
+        "latest_completed_race": latest_race,
+        "latest_race_top10": latest_results,
+    }
+
 
 def _build_contextual_actions(ctx: Dict[str, Any]) -> List[AiActionItem]:
     """Build actionable deep-link pills grounded in the active route and race state."""
-    gp = str(ctx.get("grand_prix") or ctx.get("gp") or "São Paulo")
+    gp = str(ctx.get("grand_prix") or ctx.get("gp") or "Interlagos")
     year = int(ctx.get("year") or 2026)
     driver = str(ctx.get("driver") or ctx.get("driver1") or ctx.get("driver_1") or "NOR").upper()
     driver2 = str(ctx.get("driver2") or ctx.get("driver_2") or "VER").upper()
@@ -290,15 +359,26 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
 
             client = genai.Client(api_key=api_key)
 
+            try:
+                grounding_year = int(payload.context.get("year") or 2026)
+            except (TypeError, ValueError):
+                grounding_year = 2026
+            season_grounding = _load_season_grounding(grounding_year)
+
             system_instruction = (
-                "You are ApexAI, an expert Formula 1 race strategist and telemetry engineer. "
-                "Analyze the provided JSON race state and answer the user's question directly. "
-                "You MUST cite exact lap numbers, driver codes, compound names, and time deltas (s) "
-                "from the provided context. Keep explanations concise, professional, and grounded in physics. "
-                "Format your answer using clean markdown: a short ### heading, concise bullet points, and **bold** key metrics."
+                "You are ApexAI, an expert Formula 1 race strategist, telemetry engineer, and championship analyst. "
+                "You are given two grounded data blocks: ACTIVE PAGE STATE (what the user currently sees on screen) and "
+                "SEASON STANDINGS & LATEST RACE (the official drivers' and constructors' standings plus latest race results). "
+                "Use ACTIVE PAGE STATE for page-specific questions (simulator deltas, telemetry speeds, analytics filters) and "
+                "use SEASON STANDINGS & LATEST RACE for driver, team, championship, 'best of the rest', or general F1 questions. "
+                "NEVER ask the user to provide JSON, NEVER mention internal fields like 'route: none' or 'No page context registered', "
+                "and NEVER refuse a driver or championship question just because the active page is '/' or '/telemetry'. "
+                "Cite exact numbers (positions, points, wins, lap deltas, compounds) concisely using clean markdown: "
+                "a short ### heading, concise bullet points, and **bold** key metrics."
             )
             prompt = (
-                f"ACTIVE STATE JSON:\n{payload.context}\n\n"
+                f"ACTIVE PAGE STATE:\n{json.dumps(payload.context, default=str)}\n\n"
+                f"SEASON STANDINGS & LATEST RACE:\n{json.dumps(season_grounding, default=str)}\n\n"
                 f"USER QUESTION: {payload.query}"
             )
             configured_model = (os.environ.get("GEMINI_MODEL") or settings.GEMINI_MODEL or "").strip()

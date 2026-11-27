@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Shield, Trophy, Users } from "lucide-react";
 import { apexApi, StandingsResponse } from "@/lib/api";
+import { useRegisterPageContext } from "@/components/AppProviders";
 import { getTeamColor, SEASON_YEARS, SeasonYear } from "@/lib/racing";
 
 export interface StandingsBoardProps {
@@ -52,6 +53,35 @@ export function StandingsBoard({
   const constructors = standings?.constructors ?? [];
   const maxDriverPts = Math.max(1, drivers[0]?.points ?? 1);
   const maxConsPts = Math.max(1, constructors[0]?.points ?? 1);
+
+  useRegisterPageContext({
+    route: "/standings",
+    label: `${activeYear} FIA Championship Standings`,
+    summary: {
+      year: activeYear,
+      active_tab: tab,
+      source: standings?.source ?? "archive",
+      top_drivers: drivers.slice(0, 10).map((d) => ({
+        pos: d.position,
+        code: d.code,
+        name: d.name,
+        team: d.team,
+        points: d.points,
+        wins: d.wins,
+      })),
+      constructors: constructors.map((c) => ({
+        pos: c.position,
+        name: c.name,
+        points: c.points,
+        wins: c.wins,
+      })),
+    },
+    chips: [
+      "Who is the best of the rest driver right now?",
+      "Summarize the constructors' title fight.",
+      "Compare the top 3 drivers on points and wins.",
+    ],
+  });
 
   return (
     <section aria-label="Championship Standings" className={`double-bezel-shell ${className}`}>

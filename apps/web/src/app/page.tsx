@@ -12,6 +12,7 @@ import {
   Trophy,
 } from "lucide-react";
 import { apexApi, HealthResponse, SessionCatalogResponse } from "@/lib/api";
+import { useRegisterPageContext } from "@/components/AppProviders";
 import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
 import { LATEST_RACE } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
@@ -73,6 +74,27 @@ export default function HomePage() {
   };
 
   const activeCorner = circuit.corners[activeCornerIdx] ?? circuit.corners[0];
+
+  useRegisterPageContext({
+    route: "/",
+    label: `ApexPulse Overview (${circuit.name} · ${latestYear} Season)`,
+    summary: {
+      year: latestYear,
+      grand_prix: latestGp,
+      latest_round: latestRound,
+      selected_circuit: circuit.name,
+      circuit_length_m: circuit.lengthM,
+      pit_loss_s: circuit.pitLossS,
+      completed_races_2026: completed2026,
+      total_races_2026: total2026,
+      next_up: nextUpLabel,
+    },
+    chips: [
+      "Who is leading the 2026 championship and who is best of the rest?",
+      `What makes ${circuit.name} unique for pit-stop strategy?`,
+      "How is Max Verstappen performing this season?",
+    ],
+  });
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-10 px-4 pb-24 sm:px-6 lg:px-8">
