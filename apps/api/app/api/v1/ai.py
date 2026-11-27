@@ -273,12 +273,14 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     Evaluates current user filters, counterfactual pit rollout, and telemetry deltas.
     """
     # 1. Check if external Gemini API key is available
-    api_key = (
+    raw_key = (
         os.environ.get("GEMINI_API_KEY")
         or os.environ.get("GOOGLE_API_KEY")
         or settings.GEMINI_API_KEY
         or settings.GOOGLE_API_KEY
+        or ""
     )
+    api_key = raw_key.strip().strip('"').strip("'")
     fallback_reason = "missing_api_key"
 
     if api_key:
@@ -292,31 +294,45 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
                 "You are ApexAI, an expert Formula 1 race strategist and telemetry engineer. "
                 "Analyze the provided JSON race state and answer the user's question directly. "
                 "You MUST cite exact lap numbers, driver codes, compound names, and time deltas (s) "
-                "from the provided context. Keep explanations concise, professional, and grounded in physics."
+                "from the provided context. Keep explanations concise, professional, and grounded in physics. "
+                "Format your answer using clean markdown: a short ### heading, concise bullet points, and **bold** key metrics."
             )
             prompt = (
                 f"ACTIVE STATE JSON:\n{payload.context}\n\n"
                 f"USER QUESTION: {payload.query}"
             )
-            response = client.models.generate_content(
-                model="gemini-2.5-flash",
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=system_instruction,
-                    temperature=0.2,
-                ),
-            )
-            if response and response.text:
-                return AiDiagnoseResponse(
-                    response=response.text.strip(),
-                    cited_metrics=payload.context,
-                    source="gemini_llm",
-                    fallback_reason=None,
-                    actions=_build_contextual_actions(payload.context),
-                )
-            fallback_reason = "empty_gemini_response"
+            configured_model = (os.environ.get("GEMINI_MODEL") or settings.GEMINI_MODEL or "").strip()
+            candidate_models: List[str] = []
+            for m in (configured_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash"):
+                if m and m not in candidate_models:
+                    candidate_models.append(m)
+
+            last_error: Optional[str] = None
+            for model_name in candidate_models:
+                try:
+                    response = client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=types.GenerateContentConfig(
+                            system_instruction=system_instruction,
+                            temperature=0.2,
+                        ),
+                    )
+                    if response and response.text:
+                        return AiDiagnoseResponse(
+                            response=response.text.strip(),
+                            cited_metrics=payload.context,
+                            source="gemini_llm",
+                            fallback_reason=None,
+                            actions=_build_contextual_actions(payload.context),
+                        )
+                    last_error = f"empty_response:{model_name}"
+                except Exception as model_exc:
+                    last_error = f"{model_name}: {type(model_exc).__name__}: {model_exc}"
+                    logger.warning("Gemini model %s failed: %s", model_name, model_exc)
+            fallback_reason = last_error or "empty_gemini_response"
         except Exception as exc:
-            logger.warning("Gemini API call failed; falling back to deterministic engine: %s", exc)
+            logger.warning("Gemini API client setup failed; falling back to deterministic engine: %s", exc)
             fallback_reason = f"{type(exc).__name__}: {exc}"
 
     # 2. High-performance deterministic grounded race engineering engine

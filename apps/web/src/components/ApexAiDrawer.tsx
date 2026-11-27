@@ -14,9 +14,115 @@ interface Turn {
   response?: string;
   cited?: Record<string, unknown>;
   actions?: AiActionItem[];
+  source?: string;
+  fallbackReason?: string | null;
   error?: string;
   httpStatus?: number;
   ms?: number;
+}
+
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const parts = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-ink">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code key={idx} className="rounded bg-surface px-1 py-0.5 font-mono text-xs text-ink">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return <em key={idx}>{part.slice(1, -1)}</em>;
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function FormattedAiResponse({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  const nodes: React.ReactNode[] = [];
+  let listType: "ul" | "ol" | null = null;
+  let listItems: string[] = [];
+
+  const flushList = (keyPrefix: number) => {
+    if (!listType || listItems.length === 0) return;
+    if (listType === "ul") {
+      nodes.push(
+        <ul key={`list-${keyPrefix}`} className="list-disc space-y-1 pl-4 text-sm leading-relaxed text-ink">
+          {listItems.map((item, i) => (
+            <li key={i}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ul>
+      );
+    } else {
+      nodes.push(
+        <ol key={`list-${keyPrefix}`} className="list-decimal space-y-1 pl-4 text-sm leading-relaxed text-ink">
+          {listItems.map((item, i) => (
+            <li key={i}>{renderInlineMarkdown(item)}</li>
+          ))}
+        </ol>
+      );
+    }
+    listType = null;
+    listItems = [];
+  };
+
+  lines.forEach((rawLine, idx) => {
+    const line = rawLine.trim();
+    if (!line) {
+      flushList(idx);
+      return;
+    }
+
+    const headingMatch = line.match(/^#{1,4}\s+(.*)$/);
+    if (headingMatch) {
+      flushList(idx);
+      nodes.push(
+        <h4 key={`h-${idx}`} className="mt-1 font-display text-sm font-bold text-ink text-balance">
+          {renderInlineMarkdown(headingMatch[1])}
+        </h4>
+      );
+      return;
+    }
+
+    const ulMatch = line.match(/^[-*]\s+(.*)$/);
+    if (ulMatch) {
+      if (listType !== "ul") {
+        flushList(idx);
+        listType = "ul";
+      }
+      listItems.push(ulMatch[1]);
+      return;
+    }
+
+    const olMatch = line.match(/^\d+\.\s+(.*)$/);
+    if (olMatch) {
+      if (listType !== "ol") {
+        flushList(idx);
+        listType = "ol";
+      }
+      listItems.push(olMatch[1]);
+      return;
+    }
+
+    flushList(idx);
+    nodes.push(
+      <p key={`p-${idx}`} className="text-sm leading-relaxed text-ink text-pretty">
+        {renderInlineMarkdown(line)}
+      </p>
+    );
+  });
+
+  flushList(lines.length);
+
+  return <div className="flex flex-col gap-2">{nodes}</div>;
 }
 
 const DEFAULT_CHIPS = [
@@ -55,6 +161,8 @@ export function ApexAiDrawer() {
                   response: res.data.response,
                   cited: res.data.cited_metrics,
                   actions: res.data.actions ?? [],
+                  source: res.data.source,
+                  fallbackReason: res.data.fallback_reason ?? null,
                   httpStatus: res.status,
                   ms: res.measured_roundtrip_ms,
                 }
@@ -162,7 +270,7 @@ export function ApexAiDrawer() {
               )}
               {t.status === "ok" && (
                 <div className="rounded-2xl rounded-bl-md border border-hairline bg-well px-3 py-2.5">
-                  <p className="text-sm text-ink text-pretty">{t.response}</p>
+                  <FormattedAiResponse text={t.response ?? ""} />
                   {t.actions && t.actions.length > 0 && (
                     <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Recommended actions">
                       {t.actions.map((act) => (
@@ -178,9 +286,21 @@ export function ApexAiDrawer() {
                       ))}
                     </div>
                   )}
-                  {t.ms !== undefined && (
-                    <p className="mt-2 font-mono text-[11px] tabular-nums text-muted">
-                      Answered in {t.ms}ms
+                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted">
+                    {t.ms !== undefined && <span className="tabular-nums">Answered in {t.ms}ms</span>}
+                    <span
+                      className={
+                        t.source === "gemini_llm"
+                          ? "rounded-full border border-gain/40 bg-gain/10 px-2 py-0.5 text-[10px] font-semibold text-gain"
+                          : "rounded-full border border-hairline bg-surface px-2 py-0.5 text-[10px] font-medium text-muted"
+                      }
+                    >
+                      {t.source === "gemini_llm" ? "Gemini Live" : "Offline Engine"}
+                    </span>
+                  </div>
+                  {t.source !== "gemini_llm" && t.fallbackReason && (
+                    <p className="mt-1 font-mono text-[10px] text-muted break-words">
+                      Fallback: {t.fallbackReason}
                     </p>
                   )}
                 </div>

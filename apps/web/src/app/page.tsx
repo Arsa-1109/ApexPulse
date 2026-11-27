@@ -55,6 +55,10 @@ export default function HomePage() {
     fetchHealth();
   }, []);
 
+  const latestYear = catalog?.latest_race?.year ?? LATEST_RACE.year;
+  const latestGp = catalog?.latest_race?.grand_prix ?? LATEST_RACE.grandPrix;
+  const latestRound = catalog?.latest_race?.round ?? LATEST_RACE.round;
+
   const races2026 = catalog?.seasons?.["2026"]?.races ?? [];
   const completed2026 = races2026.length > 0 ? races2026.filter((r) => r.completed).length : 21;
   const total2026 = races2026.length > 0 ? races2026.length : 24;
@@ -90,7 +94,7 @@ export default function HomePage() {
                 : "Service Offline"}
           </span>
           <span className="rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-muted">
-            Latest Completed GP: {LATEST_RACE.year} {LATEST_RACE.grandPrix} (Round {LATEST_RACE.round})
+            Latest Completed GP: {latestYear} {latestGp} (Round {latestRound})
           </span>
         </div>
 

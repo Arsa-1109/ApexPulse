@@ -532,7 +532,8 @@ const API_BASE_URL =
 
 async function requestJson<T>(
   path: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  timeoutMs = 30000
 ): Promise<ApiResult<T>> {
   const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
   const start = performance.now();
@@ -545,7 +546,7 @@ async function requestJson<T>(
         Accept: "application/json",
         ...options.headers,
       },
-      signal: options.signal || AbortSignal.timeout(4000),
+      signal: options.signal || AbortSignal.timeout(timeoutMs),
     });
 
     const elapsed = Math.round(performance.now() - start);
@@ -592,7 +593,7 @@ async function requestJson<T>(
     let errorMessage = "Network failure: Unable to reach FastAPI backend";
 
     if (err instanceof DOMException && err.name === "TimeoutError") {
-      errorMessage = "Gateway timeout: Backend took > 4000ms to respond";
+      errorMessage = `Gateway timeout: Backend took > ${Math.round(timeoutMs / 1000)}s to respond`;
     } else if (err instanceof Error) {
       errorMessage = err.message;
     }

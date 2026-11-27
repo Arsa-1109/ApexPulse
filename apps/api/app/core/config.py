@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Optional AI / LLM API keys (set via environment or .env; never commit real keys)
     GEMINI_API_KEY: Optional[str] = None
     GOOGLE_API_KEY: Optional[str] = None
+    GEMINI_MODEL: Optional[str] = None
 
     @field_validator("BACKEND_CORS_ORIGINS", mode="after")
     @classmethod
