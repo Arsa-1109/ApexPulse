@@ -54,7 +54,7 @@ def _read_catalog_state() -> Tuple[Optional[Dict[str, Any]], int]:
 
 
 def _update_frontend_latest_race(latest_race: Dict[str, Any]) -> bool:
-    """Update export const LATEST_RACE in apps/web/src/lib/racing.ts from catalog latest_race."""
+    """Update LATEST_RACE and UPCOMING_2026_RACES in apps/web/src/lib/racing.ts from catalog."""
     if not RACING_TS_PATH.exists() or not latest_race:
         return False
 
@@ -79,7 +79,29 @@ def _update_frontend_latest_race(latest_race: Dict[str, Any]) -> bool:
         "};"
     )
     updated, count = pattern.subn(replacement, content, count=1)
-    if count == 0 or updated == content:
+    if count == 0:
+        updated = content
+
+    if CATALOG_PATH.exists():
+        try:
+            catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            races_2026 = catalog.get("seasons", {}).get("2026", {}).get("races", [])
+            upcoming = [str(r["grand_prix"]) for r in races_2026 if not r.get("completed")]
+            upcoming_lines = ",\n".join(f'  "{name}"' for name in upcoming)
+            upcoming_block = (
+                "export const UPCOMING_2026_RACES = new Set<string>([\n"
+                + (f"{upcoming_lines},\n" if upcoming_lines else "")
+                + "]);"
+            )
+            upcoming_pat = re.compile(
+                r"export const UPCOMING_2026_RACES = new Set<string>\(\[[^\]]*\]\);",
+                re.MULTILINE | re.DOTALL,
+            )
+            updated, _ = upcoming_pat.subn(upcoming_block, updated, count=1)
+        except Exception:
+            pass
+
+    if updated == content:
         return False
     RACING_TS_PATH.write_text(updated, encoding="utf-8")
     return True

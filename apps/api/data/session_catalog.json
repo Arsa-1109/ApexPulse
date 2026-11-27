@@ -1,10 +1,10 @@
 {
   "latest_race": {
     "year": 2026,
-    "grand_prix": "Interlagos",
-    "round": 20,
-    "date": "2026-11-08",
-    "race_name": "Brazilian Grand Prix"
+    "grand_prix": "Las Vegas",
+    "round": 21,
+    "date": "2026-11-22",
+    "race_name": "Las Vegas Grand Prix"
   },
   "seasons": {
     "2023": {
@@ -54489,11 +54489,623 @@
           "race_name": "Las Vegas Grand Prix",
           "circuit_id": "las_vegas",
           "date": "2026-11-22",
-          "completed": false,
+          "completed": true,
           "total_laps": 50,
           "pit_loss_s": 20.9,
-          "drivers": [],
-          "teams": []
+          "drivers": [
+            {
+              "code": "VER",
+              "name": "Max Verstappen",
+              "team": "Red Bull",
+              "grid": 1,
+              "position": 1,
+              "status": "Finished",
+              "points": 25.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 13,
+                  "laps": 13
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 14,
+                  "end_lap": 32,
+                  "laps": 19
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 33,
+                  "end_lap": 50,
+                  "laps": 18
+                }
+              ]
+            },
+            {
+              "code": "NOR",
+              "name": "Lando Norris",
+              "team": "McLaren",
+              "grid": 3,
+              "position": 2,
+              "status": "Finished",
+              "points": 18.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 16,
+                  "laps": 16
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 17,
+                  "end_lap": 50,
+                  "laps": 34
+                }
+              ]
+            },
+            {
+              "code": "PIA",
+              "name": "Oscar Piastri",
+              "team": "McLaren",
+              "grid": 17,
+              "position": 3,
+              "status": "Finished",
+              "points": 15.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 13,
+                  "laps": 13
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 14,
+                  "end_lap": 31,
+                  "laps": 18
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 32,
+                  "end_lap": 50,
+                  "laps": 19
+                }
+              ]
+            },
+            {
+              "code": "ANT",
+              "name": "Andrea Kimi Antonelli",
+              "team": "Mercedes",
+              "grid": 6,
+              "position": 4,
+              "status": "Finished",
+              "points": 12.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 12,
+                  "laps": 12
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 13,
+                  "end_lap": 50,
+                  "laps": 38
+                }
+              ]
+            },
+            {
+              "code": "GAS",
+              "name": "Pierre Gasly",
+              "team": "Alpine F1 Team",
+              "grid": 8,
+              "position": 5,
+              "status": "Finished",
+              "points": 10.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 16,
+                  "laps": 16
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 17,
+                  "end_lap": 50,
+                  "laps": 34
+                }
+              ]
+            },
+            {
+              "code": "COL",
+              "name": "Franco Colapinto",
+              "team": "Alpine F1 Team",
+              "grid": 9,
+              "position": 6,
+              "status": "Finished",
+              "points": 8.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 10,
+                  "laps": 10
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 11,
+                  "end_lap": 50,
+                  "laps": 40
+                }
+              ]
+            },
+            {
+              "code": "HAM",
+              "name": "Lewis Hamilton",
+              "team": "Ferrari",
+              "grid": 11,
+              "position": 7,
+              "status": "Finished",
+              "points": 6.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 17,
+                  "laps": 17
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 18,
+                  "end_lap": 50,
+                  "laps": 33
+                }
+              ]
+            },
+            {
+              "code": "SAI",
+              "name": "Carlos Sainz",
+              "team": "Williams",
+              "grid": 20,
+              "position": 8,
+              "status": "Finished",
+              "points": 4.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 14,
+                  "laps": 14
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 15,
+                  "end_lap": 31,
+                  "laps": 17
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 32,
+                  "end_lap": 50,
+                  "laps": 19
+                }
+              ]
+            },
+            {
+              "code": "RUS",
+              "name": "George Russell",
+              "team": "Mercedes",
+              "grid": 2,
+              "position": 9,
+              "status": "Finished",
+              "points": 2.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 18,
+                  "laps": 18
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 19,
+                  "end_lap": 50,
+                  "laps": 32
+                }
+              ]
+            },
+            {
+              "code": "LEC",
+              "name": "Charles Leclerc",
+              "team": "Ferrari",
+              "grid": 10,
+              "position": 10,
+              "status": "Finished",
+              "points": 1.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 15,
+                  "laps": 15
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 16,
+                  "end_lap": 50,
+                  "laps": 35
+                }
+              ]
+            },
+            {
+              "code": "HUL",
+              "name": "Nico H\u00fclkenberg",
+              "team": "Audi",
+              "grid": 12,
+              "position": 11,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 14,
+                  "laps": 14
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 15,
+                  "end_lap": 29,
+                  "laps": 15
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 30,
+                  "end_lap": 50,
+                  "laps": 21
+                }
+              ]
+            },
+            {
+              "code": "BOR",
+              "name": "Gabriel Bortoleto",
+              "team": "Audi",
+              "grid": 13,
+              "position": 12,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 12,
+                  "laps": 12
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 13,
+                  "end_lap": 50,
+                  "laps": 38
+                }
+              ]
+            },
+            {
+              "code": "BEA",
+              "name": "Oliver Bearman",
+              "team": "Haas F1 Team",
+              "grid": 22,
+              "position": 13,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 10,
+                  "laps": 10
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 11,
+                  "end_lap": 50,
+                  "laps": 40
+                }
+              ]
+            },
+            {
+              "code": "LAW",
+              "name": "Liam Lawson",
+              "team": "RB F1 Team",
+              "grid": 7,
+              "position": 14,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 12,
+                  "laps": 12
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 13,
+                  "end_lap": 32,
+                  "laps": 20
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 33,
+                  "end_lap": 50,
+                  "laps": 18
+                }
+              ]
+            },
+            {
+              "code": "HAD",
+              "name": "Isack Hadjar",
+              "team": "Red Bull",
+              "grid": 4,
+              "position": 15,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 12,
+                  "laps": 12
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 13,
+                  "end_lap": 50,
+                  "laps": 38
+                }
+              ]
+            },
+            {
+              "code": "CAM",
+              "name": "Rafael Camara",
+              "team": "Haas F1 Team",
+              "grid": 15,
+              "position": 16,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 18,
+                  "laps": 18
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 19,
+                  "end_lap": 50,
+                  "laps": 32
+                }
+              ]
+            },
+            {
+              "code": "STR",
+              "name": "Lance Stroll",
+              "team": "Aston Martin",
+              "grid": 21,
+              "position": 17,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 13,
+                  "laps": 13
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 14,
+                  "end_lap": 33,
+                  "laps": 20
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 34,
+                  "end_lap": 50,
+                  "laps": 17
+                }
+              ]
+            },
+            {
+              "code": "BOT",
+              "name": "Valtteri Bottas",
+              "team": "Cadillac F1 Team",
+              "grid": 19,
+              "position": 18,
+              "status": "Finished",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 15,
+                  "laps": 15
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 16,
+                  "end_lap": 50,
+                  "laps": 35
+                }
+              ]
+            },
+            {
+              "code": "ALO",
+              "name": "Fernando Alonso",
+              "team": "Aston Martin",
+              "grid": 18,
+              "position": 19,
+              "status": "Retired",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 16,
+                  "laps": 16
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 17,
+                  "end_lap": 50,
+                  "laps": 34
+                }
+              ]
+            },
+            {
+              "code": "LIN",
+              "name": "Arvid Lindblad",
+              "team": "RB F1 Team",
+              "grid": 5,
+              "position": 20,
+              "status": "Retired",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "MEDIUM",
+                  "start_lap": 1,
+                  "end_lap": 17,
+                  "laps": 17
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 18,
+                  "end_lap": 50,
+                  "laps": 33
+                }
+              ]
+            },
+            {
+              "code": "PER",
+              "name": "Sergio P\u00e9rez",
+              "team": "Cadillac F1 Team",
+              "grid": 16,
+              "position": 21,
+              "status": "Retired",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 12,
+                  "laps": 12
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "HARD",
+                  "start_lap": 13,
+                  "end_lap": 50,
+                  "laps": 38
+                }
+              ]
+            },
+            {
+              "code": "ALB",
+              "name": "Alexander Albon",
+              "team": "Williams",
+              "grid": 14,
+              "position": 22,
+              "status": "Did not start",
+              "points": 0.0,
+              "actual_stints": [
+                {
+                  "stint_number": 1,
+                  "compound": "SOFT",
+                  "start_lap": 1,
+                  "end_lap": 11,
+                  "laps": 11
+                },
+                {
+                  "stint_number": 2,
+                  "compound": "MEDIUM",
+                  "start_lap": 12,
+                  "end_lap": 30,
+                  "laps": 19
+                },
+                {
+                  "stint_number": 3,
+                  "compound": "HARD",
+                  "start_lap": 31,
+                  "end_lap": 50,
+                  "laps": 20
+                }
+              ]
+            }
+          ],
+          "teams": [
+            "Red Bull",
+            "McLaren",
+            "Mercedes",
+            "Alpine F1 Team",
+            "Ferrari",
+            "Williams",
+            "Audi",
+            "Haas F1 Team",
+            "RB F1 Team",
+            "Aston Martin",
+            "Cadillac F1 Team"
+          ]
         },
         {
           "round": 22,

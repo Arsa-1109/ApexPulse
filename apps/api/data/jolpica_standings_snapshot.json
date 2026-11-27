@@ -811,7 +811,7 @@
   },
   "2026": {
     "year": 2026,
-    "round": 20,
+    "round": 21,
     "source": "jolpica_live",
     "drivers": [
       {
@@ -820,7 +820,7 @@
         "name": "Andrea Kimi Antonelli",
         "nationality": "Italian",
         "team": "Mercedes",
-        "points": 390.0,
+        "points": 402.0,
         "wins": 9
       },
       {
@@ -829,44 +829,44 @@
         "name": "Max Verstappen",
         "nationality": "Dutch",
         "team": "Red Bull",
-        "points": 279.0,
-        "wins": 3
+        "points": 304.0,
+        "wins": 4
       },
       {
         "position": 3,
-        "code": "RUS",
-        "name": "George Russell",
-        "nationality": "British",
-        "team": "Mercedes",
-        "points": 262.0,
-        "wins": 3
-      },
-      {
-        "position": 4,
         "code": "HAM",
         "name": "Lewis Hamilton",
         "nationality": "British",
         "team": "Ferrari",
-        "points": 261.0,
+        "points": 267.0,
         "wins": 1
+      },
+      {
+        "position": 4,
+        "code": "RUS",
+        "name": "George Russell",
+        "nationality": "British",
+        "team": "Mercedes",
+        "points": 264.0,
+        "wins": 3
       },
       {
         "position": 5,
-        "code": "LEC",
-        "name": "Charles Leclerc",
-        "nationality": "Monegasque",
-        "team": "Ferrari",
-        "points": 249.0,
-        "wins": 1
-      },
-      {
-        "position": 6,
         "code": "NOR",
         "name": "Lando Norris",
         "nationality": "British",
         "team": "McLaren",
-        "points": 246.0,
+        "points": 264.0,
         "wins": 3
+      },
+      {
+        "position": 6,
+        "code": "LEC",
+        "name": "Charles Leclerc",
+        "nationality": "Monegasque",
+        "team": "Ferrari",
+        "points": 250.0,
+        "wins": 1
       },
       {
         "position": 7,
@@ -874,7 +874,7 @@
         "name": "Oscar Piastri",
         "nationality": "Australian",
         "team": "McLaren",
-        "points": 152.0,
+        "points": 167.0,
         "wins": 0
       },
       {
@@ -901,7 +901,7 @@
         "name": "Pierre Gasly",
         "nationality": "French",
         "team": "Alpine F1 Team",
-        "points": 42.0,
+        "points": 52.0,
         "wins": 0
       },
       {
@@ -919,7 +919,7 @@
         "name": "Franco Colapinto",
         "nationality": "Argentine",
         "team": "Alpine F1 Team",
-        "points": 27.0,
+        "points": 35.0,
         "wins": 0
       },
       {
@@ -951,6 +951,15 @@
       },
       {
         "position": 16,
+        "code": "SAI",
+        "name": "Carlos Sainz",
+        "nationality": "Spanish",
+        "team": "Williams",
+        "points": 11.0,
+        "wins": 0
+      },
+      {
+        "position": 17,
         "code": "OCO",
         "name": "Esteban Ocon",
         "nationality": "French",
@@ -959,20 +968,11 @@
         "wins": 0
       },
       {
-        "position": 17,
+        "position": 18,
         "code": "ALO",
         "name": "Fernando Alonso",
         "nationality": "Spanish",
         "team": "Aston Martin",
-        "points": 7.0,
-        "wins": 0
-      },
-      {
-        "position": 18,
-        "code": "SAI",
-        "name": "Carlos Sainz",
-        "nationality": "Spanish",
-        "team": "Williams",
         "points": 7.0,
         "wins": 0
       },
@@ -1044,25 +1044,25 @@
       {
         "position": 1,
         "name": "Mercedes",
-        "points": 652.0,
+        "points": 666.0,
         "wins": 12
       },
       {
         "position": 2,
         "name": "Ferrari",
-        "points": 510.0,
+        "points": 517.0,
         "wins": 2
       },
       {
         "position": 3,
         "name": "Red Bull",
-        "points": 415.0,
-        "wins": 3
+        "points": 440.0,
+        "wins": 4
       },
       {
         "position": 4,
         "name": "McLaren",
-        "points": 398.0,
+        "points": 431.0,
         "wins": 3
       },
       {
@@ -1074,7 +1074,7 @@
       {
         "position": 6,
         "name": "Alpine F1 Team",
-        "points": 69.0,
+        "points": 87.0,
         "wins": 0
       },
       {
@@ -1092,7 +1092,7 @@
       {
         "position": 9,
         "name": "Williams",
-        "points": 12.0,
+        "points": 16.0,
         "wins": 0
       },
       {

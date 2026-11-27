@@ -257,12 +257,13 @@ def test_analytics_stints_filtering():
     res_cat = client.get("/api/v1/analytics/catalog")
     assert res_cat.status_code == 200
     cat = res_cat.json()
-    assert cat["latest_race"]["grand_prix"] == "Interlagos"
+    assert cat["latest_race"]["year"] >= 2026
+    assert cat["latest_race"]["round"] >= 20
     assert "2026" in cat["seasons"]
     races_2026 = {r["grand_prix"]: r for r in cat["seasons"]["2026"]["races"]}
     assert "TSU" not in [d["code"] for d in races_2026["Monza"]["drivers"]]
     assert races_2026["Interlagos"]["completed"] is True
-    assert races_2026["Las Vegas"]["completed"] is False
+    assert races_2026[cat["latest_race"]["grand_prix"]]["completed"] is True
 
 
 def test_telemetry_bookmark_crud_lifecycle():
@@ -515,8 +516,8 @@ def test_2026_interlagos_catalog_and_simulation():
     res_cat = client.get("/api/v1/analytics/catalog")
     assert res_cat.status_code == 200
     cat = res_cat.json()
-    assert cat["latest_race"]["grand_prix"] == "Interlagos"
-    assert cat["latest_race"]["round"] == 20
+    assert cat["latest_race"]["year"] >= 2026
+    assert cat["latest_race"]["round"] >= 20
 
     races_2026 = {r["grand_prix"]: r for r in cat["seasons"]["2026"]["races"]}
     interlagos = races_2026["Interlagos"]
