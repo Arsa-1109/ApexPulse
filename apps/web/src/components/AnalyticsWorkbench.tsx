@@ -30,6 +30,7 @@ import {
   DRIVER_LIST,
   GRAND_PRIX_LIST,
   LATEST_RACE,
+  SEASON_2026_STATUS,
   SEASON_YEARS,
   SeasonYear,
   UPCOMING_2026_RACES,
@@ -123,8 +124,12 @@ export function AnalyticsWorkbench() {
     }
     if (gp !== "All" && catalog?.seasons?.[String(seasonYear)]) {
       const raceMeta = seasonRaces[gp];
-      if (raceMeta && !raceMeta.completed) {
-        setGp(LATEST_RACE.grandPrix);
+      if (!raceMeta || !raceMeta.completed) {
+        const completedGps = GRAND_PRIX_LIST.filter((g) => seasonRaces[g]?.completed);
+        const fallbackGp = completedGps.includes(LATEST_RACE.grandPrix)
+          ? LATEST_RACE.grandPrix
+          : completedGps[completedGps.length - 1] ?? "All";
+        setGp(fallbackGp);
         return;
       }
       if (driver !== "All" && raceMeta && !raceMeta.drivers.some((d) => d.code === driver)) {
@@ -178,14 +183,19 @@ export function AnalyticsWorkbench() {
   // Build CustomSelect options for Season, Grand Prix, Constructor (Team), and Driver
   const seasonOptions: SelectOption[] = useMemo(() => {
     const races2026 = catalog?.seasons?.["2026"]?.races;
-    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
-    const total2026 = races2026?.length ?? 24;
-    return SEASON_YEARS.map((yr) => ({
-      value: String(yr),
-      label: `${yr} Season`,
-      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
-      badge: yr === 2026 ? "LIVE" : undefined,
-    }));
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : SEASON_2026_STATUS.completed;
+    const total2026 = races2026?.length ?? SEASON_2026_STATUS.total;
+    return SEASON_YEARS.map((yr) => {
+      const histCount =
+        catalog?.seasons?.[String(yr)]?.races?.filter((r) => r.completed).length ??
+        (yr === 2023 ? 22 : 24);
+      return {
+        value: String(yr),
+        label: `${yr} Season`,
+        sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : `${histCount} Completed Races`,
+        badge: yr === 2026 ? "LIVE" : undefined,
+      };
+    });
   }, [catalog]);
 
   const gpOptions: SelectOption[] = useMemo(() => {
@@ -195,9 +205,11 @@ export function AnalyticsWorkbench() {
       sublabel: "Full season aggregate",
       badge: "ALL",
     };
+    const hasSeasonCatalog = Boolean(catalog?.seasons?.[String(seasonYear)]);
     const circuitOpts: SelectOption[] = GRAND_PRIX_LIST.map((g) => {
       const spec = CIRCUIT_DEFAULTS[g];
       const raceMeta = seasonRaces?.[g];
+      const notOnCalendar = hasSeasonCatalog && raceMeta === undefined;
       const isUpcoming =
         raceMeta !== undefined
           ? !raceMeta.completed
@@ -207,12 +219,14 @@ export function AnalyticsWorkbench() {
           ? true
           : raceMeta.drivers.some((d) => d.code === driver);
 
-      const disabled = isUpcoming || !driverDidRace;
-      const disabledReason = isUpcoming
-        ? "Upcoming"
-        : !driverDidRace
-          ? `${driver} did not race`
-          : undefined;
+      const disabled = notOnCalendar || isUpcoming || !driverDidRace;
+      const disabledReason = notOnCalendar
+        ? `Not on ${seasonYear} calendar`
+        : isUpcoming
+          ? "Upcoming"
+          : !driverDidRace
+            ? `${driver} did not race`
+            : undefined;
 
       return {
         value: g,
@@ -227,7 +241,7 @@ export function AnalyticsWorkbench() {
       };
     });
     return [allOpt, ...circuitOpts];
-  }, [seasonYear, seasonRaces, driver]);
+  }, [seasonYear, seasonRaces, driver, catalog]);
 
   const teamOptions: SelectOption[] = useMemo(() => {
     const allTeam: SelectOption = {
@@ -769,10 +783,10 @@ export function AnalyticsWorkbench() {
           },
           {
             label: "Pace Model Accuracy (MAE)",
-            value: mae ? `${mae.toFixed(3)}s` : "0.128s",
+            value: mae ? `${mae.toFixed(3)}s` : "0.130s",
             note: bestPlan
               ? `Best saved delta: ${bestPlan.projected_delta_s!.toFixed(2)}s (${matching.length} plans)`
-              : `−52.9% vs OLS baseline (${matching.length} saved plans)`,
+              : `−52.3% vs OLS baseline (${matching.length} saved plans)`,
             bar: 81,
             tone: "bg-contender",
           },

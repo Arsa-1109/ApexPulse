@@ -38,6 +38,13 @@ export const LATEST_RACE = {
   raceName: "Qatar Grand Prix",
 };
 
+export const SEASON_2026_STATUS = {
+  completed: 22,
+  total: 23,
+  nextRound: 23 as number | null,
+  nextRaceName: "Abu Dhabi Grand Prix" as string | null,
+};
+
 export const GRAND_PRIX_LIST = [
   "Mexico City",
   "Austin",
@@ -63,6 +70,8 @@ export const GRAND_PRIX_LIST = [
   "Las Vegas",
   "Lusail",
   "Yas Marina",
+  "Madrid",
+  "Sepang",
 ] as const;
 export type GrandPrixName = (typeof GRAND_PRIX_LIST)[number];
 
@@ -418,6 +427,27 @@ export const CIRCUIT_DEFAULTS: Record<string, CircuitSpec> = {
     "actualStints": [
       { "stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 17 },
       { "stint_number": 2, "compound": "HARD", "start_lap": 18, "end_lap": 56 }
+    ],
+    "defaultCfPitLap": 17
+  },
+  "Madrid": {
+    "totalLaps": 57,
+    "pitLossS": 21.8,
+    "lengthM": 5474,
+    "actualStints": [
+      { "stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 19 },
+      { "stint_number": 2, "compound": "HARD", "start_lap": 20, "end_lap": 57 }
+    ],
+    "defaultCfPitLap": 19
+  },
+  "Sepang": {
+    "totalLaps": 55,
+    "pitLossS": 22.6,
+    "lengthM": 5543,
+    "actualStints": [
+      { "stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 16 },
+      { "stint_number": 2, "compound": "HARD", "start_lap": 17, "end_lap": 38 },
+      { "stint_number": 3, "compound": "MEDIUM", "start_lap": 39, "end_lap": 55 }
     ],
     "defaultCfPitLap": 17
   }

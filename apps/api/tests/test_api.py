@@ -261,6 +261,10 @@ def test_analytics_stints_filtering():
     assert cat["latest_race"]["round"] >= 20
     assert "2026" in cat["seasons"]
     races_2026 = {r["grand_prix"]: r for r in cat["seasons"]["2026"]["races"]}
+    assert len(races_2026) == 23
+    assert sum(1 for r in races_2026.values() if r["completed"]) >= 22
+    assert "Madrid" in races_2026
+    assert "Sepang" in races_2026
     assert "TSU" not in [d["code"] for d in races_2026["Monza"]["drivers"]]
     assert races_2026["Interlagos"]["completed"] is True
     assert races_2026[cat["latest_race"]["grand_prix"]]["completed"] is True

@@ -15,6 +15,7 @@ import {
   DRIVER_LIST,
   GRAND_PRIX_LIST,
   LATEST_RACE,
+  SEASON_2026_STATUS,
   SEASON_YEARS,
   SeasonYear,
   UPCOMING_2026_RACES,
@@ -259,20 +260,27 @@ export function TelemetryCanvas() {
   // Build CustomSelect options
   const seasonOptions: SelectOption[] = useMemo(() => {
     const races2026 = catalog?.seasons?.["2026"]?.races;
-    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
-    const total2026 = races2026?.length ?? 24;
-    return SEASON_YEARS.map((yr) => ({
-      value: String(yr),
-      label: `${yr} Season`,
-      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
-      badge: yr === 2026 ? "LIVE" : undefined,
-    }));
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : SEASON_2026_STATUS.completed;
+    const total2026 = races2026?.length ?? SEASON_2026_STATUS.total;
+    return SEASON_YEARS.map((yr) => {
+      const histCount =
+        catalog?.seasons?.[String(yr)]?.races?.filter((r) => r.completed).length ??
+        (yr === 2023 ? 22 : 24);
+      return {
+        value: String(yr),
+        label: `${yr} Season`,
+        sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : `${histCount} Completed Races`,
+        badge: yr === 2026 ? "LIVE" : undefined,
+      };
+    });
   }, [catalog]);
 
   const raceOptions: SelectOption[] = useMemo(() => {
+    const hasSeasonCatalog = Boolean(catalog?.seasons?.[String(seasonYear)]);
     return GRAND_PRIX_LIST.map((gp) => {
       const cSpec = CIRCUIT_DEFAULTS[gp];
       const raceMeta = seasonRaces?.[gp];
+      const notOnCalendar = hasSeasonCatalog && raceMeta === undefined;
       const isUpcoming =
         raceMeta !== undefined
           ? !raceMeta.completed
@@ -286,11 +294,15 @@ export function TelemetryCanvas() {
           seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
             ? "LATEST"
             : undefined,
-        disabled: isUpcoming,
-        disabledReason: isUpcoming ? "Upcoming" : undefined,
+        disabled: notOnCalendar || isUpcoming,
+        disabledReason: notOnCalendar
+          ? `Not on ${seasonYear} calendar`
+          : isUpcoming
+            ? "Upcoming"
+            : undefined,
       };
     });
-  }, [seasonYear, seasonRaces]);
+  }, [seasonYear, seasonRaces, catalog]);
 
   const buildDriverOptions = (otherDriver: string): SelectOption[] => {
     const participatingSet = currentRaceEntry?.drivers

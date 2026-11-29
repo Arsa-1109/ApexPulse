@@ -98,6 +98,25 @@ def _update_frontend_latest_race(latest_race: Dict[str, Any]) -> bool:
                 re.MULTILINE | re.DOTALL,
             )
             updated, _ = upcoming_pat.subn(upcoming_block, updated, count=1)
+
+            completed_count = sum(1 for r in races_2026 if r.get("completed"))
+            total_count = len(races_2026)
+            next_upcoming = next((r for r in races_2026 if not r.get("completed")), None)
+            next_round_val = int(next_upcoming["round"]) if next_upcoming else "null"
+            next_name_val = json.dumps(str(next_upcoming["race_name"])) if next_upcoming else "null"
+            status_block = (
+                "export const SEASON_2026_STATUS = {\n"
+                f"  completed: {completed_count},\n"
+                f"  total: {total_count},\n"
+                f"  nextRound: {next_round_val} as number | null,\n"
+                f"  nextRaceName: {next_name_val} as string | null,\n"
+                "};"
+            )
+            status_pat = re.compile(
+                r"export const SEASON_2026_STATUS = \{[^}]*\};",
+                re.MULTILINE | re.DOTALL,
+            )
+            updated, _ = status_pat.subn(status_block, updated, count=1)
         except Exception:
             pass
 
@@ -129,7 +148,7 @@ def main() -> None:
     standings_years: List[int] = sorted({2023, 2024, 2025, target_year})
     sync_standings_snapshot(api, standings_years)
 
-    completed_races = [r for r in season.get("races", []) if r.get("completed")]
+    completed_races = [r for r in season.get("races", []) if r.get("completed") and r.get("grand_prix")]
     new_completed = len(completed_races)
     new_latest_round = max((int(r.get("round") or 0) for r in completed_races), default=0)
 

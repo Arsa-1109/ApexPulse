@@ -11,10 +11,10 @@ import {
   Sliders,
   Trophy,
 } from "lucide-react";
-import { apexApi, HealthResponse, SessionCatalogResponse } from "@/lib/api";
+import { apexApi, BacktestMetricsResponse, HealthResponse, SessionCatalogResponse } from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
 import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
-import { LATEST_RACE } from "@/lib/racing";
+import { LATEST_RACE, SEASON_2026_STATUS } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
 export default function HomePage() {
@@ -23,6 +23,7 @@ export default function HomePage() {
   const [healthLatency, setHealthLatency] = useState(0);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
+  const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
 
   const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
@@ -33,9 +34,10 @@ export default function HomePage() {
 
   const fetchHealth = async () => {
     setHealthLoading(true);
-    const [hRes, cRes] = await Promise.all([
+    const [hRes, cRes, bRes] = await Promise.all([
       apexApi.checkHealth(),
       apexApi.getSessionCatalog(),
+      apexApi.getBacktestMetrics(),
     ]);
     setHealthLoading(false);
     setHealthLatency(hRes.measured_roundtrip_ms);
@@ -50,6 +52,9 @@ export default function HomePage() {
     if (cRes.ok && cRes.data) {
       setCatalog(cRes.data);
     }
+    if (bRes.ok && bRes.data) {
+      setBacktest(bRes.data);
+    }
   };
 
   useEffect(() => {
@@ -61,12 +66,32 @@ export default function HomePage() {
   const latestRound = catalog?.latest_race?.round ?? LATEST_RACE.round;
 
   const races2026 = catalog?.seasons?.["2026"]?.races ?? [];
-  const completed2026 = races2026.length > 0 ? races2026.filter((r) => r.completed).length : 21;
-  const total2026 = races2026.length > 0 ? races2026.length : 24;
+  const completed2026 =
+    races2026.length > 0 ? races2026.filter((r) => r.completed).length : SEASON_2026_STATUS.completed;
+  const total2026 = races2026.length > 0 ? races2026.length : SEASON_2026_STATUS.total;
   const nextUpcoming2026 = races2026.find((r) => !r.completed);
-  const nextUpLabel = nextUpcoming2026
-    ? `Round ${nextUpcoming2026.round} ${nextUpcoming2026.race_name}`
-    : "Round 22 Las Vegas Grand Prix";
+  const nextUpLabel =
+    races2026.length > 0
+      ? nextUpcoming2026
+        ? `Round ${nextUpcoming2026.round} ${nextUpcoming2026.race_name}`
+        : "Season Complete"
+      : SEASON_2026_STATUS.nextRound && SEASON_2026_STATUS.nextRaceName
+        ? `Round ${SEASON_2026_STATUS.nextRound} ${SEASON_2026_STATUS.nextRaceName}`
+        : "Season Complete";
+
+  const totalCorpusLaps = (backtest?.total_corpus_laps ?? 105618).toLocaleString();
+  const heldOutMae =
+    backtest?.aggregate_held_out_metrics?.single_lap_mae_s != null
+      ? `${backtest.aggregate_held_out_metrics.single_lap_mae_s.toFixed(3)}s`
+      : "0.130s";
+  const maeReduction =
+    backtest?.aggregate_held_out_metrics?.mae_reduction_vs_ols_pct != null
+      ? `${backtest.aggregate_held_out_metrics.mae_reduction_vs_ols_pct.toFixed(1)}%`
+      : "52.3%";
+  const p10p90Coverage =
+    backtest?.aggregate_held_out_metrics?.p10_p90_empirical_coverage_pct != null
+      ? `${backtest.aggregate_held_out_metrics.p10_p90_empirical_coverage_pct.toFixed(1)}%`
+      : "81.5%";
 
   const handleSelectCircuit = (key: string) => {
     setSelectedCircuitKey(key);
@@ -125,7 +150,7 @@ export default function HomePage() {
             Formula 1 Telemetry Intelligence &amp; Counterfactual Strategy
           </h1>
           <p className="max-w-2xl text-base text-ink-2 sm:text-lg text-pretty">
-            High-precision 1.0m spatial telemetry comparison across all 24 FIA World
+            High-precision 1.0m spatial telemetry comparison across all {circuitKeys.length} FIA World
             Championship circuits, fuel-corrected multi-stop race strategy simulation,
             and live championship analytics.
           </p>
@@ -443,14 +468,14 @@ export default function HomePage() {
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
                 Compare two drivers metre by metre across Speed, Throttle, Brake, Gear, and
-                running cumulative time gap Δt(d) across all 24 circuits. Jump directly to key
+                running cumulative time gap Δt(d) across all {circuitKeys.length} circuits. Jump directly to key
                 corners on the 3-sector FIA track map.
               </p>
             </div>
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <Gauge className="size-3.5 text-accent" /> 24 circuits · 1.0m resampled
+                <Gauge className="size-3.5 text-accent" /> {circuitKeys.length} circuits · 1.0m resampled
               </span>
               <span className="flex items-center gap-1 font-mono text-accent group-hover:translate-x-0.5">
                 Open Canvas <ArrowUpRight className="size-3.5" />
@@ -510,7 +535,7 @@ export default function HomePage() {
                 Season Analytics Workbench
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
-                Multi-dimensional green-flag stint telemetry querying 101,981 clean laps across
+                Multi-dimensional green-flag stint telemetry querying {totalCorpusLaps} clean laps across
                 2023–2026 seasons. Inspect compound degradation curves, constructor pace
                 consistency, and pit-window stint breakdowns.
               </p>
@@ -518,7 +543,7 @@ export default function HomePage() {
 
             <div className="flex items-center justify-between border-t border-hairline pt-4 text-xs font-semibold text-ink">
               <span className="flex items-center gap-1.5 font-mono text-muted">
-                <BarChart3 className="size-3.5 text-contender" /> 101,981 Laps · 2023–2026
+                <BarChart3 className="size-3.5 text-contender" /> {totalCorpusLaps} Laps · 2023–2026
               </span>
               <span className="flex items-center gap-1 font-mono text-contender group-hover:translate-x-0.5">
                 Explore Analytics <ArrowUpRight className="size-3.5" />
@@ -545,7 +570,7 @@ export default function HomePage() {
               </h3>
               <p className="text-sm text-ink-2 text-pretty">
                 Clean, live-synced Drivers and Constructors classification tables across
-                all 24 drivers and 11 teams with wins, points, and team accent styling.
+                all classified drivers and constructors with wins, points, and team accent styling.
               </p>
             </div>
 
@@ -569,18 +594,18 @@ export default function HomePage() {
               Clean Laps Corpus
             </span>
             <span className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              101,981
+              {totalCorpusLaps}
             </span>
-            <span className="text-xs text-ink-2">24 circuits · 2023–2026 seasons</span>
+            <span className="text-xs text-ink-2">{circuitKeys.length} circuits · 2023–2026 seasons</span>
           </div>
           <div className="flex flex-col gap-1">
             <span className="font-mono text-[11px] font-semibold text-muted uppercase">
               Held-Out MAE
             </span>
             <span className="font-display text-2xl font-extrabold text-gain sm:text-3xl">
-              0.128s
+              {heldOutMae}
             </span>
-            <span className="text-xs text-ink-2">−52.9% vs linear OLS baseline</span>
+            <span className="text-xs text-ink-2">−{maeReduction} vs linear OLS baseline</span>
           </div>
           <div className="flex flex-col gap-1">
             <span className="font-mono text-[11px] font-semibold text-muted uppercase">
@@ -596,7 +621,7 @@ export default function HomePage() {
               P10–P90 Coverage
             </span>
             <span className="font-display text-2xl font-extrabold text-ink sm:text-3xl">
-              80.6%
+              {p10p90Coverage}
             </span>
             <span className="text-xs text-ink-2">Calibrated 80% confidence interval</span>
           </div>

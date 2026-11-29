@@ -39,6 +39,8 @@ OPENF1_SHORT_TO_GP: Dict[str, str] = {
     "Jeddah": "Jeddah",
     "Las Vegas": "Las Vegas",
     "Lusail": "Lusail",
+    "Madrid": "Madrid",
+    "Madring": "Madrid",
     "Melbourne": "Melbourne",
     "Mexico City": "Mexico City",
     "Miami": "Miami",
@@ -46,6 +48,7 @@ OPENF1_SHORT_TO_GP: Dict[str, str] = {
     "Montreal": "Montreal",
     "Monza": "Monza",
     "Sakhir": "Bahrain",
+    "Sepang": "Sepang",
     "Shanghai": "Shanghai",
     "Silverstone": "Silverstone",
     "Singapore": "Singapore",
@@ -81,6 +84,8 @@ CIRCUIT_ID_TO_GP: Dict[str, str] = {
     "losail": "Lusail",
     "yas_marina": "Yas Marina",
     "shanghai": "Shanghai",
+    "madring": "Madrid",
+    "sepang": "Sepang",
 }
 
 

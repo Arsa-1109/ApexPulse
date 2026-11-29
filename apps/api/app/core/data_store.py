@@ -46,10 +46,10 @@ def get_session_catalog() -> Dict[str, Any]:
         return {
             "latest_race": {
                 "year": 2026,
-                "grand_prix": "Las Vegas",
-                "round": 21,
-                "date": "2026-11-22",
-                "race_name": "Las Vegas Grand Prix",
+                "grand_prix": "Lusail",
+                "round": 22,
+                "date": "2026-11-29",
+                "race_name": "Qatar Grand Prix",
             },
             "seasons": {},
             "all_drivers": [],

@@ -21,6 +21,7 @@ import {
   DRIVER_LIST,
   GRAND_PRIX_LIST,
   LATEST_RACE,
+  SEASON_2026_STATUS,
   SEASON_YEARS,
   SeasonYear,
   UPCOMING_2026_RACES,
@@ -374,20 +375,27 @@ export function CounterfactualSimulator() {
   // Build CustomSelect options for Season, Grand Prix, and Driver
   const seasonOptions: SelectOption[] = useMemo(() => {
     const races2026 = catalog?.seasons?.["2026"]?.races;
-    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : 21;
-    const total2026 = races2026?.length ?? 24;
-    return SEASON_YEARS.map((yr) => ({
-      value: String(yr),
-      label: `${yr} Season`,
-      sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : "24 Completed Races",
-      badge: yr === 2026 ? "LIVE" : undefined,
-    }));
+    const completed2026 = races2026 ? races2026.filter((r) => r.completed).length : SEASON_2026_STATUS.completed;
+    const total2026 = races2026?.length ?? SEASON_2026_STATUS.total;
+    return SEASON_YEARS.map((yr) => {
+      const histCount =
+        catalog?.seasons?.[String(yr)]?.races?.filter((r) => r.completed).length ??
+        (yr === 2023 ? 22 : 24);
+      return {
+        value: String(yr),
+        label: `${yr} Season`,
+        sublabel: yr === 2026 ? `Current · ${completed2026}/${total2026} Races Run` : `${histCount} Completed Races`,
+        badge: yr === 2026 ? "LIVE" : undefined,
+      };
+    });
   }, [catalog]);
 
   const raceOptions: SelectOption[] = useMemo(() => {
+    const hasSeasonCatalog = Boolean(catalog?.seasons?.[String(seasonYear)]);
     return GRAND_PRIX_LIST.map((gp) => {
       const cSpec = CIRCUIT_DEFAULTS[gp];
       const raceMeta = seasonRaces?.[gp];
+      const notOnCalendar = hasSeasonCatalog && raceMeta === undefined;
       const isUpcoming =
         raceMeta !== undefined
           ? !raceMeta.completed
@@ -397,12 +405,14 @@ export function CounterfactualSimulator() {
           ? raceMeta.drivers.some((d) => d.code === driver)
           : !isUpcoming;
 
-      const disabled = isUpcoming || !driverParticipated;
-      const disabledReason = isUpcoming
-        ? "Upcoming"
-        : !driverParticipated
-          ? `${driver} did not race`
-          : undefined;
+      const disabled = notOnCalendar || isUpcoming || !driverParticipated;
+      const disabledReason = notOnCalendar
+        ? `Not on ${seasonYear} calendar`
+        : isUpcoming
+          ? "Upcoming"
+          : !driverParticipated
+            ? `${driver} did not race`
+            : undefined;
 
       return {
         value: gp,
@@ -416,7 +426,7 @@ export function CounterfactualSimulator() {
         disabledReason,
       };
     });
-  }, [seasonYear, seasonRaces, driver]);
+  }, [seasonYear, seasonRaces, driver, catalog]);
 
   const driverOptions: SelectOption[] = useMemo(() => {
     const participatingSet = currentRaceEntry?.drivers
@@ -1421,9 +1431,9 @@ export function CounterfactualSimulator() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-full border border-gain/40 bg-gain/10 px-3 py-1 font-mono font-semibold text-gain">
-                Held-Out Backtest Proof: MAE {mae !== null ? `${mae.toFixed(3)}s` : "0.128s"} vs OLS{" "}
-                {olsMae !== null ? `${olsMae.toFixed(3)}s` : "0.271s"} (−
-                {reduction !== null ? `${reduction}%` : "52.9%"})
+                Held-Out Backtest Proof: MAE {mae !== null ? `${mae.toFixed(3)}s` : "0.130s"} vs OLS{" "}
+                {olsMae !== null ? `${olsMae.toFixed(3)}s` : "0.273s"} (−
+                {reduction !== null ? `${reduction}%` : "52.3%"})
               </span>
               {sim?.pit_loss_s !== undefined && (
                 <span className="rounded-full border border-hairline bg-well px-3 py-1 font-mono text-ink-2">

@@ -65,6 +65,8 @@ CIRCUIT_SPECS: Dict[str, Dict[str, Any]] = {
     "Lusail": {"circuit_id": "lusail", "geo_id": "qa-2004", "circuit_idx": 21, "total_laps": 57, "length_m": 5419, "base_lap_s": 84.10, "pit_loss_s": 24.8, "track_temp_c": 32.0, "deg_multiplier": 1.26, "rot_deg": 90.0},
     "Yas Marina": {"circuit_id": "yas_marina", "geo_id": "ae-2009", "circuit_idx": 22, "total_laps": 58, "length_m": 5281, "base_lap_s": 87.30, "pit_loss_s": 21.6, "track_temp_c": 30.5, "deg_multiplier": 1.04, "rot_deg": 0.0},
     "Shanghai": {"circuit_id": "shanghai", "geo_id": "cn-2004", "circuit_idx": 23, "total_laps": 56, "length_m": 5451, "base_lap_s": 95.20, "pit_loss_s": 23.4, "track_temp_c": 28.5, "deg_multiplier": 1.21, "rot_deg": 0.0},
+    "Madrid": {"circuit_id": "madring", "geo_id": "es-2026", "circuit_idx": 24, "total_laps": 57, "length_m": 5474, "base_lap_s": 95.80, "pit_loss_s": 21.8, "track_temp_c": 34.0, "deg_multiplier": 1.08, "rot_deg": 0.0},
+    "Sepang": {"circuit_id": "sepang", "geo_id": "my-1999", "circuit_idx": 25, "total_laps": 55, "length_m": 5543, "base_lap_s": 98.00, "pit_loss_s": 22.6, "track_temp_c": 42.0, "deg_multiplier": 1.25, "rot_deg": 0.0},
 }
 
 DRIVER_PROFILES: Dict[str, Dict[str, Any]] = {
