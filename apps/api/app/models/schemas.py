@@ -1,10 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 from uuid import UUID, uuid4
 from enum import Enum
 import json
 from pydantic import BaseModel, Field as PydanticField
 from sqlmodel import SQLModel, Field, Relationship
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class UserRole(str, Enum):
@@ -26,7 +30,7 @@ class UserBase(SQLModel):
 class User(UserBase, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     hashed_password: str
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)
 
     strategies: List["RaceStrategy"] = Relationship(back_populates="user")
     bookmarks: List["TelemetryBookmark"] = Relationship(back_populates="user")
@@ -65,8 +69,8 @@ class RaceStrategyBase(SQLModel):
 class RaceStrategy(RaceStrategyBase, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
-    updated_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)
+    updated_at: datetime = Field(default_factory=_utc_now)
 
     user: Optional[User] = Relationship(back_populates="strategies")
 
@@ -123,7 +127,7 @@ class TelemetryBookmarkBase(SQLModel):
 class TelemetryBookmark(TelemetryBookmarkBase, table=True):
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+    created_at: datetime = Field(default_factory=_utc_now)
 
     user: Optional[User] = Relationship(back_populates="bookmarks")
 
