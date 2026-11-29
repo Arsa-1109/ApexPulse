@@ -811,7 +811,7 @@
   },
   "2026": {
     "year": 2026,
-    "round": 21,
+    "round": 22,
     "source": "jolpica_live",
     "drivers": [
       {
@@ -820,8 +820,8 @@
         "name": "Andrea Kimi Antonelli",
         "nationality": "Italian",
         "team": "Mercedes",
-        "points": 402.0,
-        "wins": 9
+        "points": 427.0,
+        "wins": 10
       },
       {
         "position": 2,
@@ -829,26 +829,26 @@
         "name": "Max Verstappen",
         "nationality": "Dutch",
         "team": "Red Bull",
-        "points": 304.0,
+        "points": 316.0,
         "wins": 4
       },
       {
         "position": 3,
-        "code": "HAM",
-        "name": "Lewis Hamilton",
-        "nationality": "British",
-        "team": "Ferrari",
-        "points": 267.0,
-        "wins": 1
-      },
-      {
-        "position": 4,
         "code": "RUS",
         "name": "George Russell",
         "nationality": "British",
         "team": "Mercedes",
-        "points": 264.0,
+        "points": 282.0,
         "wins": 3
+      },
+      {
+        "position": 4,
+        "code": "HAM",
+        "name": "Lewis Hamilton",
+        "nationality": "British",
+        "team": "Ferrari",
+        "points": 275.0,
+        "wins": 1
       },
       {
         "position": 5,
@@ -856,7 +856,7 @@
         "name": "Lando Norris",
         "nationality": "British",
         "team": "McLaren",
-        "points": 264.0,
+        "points": 274.0,
         "wins": 3
       },
       {
@@ -865,7 +865,7 @@
         "name": "Charles Leclerc",
         "nationality": "Monegasque",
         "team": "Ferrari",
-        "points": 250.0,
+        "points": 256.0,
         "wins": 1
       },
       {
@@ -874,7 +874,7 @@
         "name": "Oscar Piastri",
         "nationality": "Australian",
         "team": "McLaren",
-        "points": 167.0,
+        "points": 182.0,
         "wins": 0
       },
       {
@@ -883,7 +883,7 @@
         "name": "Isack Hadjar",
         "nationality": "French",
         "team": "Red Bull",
-        "points": 122.0,
+        "points": 126.0,
         "wins": 0
       },
       {
@@ -892,7 +892,7 @@
         "name": "Liam Lawson",
         "nationality": "New Zealander",
         "team": "RB F1 Team",
-        "points": 89.0,
+        "points": 91.0,
         "wins": 0
       },
       {
@@ -937,7 +937,7 @@
         "name": "Gabriel Bortoleto",
         "nationality": "Brazilian",
         "team": "Audi",
-        "points": 14.0,
+        "points": 15.0,
         "wins": 0
       },
       {
@@ -1044,31 +1044,31 @@
       {
         "position": 1,
         "name": "Mercedes",
-        "points": 666.0,
-        "wins": 12
+        "points": 709.0,
+        "wins": 13
       },
       {
         "position": 2,
         "name": "Ferrari",
-        "points": 517.0,
+        "points": 531.0,
         "wins": 2
       },
       {
         "position": 3,
         "name": "Red Bull",
-        "points": 440.0,
+        "points": 456.0,
         "wins": 4
       },
       {
         "position": 4,
         "name": "McLaren",
-        "points": 431.0,
+        "points": 456.0,
         "wins": 3
       },
       {
         "position": 5,
         "name": "RB F1 Team",
-        "points": 114.0,
+        "points": 116.0,
         "wins": 0
       },
       {
@@ -1086,7 +1086,7 @@
       {
         "position": 8,
         "name": "Audi",
-        "points": 28.0,
+        "points": 29.0,
         "wins": 0
       },
       {

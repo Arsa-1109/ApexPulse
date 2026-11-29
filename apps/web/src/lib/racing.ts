@@ -32,10 +32,10 @@ export type SeasonYear = (typeof SEASON_YEARS)[number];
 
 export const LATEST_RACE = {
   year: 2026 as SeasonYear,
-  grandPrix: "Las Vegas" as GrandPrixName,
-  round: 21,
-  date: "2026-11-22",
-  raceName: "Las Vegas Grand Prix",
+  grandPrix: "Lusail" as GrandPrixName,
+  round: 22,
+  date: "2026-11-29",
+  raceName: "Qatar Grand Prix",
 };
 
 export const GRAND_PRIX_LIST = [
@@ -67,7 +67,6 @@ export const GRAND_PRIX_LIST = [
 export type GrandPrixName = (typeof GRAND_PRIX_LIST)[number];
 
 export const UPCOMING_2026_RACES = new Set<string>([
-  "Lusail",
   "Yas Marina",
 ]);
 
