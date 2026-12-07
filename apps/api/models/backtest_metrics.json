@@ -2,7 +2,7 @@
   "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
   "model_version": "lgbm_pace_v1",
   "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
-  "total_corpus_laps": 105618,
+  "total_corpus_laps": 106830,
   "gamma_fuel_sec_per_lap": 0.033,
   "feature_columns": [
     "circuit_idx",
@@ -25,11 +25,11 @@
     "traffic_flag": 1
   },
   "aggregate_held_out_metrics": {
-    "single_lap_mae_s": 0.1299,
+    "single_lap_mae_s": 0.1298,
     "baseline_ols_mae_s": 0.2726,
     "baseline_naive_mae_s": 0.2958,
-    "mae_reduction_vs_ols_pct": 52.35,
-    "p10_p90_empirical_coverage_pct": 81.51,
+    "mae_reduction_vs_ols_pct": 52.4,
+    "p10_p90_empirical_coverage_pct": 80.98,
     "beats_ols_baseline": true,
     "meets_mae_gate_lt_050s": true,
     "meets_coverage_gate_70_to_90pct": true
@@ -49,11 +49,11 @@
         "cumulative_stint_error_s": 4.223
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.132,
-        "single_lap_rmse_s": 0.1631,
-        "cumulative_stint_error_s": 0.663,
-        "p10_p90_coverage_pct": 79.49,
-        "mae_reduction_vs_ols_pct": 50.01
+        "single_lap_mae_s": 0.1314,
+        "single_lap_rmse_s": 0.1625,
+        "cumulative_stint_error_s": 0.688,
+        "p10_p90_coverage_pct": 79.19,
+        "mae_reduction_vs_ols_pct": 50.25
       }
     },
     "bahrain": {
@@ -71,10 +71,10 @@
       },
       "apexpulse_lightgbm_quantile": {
         "single_lap_mae_s": 0.1315,
-        "single_lap_rmse_s": 0.1637,
-        "cumulative_stint_error_s": 0.571,
-        "p10_p90_coverage_pct": 81.06,
-        "mae_reduction_vs_ols_pct": 50.16
+        "single_lap_rmse_s": 0.1639,
+        "cumulative_stint_error_s": 0.574,
+        "p10_p90_coverage_pct": 80.19,
+        "mae_reduction_vs_ols_pct": 50.17
       }
     },
     "silverstone": {
@@ -91,11 +91,11 @@
         "cumulative_stint_error_s": 3.235
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.1262,
-        "single_lap_rmse_s": 0.1615,
-        "cumulative_stint_error_s": 0.527,
-        "p10_p90_coverage_pct": 83.98,
-        "mae_reduction_vs_ols_pct": 56.46
+        "single_lap_mae_s": 0.1264,
+        "single_lap_rmse_s": 0.1619,
+        "cumulative_stint_error_s": 0.559,
+        "p10_p90_coverage_pct": 83.55,
+        "mae_reduction_vs_ols_pct": 56.38
       }
     }
   },
@@ -270,8 +270,8 @@
     },
     "Yas Marina": {
       "HARD": 44,
-      "MEDIUM": 24,
-      "SOFT": 15,
+      "MEDIUM": 34,
+      "SOFT": 24,
       "INTERMEDIATE": 32,
       "WET": 36
     },
