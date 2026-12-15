@@ -35,7 +35,24 @@ from scripts.sync_jolpica_races import (
 )
 
 CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
+LAPS_PATH = API_ROOT / "data" / "laps.parquet"
 RACING_TS_PATH = REPO_ROOT / "apps" / "web" / "src" / "lib" / "racing.ts"
+
+
+def _missing_completed_gps_in_laps(target_year: int, completed_gps: List[str]) -> List[str]:
+    """Return any completed GPs for target_year that are missing from laps.parquet."""
+    if not completed_gps:
+        return []
+    if not LAPS_PATH.exists():
+        return list(completed_gps)
+    try:
+        import pandas as pd
+
+        df = pd.read_parquet(LAPS_PATH, columns=["year", "grand_prix"])
+        present = set(df.loc[df["year"] == target_year, "grand_prix"].astype(str).unique())
+        return [gp for gp in completed_gps if gp not in present]
+    except Exception:
+        return list(completed_gps)
 
 
 def _read_catalog_state() -> Tuple[Optional[Dict[str, Any]], int]:
@@ -151,9 +168,12 @@ def main() -> None:
     completed_races = [r for r in season.get("races", []) if r.get("completed") and r.get("grand_prix")]
     new_completed = len(completed_races)
     new_latest_round = max((int(r.get("round") or 0) for r in completed_races), default=0)
+    missing_gps = _missing_completed_gps_in_laps(
+        target_year, [str(r["grand_prix"]) for r in completed_races]
+    )
 
     has_new_race = (new_completed > prev_completed) or (new_latest_round > prev_round)
-    if not has_new_race and not args.force:
+    if not has_new_race and not missing_gps and not args.force:
         print(
             f"SYNC_STATUS=UP_TO_DATE (year={target_year}, completed={new_completed}, latest_round={new_latest_round})"
         )
@@ -161,7 +181,7 @@ def main() -> None:
 
     print(
         f"[auto_sync] New race data detected (completed {prev_completed}->{new_completed}, "
-        f"round {prev_round}->{new_latest_round}, force={args.force}). Rebuilding artifacts ..."
+        f"round {prev_round}->{new_latest_round}, missing_gps={missing_gps}, force={args.force}). Rebuilding artifacts ..."
     )
 
     try:
