@@ -18,6 +18,7 @@ Usage (from repo root):
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
 from datetime import datetime, timedelta
@@ -247,13 +248,9 @@ def ingest_race_laps(
         print(f"[ingest_openf1] SKIP {year}_{gp}_R: missing drivers/laps/stints")
         return None
 
-    # Check rainfall
+    # Track temperature (retain wet/mixed races too; LightGBM filters slick compounds at train time)
     track_temp = float(CIRCUIT_SPECS[gp]["track_temp_c"])
     if weather_raw:
-        rain_vals = [float(w.get("rainfall") or 0.0) for w in weather_raw]
-        if rain_vals and (sum(1 for r in rain_vals if r > 0) / len(rain_vals)) > 0.12:
-            print(f"[ingest_openf1] SKIP {year}_{gp}_R: wet race detected")
-            return None
         temps = [float(w["track_temperature"]) for w in weather_raw if w.get("track_temperature") is not None]
         if temps:
             track_temp = round(float(np.median(temps)), 2)
@@ -334,7 +331,7 @@ def ingest_race_laps(
             continue
 
         comp = str(matched_stint.get("compound") or "").upper().strip()
-        if comp not in ("SOFT", "MEDIUM", "HARD"):
+        if comp not in COMPOUND_MAP:
             continue
         st_no = int(matched_stint.get("stint_number") or 1)
         age_start = int(matched_stint.get("tyre_age_at_start") or 0)
@@ -481,16 +478,37 @@ def ingest_hero_telemetry(
     return out_path
 
 
+def get_completed_races_from_jolpica(years: List[int]) -> List[Tuple[int, str]]:
+    """Return (year, grand_prix) pairs for all completed races in data/jolpica/<year>.json."""
+    out: List[Tuple[int, str]] = []
+    jolpica_dir = API_ROOT / "data" / "jolpica"
+    for yr in years:
+        p = jolpica_dir / f"{yr}.json"
+        if not p.exists():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            for r in data.get("races", []):
+                gp = str(r.get("grand_prix") or "")
+                if r.get("completed") and gp in CIRCUIT_SPECS:
+                    out.append((int(yr), gp))
+        except Exception:
+            continue
+    return out
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Ingest real 2023-2025 OpenF1 dry-race laps and 2024 hero telemetry.")
+    parser = argparse.ArgumentParser(description="Ingest real OpenF1 race laps and 2024 hero telemetry.")
+    parser.add_argument("--years", nargs="+", type=int, default=[2023, 2024, 2025, 2026])
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--max-races", type=int, default=0)
     parser.add_argument("--skip-telemetry", action="store_true")
     args = parser.parse_args()
 
+    target_years = sorted({int(y) for y in args.years})
     of1 = OpenF1Ingestor()
     session_lookup: Dict[Tuple[int, str], int] = {}
-    for yr in (2023, 2024, 2025):
+    for yr in target_years:
         sessions = of1.get("sessions", {"session_name": "Race", "year": yr})
         for s in sessions:
             short_name = str(s.get("circuit_short_name") or "")
@@ -499,7 +517,14 @@ def main() -> None:
             if gp_name and sk:
                 session_lookup[(yr, gp_name)] = int(sk)
 
-    races = TARGET_DRY_RACES[: args.max_races] if args.max_races > 0 else TARGET_DRY_RACES
+    candidate_races: List[Tuple[int, str]] = []
+    seen: Set[Tuple[int, str]] = set()
+    for pair in [r for r in TARGET_DRY_RACES if r[0] in target_years] + get_completed_races_from_jolpica(target_years):
+        if pair not in seen:
+            seen.add(pair)
+            candidate_races.append(pair)
+
+    races = candidate_races[: args.max_races] if args.max_races > 0 else candidate_races
     ok_laps = 0
     for yr, gp in races:
         sk = session_lookup.get((yr, gp))
@@ -512,6 +537,8 @@ def main() -> None:
     ok_tel = 0
     if not args.skip_telemetry:
         for yr, gp in HERO_TELEMETRY_RACES:
+            if yr not in target_years:
+                continue
             sk = session_lookup.get((yr, gp))
             if not sk:
                 continue

@@ -265,7 +265,22 @@ def test_analytics_stints_filtering():
     assert sum(1 for r in races_2026.values() if r["completed"]) >= 22
     assert "Madrid" in races_2026
     assert "Sepang" in races_2026
-    assert "TSU" not in [d["code"] for d in races_2026["Monza"]["drivers"]]
+    ver_ym = next(d for d in races_2026["Yas Marina"]["drivers"] if d["code"] == "VER")
+    assert [(s["compound"], s["start_lap"], s["end_lap"]) for s in ver_ym["actual_stints"]] == [
+        ("SOFT", 1, 14),
+        ("MEDIUM", 15, 34),
+        ("SOFT", 35, 58),
+    ]
+    assert all(
+        d["actual_stints"] and d["actual_stints"][0]["start_lap"] <= 2
+        for d in races_2026["Yas Marina"]["drivers"]
+    )
+    races_2024 = {r["grand_prix"]: r for r in cat["seasons"]["2024"]["races"]}
+    lec_monza = next(d for d in races_2024["Monza"]["drivers"] if d["code"] == "LEC")
+    assert [(s["compound"], s["start_lap"], s["end_lap"]) for s in lec_monza["actual_stints"]] == [
+        ("MEDIUM", 1, 15),
+        ("HARD", 16, 53),
+    ]
     assert races_2026["Interlagos"]["completed"] is True
     assert races_2026[cat["latest_race"]["grand_prix"]]["completed"] is True
 
@@ -717,7 +732,12 @@ def test_analytics_stints_latency_and_provenance():
     r_2026 = client.get("/api/v1/analytics/stints?year=2026&gp=Lusail")
     assert r_2026.status_code == 200
     assert r_2026.json()["kpis"]["lap_count"] > 0
-    assert r_2026.json()["data_source"] == "physics_modelled"
+    assert r_2026.json()["data_source"] == "openf1_real"
+
+    r_ym = client.get("/api/v1/analytics/stints?year=2026&gp=Yas%20Marina")
+    assert r_ym.status_code == 200
+    assert r_ym.json()["kpis"]["lap_count"] > 0
+    assert r_ym.json()["data_source"] == "openf1_real"
 
 
 def test_telemetry_provenance_and_dead_auth_removed():

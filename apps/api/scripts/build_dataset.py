@@ -420,6 +420,89 @@ def _canonical_compound(raw_compound: str) -> str:
     return "HARD"
 
 
+def _get_authoritative_stints_meta(
+    year: int,
+    grand_prix: str,
+    driver: str,
+    total_laps: int,
+    driver_laps: Optional[int] = None,
+) -> Optional[List[Dict[str, Any]]]:
+    """
+    Build authoritative stint metadata from real_stints_cache.json for (year, gp, driver):
+    - Preserves exact OpenF1 compound, start_lap, end_lap, and initial_tyre_age.
+    - Only snaps first stint start_lap -> 1 when stint_number == 1 and start_lap <= 2.
+    - Snaps final stint end_lap -> total_laps only for finishers within 2 laps of total_laps.
+    """
+    cache = load_real_stints_cache()
+    session_key = f"{int(year)}_{grand_prix}_R"
+    raw_stints = (
+        cache.get("sessions", {})
+        .get(session_key, {})
+        .get("drivers", {})
+        .get(driver.upper())
+    )
+    if not raw_stints or total_laps < 1:
+        return None
+
+    ordered = sorted(
+        raw_stints,
+        key=lambda s: (int(s.get("stint_number", 0)), int(s.get("start_lap", 1))),
+    )
+    cleaned: List[Dict[str, Any]] = []
+    has_gap = False
+    prev_stint_no = 0
+    for idx, item in enumerate(ordered):
+        raw_no = int(item.get("stint_number") or (idx + 1))
+        raw_start = int(item.get("start_lap", 1))
+        raw_end = int(item.get("end_lap", total_laps))
+        if raw_end < raw_start or raw_start > total_laps:
+            continue
+        if idx == 0:
+            if raw_no > 1 or raw_start > 2:
+                has_gap = True
+                start_l = max(1, raw_start)
+            else:
+                start_l = 1
+        else:
+            if raw_no != prev_stint_no + 1:
+                has_gap = True
+            prev_end = cleaned[-1]["end_lap"]
+            if raw_start > prev_end + 2:
+                has_gap = True
+                start_l = min(total_laps, raw_start)
+            else:
+                start_l = min(total_laps, max(prev_end + 1, raw_start))
+        end_l = min(total_laps, max(start_l, raw_end))
+        comp = _canonical_compound(str(item.get("compound", "HARD")))
+        age = int(item.get("tyre_age_at_start") or 0)
+        cleaned.append(
+            {
+                "stint_number": raw_no,
+                "compound": comp,
+                "start_lap": start_l,
+                "end_lap": end_l,
+                "laps": end_l - start_l + 1,
+                "initial_tyre_age": age,
+            }
+        )
+        prev_stint_no = raw_no
+
+    if not cleaned:
+        return None
+
+    # Snap final stint end_lap to total_laps only for full-distance finishers
+    is_finisher = driver_laps is None or int(driver_laps) >= total_laps
+    if is_finisher and total_laps - cleaned[-1]["end_lap"] <= 2:
+        cleaned[-1]["end_lap"] = total_laps
+        cleaned[-1]["laps"] = cleaned[-1]["end_lap"] - cleaned[-1]["start_lap"] + 1
+
+    if not has_gap:
+        for i, item in enumerate(cleaned, start=1):
+            item["stint_number"] = i
+
+    return cleaned
+
+
 def _normalize_cached_stints(
     raw_stints: List[Dict[str, Any]], total_laps: int
 ) -> Optional[List[Tuple[str, int, int]]]:
@@ -431,14 +514,18 @@ def _normalize_cached_stints(
     )
     cleaned: List[Tuple[str, int, int]] = []
     current_lap = 1
-    for item in ordered:
+    for idx, item in enumerate(ordered):
         if current_lap > total_laps:
             break
+        raw_no = int(item.get("stint_number") or (idx + 1))
         raw_start = int(item.get("start_lap", current_lap))
         raw_end = int(item.get("end_lap", total_laps))
         if raw_end < raw_start or raw_start > total_laps:
             continue
-        start_l = current_lap if cleaned else 1
+        if not cleaned:
+            start_l = 1 if (raw_no <= 1 and raw_start <= 2) else max(1, raw_start)
+        else:
+            start_l = max(current_lap, raw_start) if raw_start > current_lap + 1 else current_lap
         end_l = min(total_laps, max(start_l, raw_end))
         comp = _canonical_compound(str(item.get("compound", "HARD")))
         cleaned.append((comp, start_l, end_l))
@@ -447,7 +534,8 @@ def _normalize_cached_stints(
     if not cleaned:
         return None
     last_comp, last_start, _ = cleaned[-1]
-    cleaned[-1] = (last_comp, last_start, total_laps)
+    if total_laps - cleaned[-1][2] <= 2:
+        cleaned[-1] = (last_comp, last_start, total_laps)
     return cleaned
 
 
@@ -693,34 +781,54 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                     finish_pos = int(res_entry.get("position", d_idx + 1))
                     grid_pos = int(res_entry.get("grid", finish_pos) or finish_pos)
 
-                    d_real = real_race_df[real_race_df["driver"] == driver]
-                    if not d_real.empty:
-                        actual_stints_meta = []
-                        for st_no, st_grp in d_real.groupby("stint_number", sort=True):
-                            s_start = int(st_grp["lap_number"].min())
-                            s_end = int(st_grp["lap_number"].max())
-                            comp = str(st_grp["compound"].mode().iloc[0])
-                            actual_stints_meta.append(
+                    d_laps = res_entry.get("laps")
+                    auth_stints = _get_authoritative_stints_meta(
+                        year, gp_name, driver, total_laps, driver_laps=int(d_laps) if d_laps is not None else None
+                    )
+                    if auth_stints:
+                        actual_stints_meta = auth_stints
+                    else:
+                        d_real = real_race_df[real_race_df["driver"] == driver]
+                        if not d_real.empty:
+                            raw_groups = []
+                            for st_no, st_grp in d_real.groupby("stint_number", sort=True):
+                                s_start = int(st_grp["lap_number"].min())
+                                s_end = int(st_grp["lap_number"].max())
+                                comp = str(st_grp["compound"].mode().iloc[0])
+                                raw_groups.append((int(st_no), comp, s_start, s_end))
+                            actual_stints_meta = []
+                            for idx, (st_no, comp, s_start, s_end) in enumerate(raw_groups):
+                                bridged_start = 1 if (idx == 0 and s_start <= 2) else (
+                                    actual_stints_meta[-1]["end_lap"] + 1 if idx > 0 else s_start
+                                )
+                                bridged_end = total_laps if (
+                                    idx == len(raw_groups) - 1
+                                    and (d_laps is None or int(d_laps) >= total_laps)
+                                    and total_laps - s_end <= 2
+                                ) else max(bridged_start, s_end)
+                                actual_stints_meta.append(
+                                    {
+                                        "stint_number": idx + 1,
+                                        "compound": comp,
+                                        "start_lap": bridged_start,
+                                        "end_lap": bridged_end,
+                                        "laps": bridged_end - bridged_start + 1,
+                                        "initial_tyre_age": 0,
+                                    }
+                                )
+                        else:
+                            stints_fb = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
+                            actual_stints_meta = [
                                 {
-                                    "stint_number": int(st_no),
+                                    "stint_number": s_i,
                                     "compound": comp,
                                     "start_lap": s_start,
                                     "end_lap": s_end,
                                     "laps": s_end - s_start + 1,
+                                    "initial_tyre_age": 0,
                                 }
-                            )
-                    else:
-                        stints_fb = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
-                        actual_stints_meta = [
-                            {
-                                "stint_number": s_i,
-                                "compound": comp,
-                                "start_lap": s_start,
-                                "end_lap": s_end,
-                                "laps": s_end - s_start + 1,
-                            }
-                            for s_i, (comp, s_start, s_end) in enumerate(stints_fb, start=1)
-                        ]
+                                for s_i, (comp, s_start, s_end) in enumerate(stints_fb, start=1)
+                            ]
 
                     race_drivers_meta_real.append(
                         {
@@ -765,8 +873,6 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                 driver = str(res_entry.get("code", "")).upper()
                 if not driver or len(driver) != 3:
                     continue
-                if year == 2026 and gp_name == "Monza" and driver == "TSU":
-                    continue
 
                 d_prof = DRIVER_PROFILES.get(
                     driver,
@@ -785,7 +891,29 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                 finish_pos = int(res_entry.get("position", d_idx + 1))
                 grid_pos = int(res_entry.get("grid", finish_pos) or finish_pos)
 
-                stints = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
+                d_laps = res_entry.get("laps")
+                auth_stints = _get_authoritative_stints_meta(
+                    year, gp_name, driver, total_laps, driver_laps=int(d_laps) if d_laps is not None else None
+                )
+                if auth_stints:
+                    stints = [
+                        (str(s["compound"]), int(s["start_lap"]), int(s["end_lap"]))
+                        for s in auth_stints
+                    ]
+                    actual_stints_meta = auth_stints
+                else:
+                    stints = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
+                    actual_stints_meta = [
+                        {
+                            "stint_number": s_i,
+                            "compound": comp,
+                            "start_lap": s_start,
+                            "end_lap": s_end,
+                            "laps": s_end - s_start + 1,
+                            "initial_tyre_age": 0,
+                        }
+                        for s_i, (comp, s_start, s_end) in enumerate(stints, start=1)
+                    ]
                 pit_in_laps = {s[2] for s in stints[:-1]}
                 pit_out_laps = {s[1] for s in stints[1:]}
 
@@ -856,16 +984,6 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                         )
                 session_driver_laps[driver] = d_records
 
-                actual_stints_meta = [
-                    {
-                        "stint_number": s_i,
-                        "compound": comp,
-                        "start_lap": s_start,
-                        "end_lap": s_end,
-                        "laps": s_end - s_start + 1,
-                    }
-                    for s_i, (comp, s_start, s_end) in enumerate(stints, start=1)
-                ]
                 drv_entry_meta = {
                     "code": driver,
                     "name": driver_full_name,
@@ -894,7 +1012,11 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
 
             active_drivers = list(session_driver_laps.keys())
             for lap_idx in range(total_laps):
-                lap_slice = [session_driver_laps[d][lap_idx] for d in active_drivers]
+                lap_slice = [
+                    session_driver_laps[d][lap_idx]
+                    for d in active_drivers
+                    if lap_idx < len(session_driver_laps[d])
+                ]
                 lap_slice.sort(key=lambda r: r["cumulative_race_time_s"])
 
                 for pos_idx, rec in enumerate(lap_slice):

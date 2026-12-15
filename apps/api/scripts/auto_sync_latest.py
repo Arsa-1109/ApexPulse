@@ -26,9 +26,13 @@ if str(API_ROOT) not in sys.path:
 
 from app.ml.train_and_backtest import run_training_and_backtest
 from scripts.build_dataset import build_all
+from scripts.ingest_fastf1 import LAPS_OUT_DIR, OpenF1Ingestor, ingest_race_laps
 from scripts.sync_jolpica_races import (
+    OPENF1_SHORT_TO_GP,
     OUT_DIR,
+    REAL_STINTS_CACHE_PATH,
     Throttled,
+    _session_stints_are_incomplete,
     sync_real_stints_cache,
     sync_season,
     sync_standings_snapshot,
@@ -51,6 +55,24 @@ def _missing_completed_gps_in_laps(target_year: int, completed_gps: List[str]) -
         df = pd.read_parquet(LAPS_PATH, columns=["year", "grand_prix"])
         present = set(df.loc[df["year"] == target_year, "grand_prix"].astype(str).unique())
         return [gp for gp in completed_gps if gp not in present]
+    except Exception:
+        return list(completed_gps)
+
+
+def _has_incomplete_stints_in_cache(target_year: int, completed_gps: List[str]) -> List[str]:
+    """Return any completed GPs for target_year that are missing or incomplete in real_stints_cache.json."""
+    if not completed_gps:
+        return []
+    if not REAL_STINTS_CACHE_PATH.exists():
+        return list(completed_gps)
+    try:
+        cache = json.loads(REAL_STINTS_CACHE_PATH.read_text(encoding="utf-8"))
+        sessions = cache.get("sessions", {})
+        return [
+            gp
+            for gp in completed_gps
+            if _session_stints_are_incomplete(sessions.get(f"{target_year}_{gp}_R"))
+        ]
     except Exception:
         return list(completed_gps)
 
@@ -168,12 +190,12 @@ def main() -> None:
     completed_races = [r for r in season.get("races", []) if r.get("completed") and r.get("grand_prix")]
     new_completed = len(completed_races)
     new_latest_round = max((int(r.get("round") or 0) for r in completed_races), default=0)
-    missing_gps = _missing_completed_gps_in_laps(
-        target_year, [str(r["grand_prix"]) for r in completed_races]
-    )
+    completed_gps = [str(r["grand_prix"]) for r in completed_races]
+    missing_gps = _missing_completed_gps_in_laps(target_year, completed_gps)
+    incomplete_stint_gps = _has_incomplete_stints_in_cache(target_year, completed_gps)
 
     has_new_race = (new_completed > prev_completed) or (new_latest_round > prev_round)
-    if not has_new_race and not missing_gps and not args.force:
+    if not has_new_race and not missing_gps and not incomplete_stint_gps and not args.force:
         print(
             f"SYNC_STATUS=UP_TO_DATE (year={target_year}, completed={new_completed}, latest_round={new_latest_round})"
         )
@@ -181,13 +203,34 @@ def main() -> None:
 
     print(
         f"[auto_sync] New race data detected (completed {prev_completed}->{new_completed}, "
-        f"round {prev_round}->{new_latest_round}, missing_gps={missing_gps}, force={args.force}). Rebuilding artifacts ..."
+        f"round {prev_round}->{new_latest_round}, missing_gps={missing_gps}, "
+        f"incomplete_stints={incomplete_stint_gps}, force={args.force}). Rebuilding artifacts ..."
     )
 
     try:
         sync_real_stints_cache([target_year], force=False)
     except Exception as exc:
         print(f"[auto_sync] Warning: OpenF1 stint sync skipped due to error: {exc}")
+
+    # Best-effort OpenF1 real lap ingestion for any completed target_year GP missing from fastf1_laps/
+    try:
+        missing_lap_files = [
+            gp for gp in completed_gps if not (LAPS_OUT_DIR / f"{target_year}_{gp}_R.parquet").exists()
+        ]
+        if missing_lap_files:
+            of1 = OpenF1Ingestor()
+            sessions = of1.get("sessions", {"session_name": "Race", "year": target_year})
+            sk_by_gp = {
+                OPENF1_SHORT_TO_GP[str(s.get("circuit_short_name") or "")]: int(s["session_key"])
+                for s in sessions
+                if str(s.get("circuit_short_name") or "") in OPENF1_SHORT_TO_GP and s.get("session_key")
+            }
+            for gp in missing_lap_files:
+                sk = sk_by_gp.get(gp)
+                if sk:
+                    ingest_race_laps(of1, target_year, gp, sk, force=False)
+    except Exception as exc:
+        print(f"[auto_sync] Warning: OpenF1 lap ingestion skipped due to error: {exc}")
 
     build_all()
 

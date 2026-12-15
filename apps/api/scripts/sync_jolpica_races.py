@@ -37,6 +37,7 @@ OPENF1_SHORT_TO_GP: Dict[str, str] = {
     "Imola": "Imola",
     "Interlagos": "Interlagos",
     "Jeddah": "Jeddah",
+    "Kuala Lumpur": "Sepang",
     "Las Vegas": "Las Vegas",
     "Lusail": "Lusail",
     "Madrid": "Madrid",
@@ -291,6 +292,25 @@ class OpenF1Client:
         raise RuntimeError(f"OpenF1 gave up on {path} after repeated 429s")
 
 
+def _session_stints_are_incomplete(session_obj: Optional[Dict[str, Any]]) -> bool:
+    """Detect partial/truncated OpenF1 stint caches (e.g. missing Stint 1 for >= 2 drivers)."""
+    if not isinstance(session_obj, dict):
+        return True
+    drivers = session_obj.get("drivers")
+    if not isinstance(drivers, dict) or len(drivers) < 10:
+        return True
+    missing_first_stint = 0
+    for stints in drivers.values():
+        if not isinstance(stints, list) or not stints:
+            missing_first_stint += 1
+            continue
+        ordered = sorted(stints, key=lambda s: (int(s.get("stint_number", 0)), int(s.get("start_lap", 1))))
+        first = ordered[0]
+        if int(first.get("stint_number", 1)) > 1 or int(first.get("start_lap", 1)) > 2:
+            missing_first_stint += 1
+    return missing_first_stint >= 2
+
+
 def sync_real_stints_cache(
     years: List[int], force: bool = False, gps: Optional[List[str]] = None
 ) -> Path:
@@ -332,7 +352,11 @@ def sync_real_stints_cache(
         for race in completed_races:
             gp_name = str(race["grand_prix"])
             cache_key = f"{year}_{gp_name}_R"
-            if not force and cache_key in cache["sessions"] and cache["sessions"][cache_key].get("drivers"):
+            if (
+                not force
+                and cache_key in cache["sessions"]
+                and not _session_stints_are_incomplete(cache["sessions"][cache_key])
+            ):
                 continue
 
             sess = session_by_gp.get(gp_name)

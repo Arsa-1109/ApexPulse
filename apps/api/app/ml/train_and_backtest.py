@@ -216,9 +216,16 @@ def run_training_and_backtest() -> Dict[str, Any]:
 
     raw_df = pd.read_parquet(laps_path).reset_index(drop=True)
     if "data_source" in raw_df.columns:
-        real_df = raw_df[raw_df["data_source"].isin(["openf1_real", "fastf1_real"])].reset_index(drop=True)
+        real_df = raw_df[
+            raw_df["data_source"].isin(["openf1_real", "fastf1_real"])
+            & raw_df["compound"].isin(["SOFT", "MEDIUM", "HARD"])
+        ].reset_index(drop=True)
         df = real_df if not real_df.empty else raw_df
-        data_source_tag = "openf1_real_2023_2025" if not real_df.empty else "physics_modelled"
+        data_source_tag = (
+            f"openf1_real_{int(df['year'].min())}_{int(df['year'].max())}"
+            if not real_df.empty
+            else "physics_modelled"
+        )
     else:
         df = raw_df
         data_source_tag = "physics_modelled"
@@ -229,10 +236,13 @@ def run_training_and_backtest() -> Dict[str, Any]:
     all_naive_mae: List[float] = []
     all_coverages: List[float] = []
 
-    # Evaluate each held-out race with strict Group Holdout (100% of test race excluded from train)
+    # Evaluate each held-out 2023-2024 race strictly on 2023-2025 laps (no 2026 future-reg leakage)
+    eval_df = df[df["year"] <= 2025].reset_index(drop=True)
+    if eval_df.empty:
+        eval_df = df
     for race_slug, session_key in HELD_OUT_SESSIONS.items():
-        raw_train = df[df["session_key"] != session_key].reset_index(drop=True)
-        raw_test = df[df["session_key"] == session_key].reset_index(drop=True)
+        raw_train = eval_df[eval_df["session_key"] != session_key].reset_index(drop=True)
+        raw_test = eval_df[eval_df["session_key"] == session_key].reset_index(drop=True)
         if raw_test.empty or raw_train.empty:
             continue
 
