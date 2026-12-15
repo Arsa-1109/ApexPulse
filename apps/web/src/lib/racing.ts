@@ -32,17 +32,17 @@ export type SeasonYear = (typeof SEASON_YEARS)[number];
 
 export const LATEST_RACE = {
   year: 2026 as SeasonYear,
-  grandPrix: "Lusail" as GrandPrixName,
-  round: 22,
-  date: "2026-11-29",
-  raceName: "Qatar Grand Prix",
+  grandPrix: "Yas Marina" as GrandPrixName,
+  round: 23,
+  date: "2026-12-06",
+  raceName: "Abu Dhabi Grand Prix",
 };
 
 export const SEASON_2026_STATUS = {
-  completed: 22,
+  completed: 23,
   total: 23,
-  nextRound: 23 as number | null,
-  nextRaceName: "Abu Dhabi Grand Prix" as string | null,
+  nextRound: null as number | null,
+  nextRaceName: null as string | null,
 };
 
 export const GRAND_PRIX_LIST = [
@@ -76,7 +76,6 @@ export const GRAND_PRIX_LIST = [
 export type GrandPrixName = (typeof GRAND_PRIX_LIST)[number];
 
 export const UPCOMING_2026_RACES = new Set<string>([
-  "Yas Marina",
 ]);
 
 export const TEAM_COLORS: Record<string, string> = {

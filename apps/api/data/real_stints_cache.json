@@ -1,6 +1,6 @@
 {
   "source": "openf1",
-  "generated_on": "2026-11-30",
+  "generated_on": "2026-12-07",
   "sessions": {
     "2026_Mexico City_R": {
       "year": 2026,
@@ -18535,6 +18535,365 @@
             "compound": "HARD",
             "start_lap": 44,
             "end_lap": 56,
+            "tyre_age_at_start": 0
+          }
+        ]
+      }
+    },
+    "2026_Yas Marina_R": {
+      "year": 2026,
+      "grand_prix": "Yas Marina",
+      "round": 23,
+      "openf1_session_key": 11436,
+      "has_wet_compounds": false,
+      "compounds_used": [
+        "HARD",
+        "MEDIUM",
+        "SOFT"
+      ],
+      "drivers": {
+        "NOR": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 31,
+            "tyre_age_at_start": 3
+          },
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 32,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "VER": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 15,
+            "end_lap": 34,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 35,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "BOR": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 16,
+            "end_lap": 30,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 31,
+            "end_lap": 36,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "HAD": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 16,
+            "end_lap": 35,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 36,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "GAS": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 17,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "PER": [
+          {
+            "stint_number": 2,
+            "compound": "SOFT",
+            "start_lap": 17,
+            "end_lap": 37,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 38,
+            "end_lap": 56,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "ANT": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 16,
+            "end_lap": 31,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 32,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "ALO": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 16,
+            "end_lap": 37,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 38,
+            "end_lap": 57,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "LEC": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 22,
+            "end_lap": 38,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 39,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "STR": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 23,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 24,
+            "end_lap": 36,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 37,
+            "end_lap": 57,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "ALB": [
+          {
+            "stint_number": 2,
+            "compound": "SOFT",
+            "start_lap": 16,
+            "end_lap": 42,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 43,
+            "end_lap": 57,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "HUL": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 20,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 21,
+            "end_lap": 38,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 39,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "LAW": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 2,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "LIN": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 1,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "COL": [
+          {
+            "stint_number": 2,
+            "compound": "HARD",
+            "start_lap": 15,
+            "end_lap": 34,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 35,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "HAM": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 17,
+            "end_lap": 36,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 37,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "CAM": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 24,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 25,
+            "end_lap": 41,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 42,
+            "end_lap": 57,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "SAI": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 19,
+            "end_lap": 34,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 35,
+            "end_lap": 57,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "RUS": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 20,
+            "end_lap": 32,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 33,
+            "end_lap": 58,
+            "tyre_age_at_start": 3
+          }
+        ],
+        "BOT": [
+          {
+            "stint_number": 1,
+            "compound": "MEDIUM",
+            "start_lap": 1,
+            "end_lap": 23,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "PIA": [
+          {
+            "stint_number": 1,
+            "compound": "SOFT",
+            "start_lap": 1,
+            "end_lap": 34,
+            "tyre_age_at_start": 2
+          },
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 35,
+            "end_lap": 58,
+            "tyre_age_at_start": 0
+          }
+        ],
+        "BEA": [
+          {
+            "stint_number": 2,
+            "compound": "MEDIUM",
+            "start_lap": 22,
+            "end_lap": 38,
+            "tyre_age_at_start": 0
+          },
+          {
+            "stint_number": 3,
+            "compound": "SOFT",
+            "start_lap": 39,
+            "end_lap": 58,
             "tyre_age_at_start": 0
           }
         ]

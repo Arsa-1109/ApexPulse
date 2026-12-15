@@ -811,7 +811,7 @@
   },
   "2026": {
     "year": 2026,
-    "round": 22,
+    "round": 23,
     "source": "jolpica_live",
     "drivers": [
       {
@@ -820,7 +820,7 @@
         "name": "Andrea Kimi Antonelli",
         "nationality": "Italian",
         "team": "Mercedes",
-        "points": 427.0,
+        "points": 442.0,
         "wins": 10
       },
       {
@@ -829,8 +829,8 @@
         "name": "Max Verstappen",
         "nationality": "Dutch",
         "team": "Red Bull",
-        "points": 316.0,
-        "wins": 4
+        "points": 341.0,
+        "wins": 5
       },
       {
         "position": 3,
@@ -838,26 +838,26 @@
         "name": "George Russell",
         "nationality": "British",
         "team": "Mercedes",
-        "points": 282.0,
+        "points": 294.0,
         "wins": 3
       },
       {
         "position": 4,
-        "code": "HAM",
-        "name": "Lewis Hamilton",
-        "nationality": "British",
-        "team": "Ferrari",
-        "points": 275.0,
-        "wins": 1
-      },
-      {
-        "position": 5,
         "code": "NOR",
         "name": "Lando Norris",
         "nationality": "British",
         "team": "McLaren",
-        "points": 274.0,
+        "points": 284.0,
         "wins": 3
+      },
+      {
+        "position": 5,
+        "code": "HAM",
+        "name": "Lewis Hamilton",
+        "nationality": "British",
+        "team": "Ferrari",
+        "points": 283.0,
+        "wins": 1
       },
       {
         "position": 6,
@@ -865,7 +865,7 @@
         "name": "Charles Leclerc",
         "nationality": "Monegasque",
         "team": "Ferrari",
-        "points": 256.0,
+        "points": 262.0,
         "wins": 1
       },
       {
@@ -874,7 +874,7 @@
         "name": "Oscar Piastri",
         "nationality": "Australian",
         "team": "McLaren",
-        "points": 182.0,
+        "points": 200.0,
         "wins": 0
       },
       {
@@ -883,7 +883,7 @@
         "name": "Isack Hadjar",
         "nationality": "French",
         "team": "Red Bull",
-        "points": 126.0,
+        "points": 130.0,
         "wins": 0
       },
       {
@@ -901,7 +901,7 @@
         "name": "Pierre Gasly",
         "nationality": "French",
         "team": "Alpine F1 Team",
-        "points": 52.0,
+        "points": 54.0,
         "wins": 0
       },
       {
@@ -928,7 +928,7 @@
         "name": "Oliver Bearman",
         "nationality": "British",
         "team": "Haas F1 Team",
-        "points": 23.0,
+        "points": 24.0,
         "wins": 0
       },
       {
@@ -1044,25 +1044,25 @@
       {
         "position": 1,
         "name": "Mercedes",
-        "points": 709.0,
+        "points": 736.0,
         "wins": 13
       },
       {
         "position": 2,
         "name": "Ferrari",
-        "points": 531.0,
+        "points": 545.0,
         "wins": 2
       },
       {
         "position": 3,
         "name": "Red Bull",
-        "points": 456.0,
-        "wins": 4
+        "points": 485.0,
+        "wins": 5
       },
       {
         "position": 4,
         "name": "McLaren",
-        "points": 456.0,
+        "points": 484.0,
         "wins": 3
       },
       {
@@ -1074,13 +1074,13 @@
       {
         "position": 6,
         "name": "Alpine F1 Team",
-        "points": 87.0,
+        "points": 89.0,
         "wins": 0
       },
       {
         "position": 7,
         "name": "Haas F1 Team",
-        "points": 31.0,
+        "points": 32.0,
         "wins": 0
       },
       {
