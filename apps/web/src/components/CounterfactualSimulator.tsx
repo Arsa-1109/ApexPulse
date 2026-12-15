@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Bookmark, Bot, Check, CloudRain, Layers, RefreshCw, RotateCcw, Share2, Sun, Zap } from "lucide-react";
+import { AlertTriangle, Bookmark, Bot, Check, CloudRain, Layers, RefreshCw, RotateCcw, Share2, Sun, X, Zap } from "lucide-react";
 import {
   apexApi,
   BacktestMetricsResponse,
@@ -167,14 +167,25 @@ export function CounterfactualSimulator() {
   const [catalog, setCatalog] = useState<SessionCatalogResponse | null>(null);
 
   const [sim, setSim] = useState<CounterfactualSimResult | null>(null);
+  const [simResultKey, setSimResultKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [roundtripMs, setRoundtripMs] = useState(0);
   const [apiError, setApiError] = useState<string | null>(null);
   const [retryTick, setRetryTick] = useState(0);
 
   const [backtest, setBacktest] = useState<BacktestMetricsResponse | null>(null);
+  const [backtestOpen, setBacktestOpen] = useState(false);
+  const backtestDialogRef = useRef<HTMLDialogElement | null>(null);
+
+  useEffect(() => {
+    const dialog = backtestDialogRef.current;
+    if (!dialog) return;
+    if (backtestOpen && !dialog.open) dialog.showModal();
+    if (!backtestOpen && dialog.open) dialog.close();
+  }, [backtestOpen]);
 
   const requestId = useRef(0);
+  const optimizeRequestId = useRef(0);
   const spec = CIRCUIT_DEFAULTS[grandPrix] ?? CIRCUIT_DEFAULTS["Mexico City"];
 
   // Read optional URL params (?year=2026&gp=Monza&driver=VER&stops=2&pit1=19&caution=SC) on mount
@@ -287,6 +298,20 @@ export function CounterfactualSimulator() {
     [counterfactualStints]
   );
 
+  const simInputKey = useMemo(
+    () =>
+      JSON.stringify({
+        year: seasonYear,
+        gp: grandPrix,
+        driver,
+        stints: counterfactualStints,
+        cautionMode,
+        cautionStartLap,
+        trackCondition,
+      }),
+    [seasonYear, grandPrix, driver, counterfactualStints, cautionMode, cautionStartLap, trackCondition]
+  );
+
   // Enforce valid race & driver participation whenever seasonYear or catalog changes
   useEffect(() => {
     if (!catalog?.seasons?.[String(seasonYear)]) {
@@ -347,10 +372,12 @@ export function CounterfactualSimulator() {
       setRoundtripMs(res.measured_roundtrip_ms);
       if (res.ok && res.data) {
         setSim(res.data);
+        setSimResultKey(simInputKey);
         setApiError(null);
       } else {
         setApiError(res.error || "Strategy engine temporarily unavailable");
         setSim(null);
+        setSimResultKey(null);
       }
     }, 150);
     return () => window.clearTimeout(timer);
@@ -365,6 +392,7 @@ export function CounterfactualSimulator() {
     trackCondition,
     totalLaps,
     retryTick,
+    simInputKey,
   ]);
 
   // Clear stale optimizer suggestions when key race/weather parameters change
@@ -448,6 +476,7 @@ export function CounterfactualSimulator() {
   }, [currentRaceEntry, seasonYear, grandPrix]);
 
   const onGpChange = (gp: string) => {
+    optimizeRequestId.current++;
     setGrandPrix(gp);
     const nextSpec = CIRCUIT_DEFAULTS[gp] ?? CIRCUIT_DEFAULTS["Mexico City"];
     const p1 = nextSpec.defaultCfPitLap;
@@ -459,6 +488,7 @@ export function CounterfactualSimulator() {
   };
 
   const handleStopCountChange = (nextCount: StopCount) => {
+    optimizeRequestId.current++;
     setStopCount(nextCount);
     if (nextCount === 2) {
       const p1 = Math.max(8, Math.round(totalLaps * 0.3));
@@ -478,6 +508,7 @@ export function CounterfactualSimulator() {
   };
 
   const setCompoundAt = (idx: 0 | 1 | 2 | 3, c: CompoundType) => {
+    optimizeRequestId.current++;
     setCompounds((prev) => {
       const next: [CompoundType, CompoundType, CompoundType, CompoundType] = [...prev];
       next[idx] = c;
@@ -538,6 +569,7 @@ export function CounterfactualSimulator() {
   };
 
   const handleOptimizeStrategy = async () => {
+    const optId = ++optimizeRequestId.current;
     setOptimizeLoading(true);
     const cautionEnd = Math.min(
       totalLaps - 2,
@@ -555,6 +587,7 @@ export function CounterfactualSimulator() {
       track_condition: trackCondition,
       max_stops: 3,
     });
+    if (optId !== optimizeRequestId.current) return;
     setOptimizeLoading(false);
     if (res.ok && res.data) {
       setOptimizeResult(res.data);
@@ -759,16 +792,32 @@ export function CounterfactualSimulator() {
     ],
   });
 
-  const saveDraft = () =>
+  const saveDraft = () => {
+    const liveStints = buildMultiStopStints(
+      stopCount,
+      pitLap1,
+      pitLap2,
+      pitLap3,
+      compounds,
+      totalLaps,
+      stintInitialAges
+    );
+    const livePitLaps = liveStints.slice(0, -1).map((s) => s.end_lap);
+    const livePitSummary = livePitLaps.map((l) => `L${l}`).join(", ");
+    const liveSeq = liveStints
+      .map((s) => COMPOUNDS[normalizeCompound(s.compound)].letter)
+      .join(" → ");
+    const simIsCurrent = Boolean(sim && simResultKey === simInputKey);
     openCrud({
-      name: `${seasonYear} ${grandPrix} ${driver}: ${stopCount}-Stop (${stintCompoundSequence} @ ${pitSummaryLabel})`,
+      name: `${seasonYear} ${grandPrix} ${driver}: ${stopCount}-Stop (${liveSeq} @ ${livePitSummary})`,
       driver,
       grand_prix: grandPrix,
       year: seasonYear,
-      stints: counterfactualStints,
-      projected_delta_s: sim?.net_delta_s,
-      notes: verdict,
+      stints: liveStints,
+      projected_delta_s: simIsCurrent ? sim?.net_delta_s : undefined,
+      notes: simIsCurrent ? verdict : `${stopCount}-Stop Plan (${liveSeq} @ ${livePitSummary})`,
     });
+  };
 
   const agg = backtest?.aggregate_held_out_metrics;
   const mae = agg?.single_lap_mae_s ?? null;
@@ -939,7 +988,7 @@ export function CounterfactualSimulator() {
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-4">
             <div className="flex flex-wrap items-center gap-2">
               <Layers className="size-4 text-accent" aria-hidden="true" />
-              <span className="text-sm font-semibold text-ink">Strategy Architecture</span>
+              <h2 className="text-sm font-semibold text-ink">Strategy Architecture</h2>
               <span className="rounded-full border border-hairline bg-well px-2.5 py-0.5 font-mono text-[11px] tabular-nums text-ink-2 whitespace-nowrap">
                 {stopCount + 1} Stints · {totalLaps} Laps
               </span>
@@ -1051,7 +1100,7 @@ export function CounterfactualSimulator() {
 
           {/* Pit Stop Lap Sliders */}
           <div
-            className={`grid grid-cols-1 gap-4 border-t border-hairline pt-5 ${
+            className={`grid select-none grid-cols-1 gap-4 border-t border-hairline pt-5 ${
               stopCount === 1
                 ? "sm:grid-cols-1"
                 : stopCount === 2
@@ -1072,6 +1121,8 @@ export function CounterfactualSimulator() {
               <input
                 id="pit-lap-1"
                 type="range"
+                aria-label="Pit Stop 1 lap"
+                aria-valuetext={`Lap ${counterfactualStints[0].end_lap} of ${totalLaps}`}
                 min={Math.min(5, pitLap1)}
                 max={
                   stopCount === 1
@@ -1080,6 +1131,7 @@ export function CounterfactualSimulator() {
                 }
                 value={counterfactualStints[0].end_lap}
                 onChange={(e) => {
+                  optimizeRequestId.current++;
                   const nextP1 = Number(e.target.value);
                   setPitLap1(nextP1);
                   if (stopCount >= 2 && pitLap2 <= nextP1 + 4) {
@@ -1109,6 +1161,8 @@ export function CounterfactualSimulator() {
                 <input
                   id="pit-lap-2"
                   type="range"
+                  aria-label="Pit Stop 2 lap"
+                  aria-valuetext={`Lap ${counterfactualStints[1].end_lap} of ${totalLaps}`}
                   min={counterfactualStints[0].end_lap + 1}
                   max={
                     stopCount === 2
@@ -1117,6 +1171,7 @@ export function CounterfactualSimulator() {
                   }
                   value={counterfactualStints[1].end_lap}
                   onChange={(e) => {
+                    optimizeRequestId.current++;
                     const nextP2 = Number(e.target.value);
                     setPitLap2(nextP2);
                     if (stopCount === 3 && pitLap3 <= nextP2 + 1) {
@@ -1149,10 +1204,15 @@ export function CounterfactualSimulator() {
                 <input
                   id="pit-lap-3"
                   type="range"
+                  aria-label="Pit Stop 3 lap"
+                  aria-valuetext={`Lap ${counterfactualStints[2].end_lap} of ${totalLaps}`}
                   min={counterfactualStints[1].end_lap + 1}
                   max={totalLaps - 1}
                   value={counterfactualStints[2].end_lap}
-                  onChange={(e) => setPitLap3(Number(e.target.value))}
+                  onChange={(e) => {
+                    optimizeRequestId.current++;
+                    setPitLap3(Number(e.target.value));
+                  }}
                   className="h-2 w-full cursor-pointer accent-accent"
                 />
                 <div className="flex justify-between font-mono text-[10px] text-muted">
@@ -1305,15 +1365,18 @@ export function CounterfactualSimulator() {
             {cautionMode !== "NONE" && (
               <div className="flex flex-col gap-1.5 border-t border-hairline pt-2">
                 <div className="flex items-center justify-between font-mono text-xs">
-                  <span className="font-semibold text-warn">
+                  <label htmlFor="caution-start-lap" className="font-semibold text-warn">
                     {cautionMode} Window: Lap {cautionStartLap} – Lap {Math.min(totalLaps - 2, cautionStartLap + (cautionMode === "SC" ? 3 : 2))}
-                  </span>
+                  </label>
                   <span className="text-muted tabular-nums">
                     Deployment Lap: {cautionStartLap} / {totalLaps}
                   </span>
                 </div>
                 <input
+                  id="caution-start-lap"
                   type="range"
+                  aria-label={`${cautionMode} deployment lap`}
+                  aria-valuetext={`Lap ${cautionStartLap} of ${totalLaps}`}
                   min={4}
                   max={totalLaps - 5}
                   value={cautionStartLap}
@@ -1430,11 +1493,18 @@ export function CounterfactualSimulator() {
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-4">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="rounded-full border border-gain/40 bg-gain/10 px-3 py-1 font-mono font-semibold text-gain">
-                Held-Out Backtest Proof: MAE {mae !== null ? `${mae.toFixed(3)}s` : "0.130s"} vs OLS{" "}
-                {olsMae !== null ? `${olsMae.toFixed(3)}s` : "0.273s"} (−
-                {reduction !== null ? `${reduction}%` : "52.3%"})
-              </span>
+              <button
+                type="button"
+                onClick={() => setBacktestOpen(true)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full border border-gain/40 bg-gain/10 px-3.5 py-1.5 font-mono font-semibold text-gain transition-colors hover:bg-gain/20"
+              >
+                <span>
+                  Held-Out Backtest Proof: MAE {mae !== null ? `${mae.toFixed(3)}s` : "—"} vs OLS{" "}
+                  {olsMae !== null ? `${olsMae.toFixed(3)}s` : "—"}{" "}
+                  {reduction !== null ? `(−${reduction.toFixed(1)}%)` : ""}
+                </span>
+                <span className="underline decoration-dotted">Diagnostics →</span>
+              </button>
               {sim?.pit_loss_s !== undefined && (
                 <span className="rounded-full border border-hairline bg-well px-3 py-1 font-mono text-ink-2">
                   Pit-Lane Loss: {sim.pit_loss_s.toFixed(1)}s / stop ({stopCount}×)
@@ -1868,9 +1938,9 @@ export function CounterfactualSimulator() {
             <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-sm font-semibold text-ink">
+                  <h2 className="text-sm font-semibold text-ink">
                     Stint-by-Stint Pace &amp; Degradation Breakdown
-                  </h3>
+                  </h2>
                   <p className="text-xs text-ink-2">
                     Comparing actual race stints against your {stopCount}-stop counterfactual plan
                   </p>
@@ -1962,6 +2032,142 @@ export function CounterfactualSimulator() {
         ) : null}
       </div>
 
+      {/* Model Backtest & Diagnostics Modal */}
+      <dialog
+        ref={backtestDialogRef}
+        className="tutorial-dialog"
+        aria-labelledby="backtest-modal-title"
+        onClose={() => setBacktestOpen(false)}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) setBacktestOpen(false);
+        }}
+      >
+        {backtestOpen ? (
+          <div className="double-bezel-shell">
+            <div className="double-bezel-core flex flex-col gap-5 p-5 sm:p-7">
+              <div className="flex items-start justify-between gap-4 border-b border-hairline pb-4">
+                <div>
+                  <p className="font-mono text-[11px] font-semibold uppercase text-gain">
+                    Out-of-Sample Model Validation
+                  </p>
+                  <h2 id="backtest-modal-title" className="font-display text-xl font-bold text-ink sm:text-2xl">
+                    Model Backtest &amp; Diagnostics
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-2">
+                    {backtest?.validation_scheme ?? "Strict By-Race Group Holdout"} ·{" "}
+                    {backtest?.p50_objective ?? "Quantile (alpha=0.50)"} · Monotonic constraints on{" "}
+                    {(backtest?.monotone_constraints_models ?? ["p10", "p50", "p90"]).join("/")}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBacktestOpen(false)}
+                  aria-label="Close backtest diagnostics"
+                  className="flex size-11 shrink-0 items-center justify-center rounded-full border border-hairline text-ink-2 hover:text-ink"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              {backtest ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="rounded-2xl border border-hairline bg-well p-3">
+                      <span className="block font-mono text-[10px] uppercase text-muted">
+                        Real Corpus Laps
+                      </span>
+                      <span className="font-mono text-xl font-bold tabular-nums text-ink">
+                        {backtest.total_corpus_laps.toLocaleString("en-US")}
+                      </span>
+                      <span className="block text-[11px] text-ink-2">
+                        {backtest.real_races_count ?? "—"} dry races ({backtest.data_source ?? "openf1_real"})
+                      </span>
+                    </div>
+                    <div className="rounded-2xl border border-hairline bg-well p-3">
+                      <span className="block font-mono text-[10px] uppercase text-muted">
+                        Held-Out MAE (P50)
+                      </span>
+                      <span className="font-mono text-xl font-bold tabular-nums text-gain">
+                        {backtest.aggregate_held_out_metrics.single_lap_mae_s.toFixed(3)}s
+                      </span>
+                      <span className="block text-[11px] text-ink-2">
+                        vs {backtest.aggregate_held_out_metrics.baseline_ols_mae_s.toFixed(3)}s OLS (−
+                        {backtest.aggregate_held_out_metrics.mae_reduction_vs_ols_pct.toFixed(1)}%)
+                      </span>
+                    </div>
+                    <div className="rounded-2xl border border-hairline bg-well p-3">
+                      <span className="block font-mono text-[10px] uppercase text-muted">
+                        Naive Median MAE
+                      </span>
+                      <span className="font-mono text-xl font-bold tabular-nums text-ink">
+                        {backtest.aggregate_held_out_metrics.baseline_naive_mae_s.toFixed(3)}s
+                      </span>
+                      <span className="block text-[11px] text-ink-2">
+                        Fuel prior: {backtest.gamma_fuel_sec_per_lap.toFixed(3)}s/lap
+                      </span>
+                    </div>
+                    <div className="rounded-2xl border border-hairline bg-well p-3">
+                      <span className="block font-mono text-[10px] uppercase text-muted">
+                        P10–P90 Coverage
+                      </span>
+                      <span className="font-mono text-xl font-bold tabular-nums text-accent">
+                        {backtest.aggregate_held_out_metrics.p10_p90_empirical_coverage_pct.toFixed(1)}%
+                      </span>
+                      <span className="block text-[11px] text-ink-2">
+                        Target 80% interval (70–90%)
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="thin-scroll overflow-x-auto rounded-2xl border border-hairline">
+                    <table className="w-full min-w-[38rem] text-left text-xs">
+                      <thead className="bg-well font-mono text-[10px] uppercase text-muted">
+                        <tr>
+                          <th className="px-3 py-2">Held-Out Race</th>
+                          <th className="px-3 py-2 text-right">Laps</th>
+                          <th className="px-3 py-2 text-right">LGBM MAE</th>
+                          <th className="px-3 py-2 text-right">OLS MAE</th>
+                          <th className="px-3 py-2 text-right">Naive MAE</th>
+                          <th className="px-3 py-2 text-right">Stint Err (LGBM / OLS)</th>
+                          <th className="px-3 py-2 text-right">P10–P90</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-hairline font-mono tabular-nums text-ink">
+                        {Object.values(backtest.held_out_races).map((r) => (
+                          <tr key={r.session_key}>
+                            <td className="px-3 py-2 font-semibold">
+                              {r.year} {r.grand_prix}
+                            </td>
+                            <td className="px-3 py-2 text-right text-ink-2">{r.evaluated_laps}</td>
+                            <td className="px-3 py-2 text-right font-bold text-gain">
+                              {r.apexpulse_lightgbm_quantile.single_lap_mae_s.toFixed(3)}s
+                            </td>
+                            <td className="px-3 py-2 text-right text-ink-2">
+                              {r.baseline_1_ols_linear_slope.single_lap_mae_s.toFixed(3)}s
+                            </td>
+                            <td className="px-3 py-2 text-right text-muted">
+                              {r.baseline_0_naive_median.single_lap_mae_s.toFixed(3)}s
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              {r.apexpulse_lightgbm_quantile.cumulative_stint_error_s.toFixed(2)}s /{" "}
+                              {r.baseline_1_ols_linear_slope.cumulative_stint_error_s.toFixed(2)}s
+                            </td>
+                            <td className="px-3 py-2 text-right font-semibold text-accent">
+                              {r.apexpulse_lightgbm_quantile.p10_p90_coverage_pct.toFixed(1)}%
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-ink-2">Backtest diagnostics are unavailable while offline.</p>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </dialog>
     </div>
   );
 }

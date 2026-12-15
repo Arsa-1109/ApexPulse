@@ -267,9 +267,15 @@ export interface BacktestRaceEntry {
 export interface BacktestMetricsResponse {
   model_name: string;
   model_version: string;
+  data_source?: string;
+  real_races_count?: number;
+  p50_objective?: string;
+  monotone_constraints_models?: string[];
   validation_scheme: string;
   total_corpus_laps: number;
   gamma_fuel_sec_per_lap: number;
+  feature_columns?: string[];
+  monotone_constraints?: Record<string, number>;
   aggregate_held_out_metrics: {
     single_lap_mae_s: number;
     baseline_ols_mae_s: number;
@@ -334,6 +340,7 @@ export interface RaceTraceResponse {
   total_laps: number;
   ref_lap_time_s: number;
   series: RaceTraceDriverSeries[];
+  data_source?: string;
 }
 
 export interface SectorMatrixRow {
@@ -355,11 +362,16 @@ export interface SectorMatrixResponse {
   year: number;
   grand_prix: string;
   drivers: SectorMatrixRow[];
+  data_source?: string;
 }
 
 export interface TelemetryCompareResponse {
   session: string;
   source?: string;
+    telemetry_source?: string;
+  estimated_channels?: string[];
+  is_projected_circuit?: boolean;
+  channel_provenance?: Record<string, string>;
   step_meters: number;
   latency_ms?: number;
   samples_count?: number;
@@ -484,6 +496,7 @@ export interface StintsResponse {
   stints: FilteredStintItem[];
   degradation_curves?: Record<string, DegradationCurvePoint[]>;
   driver_pace_summary?: DriverPaceItem[];
+  data_source?: string;
 }
 
 export interface TelemetryBookmarkCreatePayload {
@@ -610,9 +623,9 @@ async function requestJson<T>(
 
 export const apexApi = {
   async checkHealth(): Promise<ApiResult<HealthResponse>> {
-    const primary = await requestJson<HealthResponse>("/api/v1/health");
+    const primary = await requestJson<HealthResponse>("/api/v1/health", {}, 5000);
     if (primary.ok) return primary;
-    const secondary = await requestJson<HealthResponse>("/health");
+    const secondary = await requestJson<HealthResponse>("/health", {}, 5000);
     if (secondary.ok) return secondary;
     return primary;
   },

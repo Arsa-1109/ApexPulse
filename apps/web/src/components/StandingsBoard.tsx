@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { Shield, Trophy, Users } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+import { Search, Shield, Trophy, Users, X } from "lucide-react";
 import { apexApi, StandingsResponse } from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
 import { getTeamColor, SEASON_YEARS, SeasonYear } from "@/lib/racing";
@@ -23,6 +23,7 @@ export function StandingsBoard({
   const activeYear = controlledYear ?? internalYear;
 
   const [tab, setTab] = useState<"drivers" | "constructors">("drivers");
+  const [searchQuery, setSearchQuery] = useState("");
   const [standings, setStandings] = useState<StandingsResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState<boolean>(!initialData);
 
@@ -49,10 +50,28 @@ export function StandingsBoard({
     }
   };
 
-  const drivers = standings?.drivers ?? [];
-  const constructors = standings?.constructors ?? [];
+  const drivers = useMemo(() => standings?.drivers ?? [], [standings?.drivers]);
+  const constructors = useMemo(() => standings?.constructors ?? [], [standings?.constructors]);
   const maxDriverPts = Math.max(1, drivers[0]?.points ?? 1);
   const maxConsPts = Math.max(1, constructors[0]?.points ?? 1);
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredDrivers = useMemo(
+    () =>
+      !q
+        ? drivers
+        : drivers.filter(
+            (d) =>
+              d.name.toLowerCase().includes(q) ||
+              d.code.toLowerCase().includes(q) ||
+              d.team.toLowerCase().includes(q)
+          ),
+    [drivers, q]
+  );
+  const filteredConstructors = useMemo(
+    () => (!q ? constructors : constructors.filter((c) => c.name.toLowerCase().includes(q))),
+    [constructors, q]
+  );
 
   useRegisterPageContext({
     route: "/standings",
@@ -169,10 +188,37 @@ export function StandingsBoard({
           </div>
         </div>
 
+        {/* Search Filter */}
+        <div className="flex items-center gap-2 rounded-xl border border-hairline-strong bg-well px-3 py-2">
+          <Search className="size-4 shrink-0 text-muted" aria-hidden="true" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search driver, code, or team…"
+            aria-label="Search drivers or constructors"
+            className="min-w-0 flex-1 bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear search"
+              className="flex size-7 items-center justify-center rounded-full text-muted hover:text-ink"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+
         {/* Tab Panel 1: All Drivers (Zero Horizontal Scrollbars) */}
         {tab === "drivers" && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {drivers.map((d) => {
+            {filteredDrivers.length === 0 ? (
+              <p className="col-span-full rounded-xl border border-dashed border-hairline-strong p-4 text-center text-xs text-muted">
+                No drivers matched &ldquo;{searchQuery}&rdquo;.
+              </p>
+            ) : filteredDrivers.map((d) => {
               const teamColor = getTeamColor(d.team);
               const pct = Math.max(2, Math.round((d.points / maxDriverPts) * 100));
               return (
@@ -230,7 +276,8 @@ export function StandingsBoard({
                       />
                     </div>
                     <span className="w-16 text-right font-mono text-xs font-bold tabular-nums text-ink">
-                      {d.points} <span className="font-normal text-muted">pts</span>
+                      {d.points}{" "}
+                      <span className="font-normal text-muted">{d.points === 1 ? "pt" : "pts"}</span>
                     </span>
                   </div>
                 </div>
@@ -242,7 +289,11 @@ export function StandingsBoard({
         {/* Tab Panel 2: All Constructors (Zero Horizontal Scrollbars) */}
         {tab === "constructors" && (
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-            {constructors.map((c) => {
+            {filteredConstructors.length === 0 ? (
+              <p className="col-span-full rounded-xl border border-dashed border-hairline-strong p-4 text-center text-xs text-muted">
+                No constructors matched &ldquo;{searchQuery}&rdquo;.
+              </p>
+            ) : filteredConstructors.map((c) => {
               const teamColor = getTeamColor(c.name);
               const pct = Math.max(3, Math.round((c.points / maxConsPts) * 100));
               return (
@@ -290,7 +341,8 @@ export function StandingsBoard({
                   </div>
 
                   <span className="w-20 shrink-0 text-right font-mono text-sm font-extrabold tabular-nums text-ink">
-                    {c.points} <span className="text-xs font-normal text-muted">pts</span>
+                    {c.points}{" "}
+                    <span className="text-xs font-normal text-muted">{c.points === 1 ? "pt" : "pts"}</span>
                   </span>
                 </div>
               );

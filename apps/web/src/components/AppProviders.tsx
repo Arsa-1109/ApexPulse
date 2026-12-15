@@ -51,6 +51,7 @@ export interface PageContextPayload {
 }
 
 export interface StrategyDraft extends Partial<RaceStrategyCreatePayload> {
+  nonce?: number;
   defaultTab?: "strategies" | "bookmarks";
   bookmarkCorner?: string;
   bookmarkDriver1?: string;
@@ -64,15 +65,17 @@ interface AppUiValue {
   crudOpen: boolean;
   aiPrompt: { text: string; nonce: number } | null;
   crudDraft: StrategyDraft | null;
-  pageContext: PageContextPayload | null;
   openAi: (prompt?: string) => void;
   closeAi: () => void;
   openCrud: (draft?: StrategyDraft) => void;
   closeCrud: () => void;
-  setPageContext: (ctx: PageContextPayload | null) => void;
 }
 
 const AppUiContext = createContext<AppUiValue | null>(null);
+const PageContextStateContext = createContext<PageContextPayload | null>(null);
+const PageContextSetterContext = createContext<((ctx: PageContextPayload | null) => void) | null>(
+  null
+);
 
 export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
@@ -86,17 +89,27 @@ export function useAppUi(): AppUiValue {
   return ctx;
 }
 
-/** Registers the active page's grounding context for the ApexAI drawer. */
+export function usePageContext(): PageContextPayload | null {
+  return useContext(PageContextStateContext);
+}
+
+/** Registers the active page's grounding context for the ApexAI drawer (debounced). */
 export function useRegisterPageContext(payload: PageContextPayload): void {
-  const { setPageContext } = useAppUi();
+  const setPageContext = useContext(PageContextSetterContext);
   const serialized = JSON.stringify(payload);
 
   useEffect(() => {
-    setPageContext(JSON.parse(serialized) as PageContextPayload);
+    if (!setPageContext) return;
+    const timer = window.setTimeout(() => {
+      setPageContext(JSON.parse(serialized) as PageContextPayload);
+    }, 150);
+    return () => window.clearTimeout(timer);
   }, [serialized, setPageContext]);
 
   useEffect(() => {
-    return () => setPageContext(null);
+    return () => {
+      setPageContext?.(null);
+    };
   }, [setPageContext]);
 }
 
@@ -158,11 +171,14 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
   const closeAi = useCallback(() => setAiOpen(false), []);
   const openCrud = useCallback((draft?: StrategyDraft) => {
-    setCrudDraft(draft ?? null);
+    setCrudDraft(draft ? { ...draft, nonce: Date.now() } : null);
     setAiOpen(false);
     setCrudOpen(true);
   }, []);
-  const closeCrud = useCallback(() => setCrudOpen(false), []);
+  const closeCrud = useCallback(() => {
+    setCrudOpen(false);
+    setCrudDraft(null);
+  }, []);
 
   const uiValue = useMemo<AppUiValue>(
     () => ({
@@ -170,32 +186,34 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       crudOpen,
       aiPrompt,
       crudDraft,
-      pageContext,
       openAi,
       closeAi,
       openCrud,
       closeCrud,
-      setPageContext,
     }),
-    [aiOpen, crudOpen, aiPrompt, crudDraft, pageContext, openAi, closeAi, openCrud, closeCrud]
+    [aiOpen, crudOpen, aiPrompt, crudDraft, openAi, closeAi, openCrud, closeCrud]
   );
 
   return (
     <ThemeContext.Provider value={themeValue}>
-      <AppUiContext.Provider value={uiValue}>
-        <a
-          href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-tour focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-white"
-        >
-          Skip to main content
-        </a>
-        <FluidIslandNav />
-        <main id="main-content" className="relative min-h-[100dvh] pt-24">
-          {children}
-        </main>
-        <ApexAiDrawer />
-        <StrategyCrudDrawer />
-      </AppUiContext.Provider>
+      <PageContextSetterContext.Provider value={setPageContext}>
+        <AppUiContext.Provider value={uiValue}>
+          <a
+            href="#main-content"
+            className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-tour focus:rounded-lg focus:bg-accent focus:px-4 focus:py-2 focus:text-white"
+          >
+            Skip to main content
+          </a>
+          <FluidIslandNav />
+          <main id="main-content" className="relative min-h-[100dvh] pt-24">
+            {children}
+          </main>
+          <PageContextStateContext.Provider value={pageContext}>
+            <ApexAiDrawer />
+          </PageContextStateContext.Provider>
+          <StrategyCrudDrawer />
+        </AppUiContext.Provider>
+      </PageContextSetterContext.Provider>
     </ThemeContext.Provider>
   );
 }

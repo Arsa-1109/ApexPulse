@@ -44,7 +44,15 @@ export function StrategyCrudDrawer() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
   const [editingStrategyId, setEditingStrategyId] = useState<string | null>(null);
+
+  const showFeedback = useCallback((msg: string) => {
+    setFeedbackMsg(msg);
+    window.setTimeout(() => {
+      setFeedbackMsg((curr) => (curr === msg ? null : curr));
+    }, 3500);
+  }, []);
   const [editStrategyName, setEditStrategyName] = useState("");
   const [editStrategyNotes, setEditStrategyNotes] = useState("");
 
@@ -127,22 +135,24 @@ export function StrategyCrudDrawer() {
     }
   }, [crudOpen, loadStrategies, loadBookmarks]);
 
-  // Prefill the form when a page hands over a draft.
+  // Prefill the form unconditionally when a page hands over a draft.
   useEffect(() => {
     if (!crudOpen || !crudDraft) return;
-    if (crudDraft.defaultTab) setActiveTab(crudDraft.defaultTab);
-    if (crudDraft.name) setName(crudDraft.name);
-    if (crudDraft.year) setYear(crudDraft.year);
-    if (crudDraft.driver) setDriver(crudDraft.driver);
-    if (crudDraft.grand_prix) setGrandPrix(crudDraft.grand_prix);
-    if (crudDraft.notes !== undefined) setNotes(crudDraft.notes);
-    if (crudDraft.stints?.length) setStints(crudDraft.stints);
+    const targetGp = crudDraft.grand_prix ?? LATEST_RACE.grandPrix;
+    const fallbackStints = CIRCUIT_DEFAULTS[targetGp]?.actualStints ?? [];
+    setActiveTab(crudDraft.defaultTab ?? "strategies");
+    setName(crudDraft.name ?? "");
+    setYear(crudDraft.year ?? LATEST_RACE.year);
+    setDriver(crudDraft.driver ?? "NOR");
+    setGrandPrix(targetGp);
+    setNotes(crudDraft.notes ?? "");
+    setStints(crudDraft.stints?.length ? crudDraft.stints : fallbackStints);
     setProjected(crudDraft.projected_delta_s);
-    if (crudDraft.bookmarkCorner) setBmCorner(crudDraft.bookmarkCorner);
-    if (crudDraft.bookmarkDriver1) setBmDriver1(crudDraft.bookmarkDriver1);
-    if (crudDraft.bookmarkDriver2) setBmDriver2(crudDraft.bookmarkDriver2);
-    if (crudDraft.bookmarkSession) setBmSession(crudDraft.bookmarkSession);
-    if (crudDraft.bookmarkNotes !== undefined) setBmNotes(crudDraft.bookmarkNotes);
+    setBmCorner(crudDraft.bookmarkCorner ?? "");
+    setBmDriver1(crudDraft.bookmarkDriver1 ?? "NOR");
+    setBmDriver2(crudDraft.bookmarkDriver2 ?? "VER");
+    setBmSession(crudDraft.bookmarkSession ?? `${LATEST_RACE.year}-${targetGp}-R`);
+    setBmNotes(crudDraft.bookmarkNotes ?? "");
   }, [crudOpen, crudDraft]);
 
   const onCreateStrategy = async (e: React.FormEvent) => {
@@ -151,16 +161,27 @@ export function StrategyCrudDrawer() {
       setFormError("Give the plan a name first.");
       return;
     }
+    try {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0) sel.removeAllRanges();
+    } catch {
+      // Ignore selection clear errors
+    }
     setSaving(true);
     setFormError(null);
+    const derivedTotalLaps =
+      stints.length > 0
+        ? stints[stints.length - 1].end_lap
+        : CIRCUIT_DEFAULTS[grandPrix]?.totalLaps;
+    const derivedPitLaps = stints.slice(0, -1).map((s) => s.end_lap);
     const res = await apexApi.createStrategy(STRATEGIST_ID, {
       name: name.trim(),
       driver,
       grand_prix: grandPrix,
       year,
       stints,
-      total_laps: CIRCUIT_DEFAULTS[grandPrix]?.totalLaps,
-      pit_laps: stints.slice(0, -1).map((s) => s.end_lap),
+      total_laps: derivedTotalLaps,
+      pit_laps: derivedPitLaps,
       projected_delta_s: projected,
       notes: notes.trim() || undefined,
     });
@@ -170,6 +191,7 @@ export function StrategyCrudDrawer() {
       setName("");
       setNotes("");
       await loadStrategies();
+      showFeedback("Strategy plan saved.");
     } else {
       setFormError(
         `${res.error ?? "Save failed."} Your draft is still here, nothing was lost.`
@@ -187,6 +209,7 @@ export function StrategyCrudDrawer() {
     if (res.ok && res.data) {
       setItems((prev) => prev.map((s) => (s.id === id ? res.data! : s)));
       setListError(null);
+      showFeedback("Strategy plan updated.");
     } else {
       setListError(res.error ?? "Update failed.");
     }
@@ -199,6 +222,7 @@ export function StrategyCrudDrawer() {
     if (res.ok) {
       setItems((prev) => prev.filter((s) => s.id !== id));
       setListError(null);
+      showFeedback("Strategy plan deleted.");
     } else {
       setListError(res.error ?? "Delete failed.");
     }
@@ -225,6 +249,7 @@ export function StrategyCrudDrawer() {
       setBmCorner("");
       setBmNotes("");
       await loadBookmarks();
+      showFeedback("Corner bookmark pinned.");
     } else {
       setBmError(res.error ?? "Failed to save telemetry bookmark.");
     }
@@ -240,6 +265,7 @@ export function StrategyCrudDrawer() {
     if (res.ok && res.data) {
       setBookmarks((prev) => prev.map((b) => (b.id === id ? res.data! : b)));
       setBmError(null);
+      showFeedback("Bookmark updated.");
     } else {
       setBmError(res.error ?? "Update failed.");
     }
@@ -250,6 +276,7 @@ export function StrategyCrudDrawer() {
     setMeta({ action: "DELETE /bookmarks", status: res.status, ms: res.measured_roundtrip_ms });
     if (res.ok) {
       setBookmarks((prev) => prev.filter((b) => b.id !== id));
+      showFeedback("Bookmark deleted.");
     } else {
       setBmError(res.error ?? "Delete failed.");
     }
@@ -295,6 +322,17 @@ export function StrategyCrudDrawer() {
             Telemetry Pins ({bookmarks.length})
           </button>
         </div>
+
+        {feedbackMsg && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex items-center gap-2 rounded-2xl border border-gain/40 bg-gain/10 px-3 py-2 text-xs font-semibold text-gain"
+          >
+            <Check className="size-4 shrink-0" aria-hidden="true" />
+            <span>{feedbackMsg}</span>
+          </div>
+        )}
 
         {offline && (
           <div

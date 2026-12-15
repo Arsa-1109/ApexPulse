@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Syne, Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import { AppProviders } from "@/components/AppProviders";
 import "./globals.css";
@@ -35,6 +36,9 @@ export const metadata: Metadata = {
     "Race Engineering",
     "Undercut Simulation",
   ],
+  other: {
+    google: "notranslate",
+  },
 };
 
 export const viewport: Viewport = {
@@ -62,13 +66,14 @@ export default function RootLayout({
   return (
     <html
       lang="en"
+      translate="no"
       suppressHydrationWarning
       className={`${syne.variable} ${plusJakarta.variable} ${jetbrainsMono.variable}`}
     >
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: THEME_BOOTSTRAP }} />
-      </head>
       <body className="bg-canvas font-sans text-ink antialiased selection:bg-accent/30 min-h-[100dvh]">
+        <Script id="apexpulse-theme-bootstrap" strategy="beforeInteractive">
+          {THEME_BOOTSTRAP}
+        </Script>
         <AppProviders>{children}</AppProviders>
       </body>
     </html>

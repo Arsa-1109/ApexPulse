@@ -51,8 +51,7 @@ const CANVAS_PALETTE = {
   },
 } as const;
 
-const CANVAS_H = 430;
-const PAD_L = 52;
+const HEADER_H = 18;
 const PAD_R = 14;
 
 function parsePathCoords(svgPath: string): Array<[number, number]> {
@@ -289,7 +288,7 @@ export function TelemetryCanvas() {
       return {
         value: gp,
         label: `${seasonYear} ${gp}`,
-        sublabel: `${cSpec.lengthM.toLocaleString()}m · ${AUTHENTIC_CIRCUITS[gp]?.corners.length ?? 14} corners`,
+        sublabel: `${cSpec.lengthM.toLocaleString("en-US")}m · ${AUTHENTIC_CIRCUITS[gp]?.corners.length ?? 14} corners`,
         badge:
           seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
             ? "LATEST"
@@ -376,7 +375,9 @@ export function TelemetryCanvas() {
     return sectors;
   }, [d1Samples, d2Samples]);
 
-  const canvasHeight = showAeroChannel ? 505 : 430;
+  const padL = canvasWidth > 0 && canvasWidth < 480 ? 36 : 52;
+  const isCompactCanvas = canvasWidth > 0 && canvasWidth < 480;
+  const canvasHeight = showAeroChannel ? 580 : 490;
 
   // 60fps multi-channel canvas, theme reactive & brush-zoom aware
   useEffect(() => {
@@ -409,41 +410,96 @@ export function TelemetryCanvas() {
     const deltaBound = Math.ceil((maxAbsDelta + 0.1) * 10) / 10;
 
     const tracks = [
-      { label: "SPEED (km/h)", top: 10, h: 88, min: 65, max: 360 },
-      { label: "THROTTLE (%)", top: 106, h: 60, min: 0, max: 105 },
-      { label: "BRAKE (bar)", top: 174, h: 60, min: 0, max: 105 },
-      { label: "GEAR (1–8)", top: 242, h: 54, min: 1, max: 8 },
       {
-        label: `CUMULATIVE Δt(d) (±${deltaBound.toFixed(1)}s)`,
-        top: 304,
+        label: isCompactCanvas ? "SPEED" : "SPEED (km/h)",
+        top: 8,
+        h: 98,
+        min: 65,
+        max: 360,
+        minLbl: "65",
+        maxLbl: "360",
+      },
+      {
+        label: isCompactCanvas ? "THROTTLE %" : "THROTTLE (%)",
+        top: 114,
         h: 72,
+        min: 0,
+        max: 105,
+        minLbl: "0",
+        maxLbl: "100",
+      },
+      {
+        label: isCompactCanvas ? "BRAKE bar" : "BRAKE (bar)",
+        top: 194,
+        h: 72,
+        min: 0,
+        max: 105,
+        minLbl: "0",
+        maxLbl: "100",
+      },
+      {
+        label: isCompactCanvas ? "GEAR" : "GEAR (1–8)",
+        top: 274,
+        h: 66,
+        min: 1,
+        max: 8,
+        minLbl: "1",
+        maxLbl: "8",
+      },
+      {
+        label: isCompactCanvas
+          ? `Δt (±${deltaBound.toFixed(1)}s)`
+          : `CUMULATIVE Δt(d) (±${deltaBound.toFixed(1)}s)`,
+        top: 348,
+        h: 86,
         min: -deltaBound,
         max: deltaBound,
+        minLbl: `-${deltaBound.toFixed(1)}`,
+        maxLbl: `+${deltaBound.toFixed(1)}`,
       },
     ];
 
     if (showAeroChannel) {
       tracks.push({
-        label: "2026 ACTIVE AERO (X/Z) & 350kW BATTERY SoC (%)",
-        top: 384,
-        h: 76,
+        label: isCompactCanvas
+          ? "AERO & SoC (EST.)"
+          : "2026 ACTIVE AERO (X/Z) & 350kW BATTERY SoC (EST. %)",
+        top: 442,
+        h: 88,
         min: 0,
         max: 100,
+        minLbl: "0%",
+        maxLbl: "100%",
       });
     }
 
-    const plotW = width - PAD_L - PAD_R;
+    const plotW = width - padL - PAD_R;
     const sampleStep = Math.max(1, Math.floor(viewSpan / plotW));
 
     tracks.forEach((tr) => {
       ctx.fillStyle = pal.trackBg;
-      ctx.fillRect(PAD_L, tr.top, plotW, tr.h);
+      ctx.fillRect(padL, tr.top, plotW, tr.h);
       ctx.strokeStyle = pal.border;
       ctx.lineWidth = 1;
-      ctx.strokeRect(PAD_L, tr.top, plotW, tr.h);
+      ctx.strokeRect(padL, tr.top, plotW, tr.h);
+
+      // Dedicated top header lane divider
+      ctx.beginPath();
+      ctx.moveTo(padL, tr.top + HEADER_H);
+      ctx.lineTo(padL + plotW, tr.top + HEADER_H);
+      ctx.stroke();
+
       ctx.fillStyle = pal.label;
-      ctx.font = "600 10px monospace";
-      ctx.fillText(tr.label, PAD_L + 8, tr.top + 14);
+      ctx.font = isCompactCanvas ? "600 9px monospace" : "600 10px monospace";
+      ctx.textAlign = "left";
+      ctx.fillText(tr.label, padL + 8, tr.top + 13);
+
+      // Left-margin Y-axis min/max labels
+      ctx.font = "500 9px monospace";
+      ctx.textAlign = "right";
+      ctx.fillText(tr.maxLbl, padL - 5, tr.top + HEADER_H + 10);
+      ctx.fillText(tr.minLbl, padL - 5, tr.top + tr.h - 4);
+      ctx.textAlign = "left";
     });
 
     const drawSeries = (
@@ -453,6 +509,8 @@ export function TelemetryCanvas() {
       color: string,
       lineWidth = 1.8
     ) => {
+      const plotTop = tr.top + HEADER_H + 4;
+      const plotSpanH = Math.max(10, tr.h - HEADER_H - 8);
       ctx.save();
       ctx.beginPath();
       ctx.strokeStyle = color;
@@ -460,11 +518,11 @@ export function TelemetryCanvas() {
       ctx.lineJoin = "round";
       let isFirst = true;
       for (let i = zoomStart; i <= zoomEnd; i += sampleStep) {
-        const x = PAD_L + ((i - zoomStart) / viewSpan) * plotW;
+        const x = padL + ((i - zoomStart) / viewSpan) * plotW;
         const pt = samples[i] ?? samples[samples.length - 1];
         const val = accessor(pt);
         const norm = (val - tr.min) / (tr.max - tr.min || 1);
-        const y = tr.top + tr.h - Math.max(0, Math.min(1, norm)) * (tr.h - 8) - 4;
+        const y = plotTop + plotSpanH - Math.max(0, Math.min(1, norm)) * plotSpanH;
         if (isFirst) {
           ctx.moveTo(x, y);
           isFirst = false;
@@ -489,12 +547,14 @@ export function TelemetryCanvas() {
 
     // Track 4: Cumulative delta
     const t4 = tracks[4];
-    const zeroY = t4.top + t4.h - ((0 - t4.min) / (t4.max - t4.min)) * (t4.h - 8) - 4;
+    const t4Top = t4.top + HEADER_H + 4;
+    const t4SpanH = Math.max(10, t4.h - HEADER_H - 8);
+    const zeroY = t4Top + t4SpanH - ((0 - t4.min) / (t4.max - t4.min)) * t4SpanH;
     ctx.strokeStyle = pal.zero;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(PAD_L, zeroY);
-    ctx.lineTo(PAD_L + plotW, zeroY);
+    ctx.moveTo(padL, zeroY);
+    ctx.lineTo(padL + plotW, zeroY);
     ctx.stroke();
     drawSeries(d2Samples, (p) => p.DeltaTime, t4, pal.delta, 2);
 
@@ -504,28 +564,28 @@ export function TelemetryCanvas() {
       drawSeries(d1Samples, (p) => p.BatterySoC ?? 85, tAero, pal.d1);
       drawSeries(d2Samples, (p) => p.BatterySoC ?? 85, tAero, pal.d2, 1.5);
 
-      // Ribbon indicator along top of aero channel for X-Mode / DRS
+      // Ribbon indicator strictly below dedicated header lane for X-Mode / DRS
       for (let i = zoomStart; i <= zoomEnd; i += sampleStep) {
         const pt1 = d1Samples[i];
         if (pt1 && (pt1.AeroMode === "X" || pt1.DRS === 1)) {
-          const x = PAD_L + ((i - zoomStart) / viewSpan) * plotW;
+          const x = padL + ((i - zoomStart) / viewSpan) * plotW;
           const rw = Math.max(2, (sampleStep / viewSpan) * plotW);
           ctx.fillStyle = "rgba(0, 240, 255, 0.75)";
-          ctx.fillRect(x, tAero.top + 2, rw, 5);
+          ctx.fillRect(x, tAero.top + HEADER_H + 1, rw, 4);
         }
       }
     }
 
     // Distance X-axis tick bar along canvas footer
     ctx.fillStyle = pal.label;
-    ctx.font = "600 10px monospace";
+    ctx.font = isCompactCanvas ? "600 9px monospace" : "600 10px monospace";
     const tickY = canvasHeight - 6;
-    const tickCount = 5;
+    const tickCount = isCompactCanvas ? 3 : 5;
     for (let t = 0; t <= tickCount; t++) {
       const ratio = t / tickCount;
       const sampleIdx = Math.min(n - 1, Math.round(zoomStart + ratio * viewSpan));
       const distVal = Math.round(d1Samples[sampleIdx]?.Distance ?? sampleIdx);
-      const xPos = PAD_L + ratio * plotW;
+      const xPos = padL + ratio * plotW;
       ctx.strokeStyle = pal.border;
       ctx.beginPath();
       ctx.moveTo(xPos, canvasHeight - 22);
@@ -540,24 +600,24 @@ export function TelemetryCanvas() {
     if (isBrushDragging && dragStartIdx !== null && dragStartIdx !== clampedHover) {
       const selMin = Math.min(dragStartIdx, clampedHover);
       const selMax = Math.max(dragStartIdx, clampedHover);
-      const startX = PAD_L + ((selMin - zoomStart) / viewSpan) * plotW;
-      const endX = PAD_L + ((selMax - zoomStart) / viewSpan) * plotW;
+      const startX = padL + ((selMin - zoomStart) / viewSpan) * plotW;
+      const endX = padL + ((selMax - zoomStart) / viewSpan) * plotW;
       ctx.fillStyle = "rgba(56, 189, 248, 0.18)";
-      ctx.fillRect(startX, 10, endX - startX, canvasHeight - 32);
+      ctx.fillRect(startX, 8, endX - startX, canvasHeight - 30);
       ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(startX, 10, endX - startX, canvasHeight - 32);
+      ctx.strokeRect(startX, 8, endX - startX, canvasHeight - 30);
     }
 
     // Crosshair cursor (only when within zoom bounds)
     if (clampedHover >= zoomStart && clampedHover <= zoomEnd) {
-      const hoverX = PAD_L + ((clampedHover - zoomStart) / viewSpan) * plotW;
+      const hoverX = padL + ((clampedHover - zoomStart) / viewSpan) * plotW;
       ctx.save();
       ctx.strokeStyle = pal.crosshair;
       ctx.globalAlpha = 0.85;
       ctx.lineWidth = 1.25;
       ctx.beginPath();
-      ctx.moveTo(hoverX, 10);
+      ctx.moveTo(hoverX, 8);
       ctx.lineTo(hoverX, canvasHeight - 22);
       ctx.stroke();
       ctx.restore();
@@ -570,6 +630,8 @@ export function TelemetryCanvas() {
     canvasWidth,
     showAeroChannel,
     canvasHeight,
+    padL,
+    isCompactCanvas,
     zoomDomain,
     isBrushDragging,
     dragStartIdx,
@@ -579,8 +641,8 @@ export function TelemetryCanvas() {
     const canvas = canvasRef.current;
     if (!canvas || totalSamples === 0) return null;
     const rect = canvas.getBoundingClientRect();
-    const plotW = Math.max(1, rect.width - PAD_L - PAD_R);
-    const relX = Math.max(0, Math.min(plotW, clientX - rect.left - PAD_L));
+    const plotW = Math.max(1, rect.width - padL - PAD_R);
+    const relX = Math.max(0, Math.min(plotW, clientX - rect.left - padL));
     const zStart = zoomDomain ? zoomDomain[0] : 0;
     const zEnd = zoomDomain ? zoomDomain[1] : totalSamples - 1;
     return Math.round(zStart + (relX / plotW) * (zEnd - zStart));
@@ -660,7 +722,12 @@ export function TelemetryCanvas() {
   const drawPlayheadVisuals = useCallback(
     (idxFloat: number, playing: boolean) => {
       const n = d1Samples.length;
-      if (n === 0) return;
+      if (n === 0) {
+        if (liveHudRef.current) {
+          liveHudRef.current.textContent = "Loading telemetry…";
+        }
+        return;
+      }
       const idx1 = Math.min(n - 1, Math.max(0, Math.round(idxFloat)));
       const d1Pt = d1Samples[idx1];
       const d2Pt = d2Samples[idx1];
@@ -726,19 +793,19 @@ export function TelemetryCanvas() {
       const zEnd = zoomDomain ? zoomDomain[1] : n - 1;
       const viewSpan = Math.max(1, zEnd - zStart);
       if (idx1 >= zStart && idx1 <= zEnd) {
-        const plotW = canvasWidth - PAD_L - PAD_R;
-        const x = PAD_L + ((idx1 - zStart) / viewSpan) * plotW;
+        const plotW = canvasWidth - padL - PAD_R;
+        const x = padL + ((idx1 - zStart) / viewSpan) * plotW;
         octx.save();
         octx.strokeStyle = "#FF1E00";
         octx.lineWidth = 2;
         octx.beginPath();
-        octx.moveTo(x, 10);
+        octx.moveTo(x, 8);
         octx.lineTo(x, canvasHeight - 22);
         octx.stroke();
         octx.restore();
       }
     },
-    [d1Samples, d2Samples, pathPoints, driver1, driver2, canvasWidth, canvasHeight, zoomDomain]
+    [d1Samples, d2Samples, pathPoints, driver1, driver2, canvasWidth, canvasHeight, padL, zoomDomain]
   );
 
   useEffect(() => {
@@ -1155,10 +1222,25 @@ export function TelemetryCanvas() {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-3">
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <p className="text-sm font-semibold text-ink text-pretty" role="status">
                 {loading ? "Loading 1.0m telemetry channels…" : headline}
               </p>
+              {telemetryData && (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    telemetryData.telemetry_source === "openf1_real" || telemetryData.telemetry_source === "fastf1_real"
+                      ? "border-gain/40 bg-gain/10 text-gain"
+                      : "border-contender/40 bg-contender/10 text-contender"
+                  }`}
+                >
+                  {telemetryData.telemetry_source === "openf1_real" || telemetryData.telemetry_source === "fastf1_real"
+                    ? "Real FIA 1.0m Telemetry · Aero/SoC Physics-Estimated"
+                    : telemetryData.is_projected_circuit
+                      ? "Physics-Modelled (2026 / GeoJSON Projection)"
+                      : "Physics-Modelled (FIA GeoJSON 1.0m)"}
+                </span>
+              )}
               <button
                 type="button"
                 onClick={() => setShowAeroChannel((prev) => !prev)}
@@ -1244,26 +1326,21 @@ export function TelemetryCanvas() {
                 return (
                   <li key={`${c.name}-${c.idx}`}>
                     <div
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => {
-                        setSelectedCornerIdx(c.idx);
-                        setHoverIndex(c.distM);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          setSelectedCornerIdx(c.idx);
-                          setHoverIndex(c.distM);
-                        }
-                      }}
-                      aria-pressed={active}
-                      className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-left transition-colors ${
                         active
                           ? "border-accent bg-accent/10"
                           : "border-hairline bg-well/40 hover:border-hairline-strong"
                       }`}
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCornerIdx(c.idx);
+                          setHoverIndex(c.distM);
+                        }}
+                        aria-pressed={active}
+                        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
                         <span
                           className={`flex size-7 shrink-0 items-center justify-center rounded-full font-mono text-xs font-extrabold ${
                             active
@@ -1281,8 +1358,8 @@ export function TelemetryCanvas() {
                             {c.distM}m · Apex {driver1} {c.apex1} vs {driver2} {c.apex2} km/h
                           </span>
                         </span>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end">
+                      </button>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
                         <span
                           className={`rounded-full bg-well px-2.5 py-0.5 font-mono text-xs font-bold tabular-nums ${dominanceColor(
                             c.leader
@@ -1290,24 +1367,26 @@ export function TelemetryCanvas() {
                         >
                           {leaderCode} +{c.gapKmh.toFixed(0)} km/h
                         </span>
-                        <span className="mt-0.5 font-mono text-[10px] tabular-nums text-ink-2">
-                          Δt {c.cornerDeltaS >= 0 ? "+" : ""}
-                          {c.cornerDeltaS.toFixed(3)}s
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            const start = Math.max(0, c.distM - 150);
-                            const end = Math.min(totalSamples - 1, c.distM + 150);
-                            setZoomDomain([start, end]);
-                            setSelectedCornerIdx(c.idx);
-                            setHoverIndex(c.distM);
-                          }}
-                          className="mt-1 rounded-md border border-hairline bg-well/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-accent hover:border-accent"
-                        >
-                          Zoom ±150m
-                        </button>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] tabular-nums text-ink-2">
+                            Δt {c.cornerDeltaS >= 0 ? "+" : ""}
+                            {c.cornerDeltaS.toFixed(3)}s
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const start = Math.max(0, c.distM - 150);
+                              const end = Math.min(totalSamples - 1, c.distM + 150);
+                              setZoomDomain([start, end]);
+                              setSelectedCornerIdx(c.idx);
+                              setHoverIndex(c.distM);
+                            }}
+                            aria-label={`Zoom to ${c.name} plus or minus 150 metres`}
+                            className="inline-flex min-h-[44px] items-center rounded-md border border-hairline bg-well/90 px-2.5 py-1 font-mono text-[10px] font-semibold text-accent hover:border-accent"
+                          >
+                            Zoom ±150m
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </li>
@@ -1315,7 +1394,7 @@ export function TelemetryCanvas() {
               })}
             </ul>
             <p className="text-xs text-ink-2 text-pretty">
-              Each badge compares minimum apex speed (`km/h`) and net corner sector delta (`Δt`)
+              Each badge compares minimum apex speed (<span className="font-mono">km/h</span>) and net corner sector delta (<span className="font-mono">Δt</span>)
               between <span className="font-semibold text-accent">{driver1}</span> and{" "}
               <span className="font-semibold text-contender">{driver2}</span>.
             </p>
@@ -1340,7 +1419,7 @@ export function TelemetryCanvas() {
                   }
                 }}
                 aria-label={isPlaying ? "Pause ghost car replay" : "Play ghost car replay"}
-                className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
+                className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
                   isPlaying
                     ? "bg-accent text-white"
                     : "border border-accent/50 bg-accent/15 text-accent hover:bg-accent hover:text-white"
@@ -1383,6 +1462,7 @@ export function TelemetryCanvas() {
                 ref={scrubberRef}
                 id="ghost-scrubber"
                 type="range"
+                aria-label="Lap distance scrubber"
                 min={0}
                 max={Math.max(1, totalSamples - 1)}
                 defaultValue={clampedHover}
@@ -1398,12 +1478,9 @@ export function TelemetryCanvas() {
 
             <span
               ref={liveHudRef}
+              aria-live="off"
               className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap"
-            >
-              {activeD1?.Distance ?? clampedHover}m · {driver1} {Math.round(activeD1?.Speed ?? 0)} / {driver2}{" "}
-              {Math.round(activeD2?.Speed ?? 0)} km/h · Δt {(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}
-              {(activeD2?.DeltaTime ?? 0).toFixed(3)}s
-            </span>
+            />
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">

@@ -97,22 +97,30 @@ export function FluidIslandNav() {
           ? `Live data connected (${health.ms}ms). Click to refresh.`
           : `Live data unavailable. Click to retry.`
       }
-      className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
+      className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2 py-1 font-mono text-[10px] font-semibold transition-colors sm:px-2.5 sm:text-[11px] ${
         health.ok
           ? "border-gain/40 bg-gain/10 text-gain"
           : "border-warn/40 bg-warn/10 text-warn"
       }`}
     >
       <span
-        className={`size-1.5 rounded-full ${health.ok ? "bg-gain" : "bg-warn"}`}
+        className={`size-1.5 shrink-0 rounded-full ${health.ok ? "bg-gain" : "bg-warn"}`}
         aria-hidden="true"
       />
       <span className="tabular-nums">
-        {health.loading && !health.ok && health.ms === 0
-          ? "Connecting…"
-          : health.ok
-            ? `LIVE ${health.ms}ms`
-            : "OFFLINE"}
+        {health.loading && !health.ok && health.ms === 0 ? (
+          <>
+            <span className="sm:hidden">…</span>
+            <span className="hidden sm:inline">Connecting…</span>
+          </>
+        ) : health.ok ? (
+          <>
+            <span>LIVE</span>
+            <span className="hidden sm:inline"> {health.ms}ms</span>
+          </>
+        ) : (
+          "OFFLINE"
+        )}
       </span>
     </button>
   );
@@ -145,16 +153,16 @@ export function FluidIslandNav() {
 
   return (
     <header className="fixed inset-x-3 top-3 z-nav">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 rounded-3xl border border-hairline-strong bg-surface/85 px-3 backdrop-blur-xl sm:px-4">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 rounded-3xl border border-hairline-strong bg-surface/85 px-2.5 backdrop-blur-xl sm:gap-3 sm:px-4">
         <Link
           href="/"
-          className="group flex shrink-0 items-center gap-2.5 rounded-full"
+          className="group flex min-w-0 shrink-0 items-center gap-2 rounded-full sm:gap-2.5"
           aria-label="ApexPulse home"
         >
-          <span className="flex size-8 items-center justify-center rounded-full border border-hairline-strong bg-canvas">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-hairline-strong bg-canvas">
             <span className="size-2.5 rounded-full bg-accent" />
           </span>
-          <span className="font-display text-base font-extrabold text-ink">APEXPULSE</span>
+          <span className="font-display text-sm font-extrabold text-ink sm:text-base">APEXPULSE</span>
         </Link>
 
         <nav
@@ -184,7 +192,7 @@ export function FluidIslandNav() {
           {healthPill}
         </div>
 
-        <div className="flex items-center gap-2 xl:hidden">
+        <div className="flex shrink-0 items-center gap-1.5 xl:hidden sm:gap-2">
           {healthPill}
           <button
             type="button"
@@ -192,7 +200,7 @@ export function FluidIslandNav() {
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
             aria-controls="mobile-menu"
-            className="flex size-9 items-center justify-center rounded-full border border-hairline bg-well text-ink"
+            className="flex size-11 shrink-0 items-center justify-center rounded-full border border-hairline bg-well text-ink"
           >
             {mobileMenuOpen ? <X className="size-4" /> : <Menu className="size-4" />}
           </button>

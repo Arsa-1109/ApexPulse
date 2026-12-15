@@ -46,7 +46,7 @@ export function TyreTimeline({
           Lap 1 — Lap {totalLaps}
         </span>
       </figcaption>
-      <div className="relative pt-3.5">
+      <div className={`relative pt-4 ${cautionWindow ? "pb-6" : ""}`}>
         <div className="relative flex h-12 overflow-hidden rounded-2xl border border-hairline-strong bg-well/80 shadow-inner">
           {stints.map((s, i) => {
             const laps = Math.max(1, s.end - s.start + 1);
@@ -83,31 +83,50 @@ export function TyreTimeline({
 
           {cautionWindow && (
             <div
-              className="pointer-events-none absolute inset-y-0 z-10 flex items-center justify-center border-x-2 border-amber-400 bg-amber-400/25 backdrop-blur-[0.5px]"
+              className="pointer-events-none absolute inset-y-0 z-10 border-x-2 border-amber-400 bg-amber-400/20 backdrop-blur-[0.5px]"
               style={{
                 left: `${Math.max(0, (cautionWindow.start_lap - 1) / safeTotalLaps) * 100}%`,
                 width: `${Math.min(100, ((cautionWindow.end_lap - cautionWindow.start_lap + 1) / safeTotalLaps) * 100)}%`,
               }}
-            >
-              <span className="rounded-full bg-amber-400 px-1.5 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-xs whitespace-nowrap">
-                {cautionWindow.caution_type} L{cautionWindow.start_lap}–L{cautionWindow.end_lap}
-              </span>
-            </div>
+            />
           )}
         </div>
 
-        {stints.slice(0, -1).map((s, idx) => {
-          const pct = Math.min(94, Math.max(6, (s.end / safeTotalLaps) * 100));
-          return (
-            <span
-              key={`pit-${idx}-${s.end}`}
-              className="absolute top-0 z-20 -translate-x-1/2 rounded-full border border-hairline-strong bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas shadow-xs whitespace-nowrap"
-              style={{ left: `${pct}%` }}
-            >
-              PIT L{s.end}
-            </span>
-          );
-        })}
+        {cautionWindow && (
+          <span
+            className="pointer-events-none absolute bottom-0 z-20 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-xs whitespace-nowrap"
+            style={{
+              left: `${Math.min(92, Math.max(8, ((cautionWindow.start_lap + cautionWindow.end_lap) / 2 / safeTotalLaps) * 100))}%`,
+            }}
+          >
+            {cautionWindow.caution_type} L{cautionWindow.start_lap}–L{cautionWindow.end_lap}
+          </span>
+        )}
+
+        {(() => {
+          let prevPct = -999;
+          let stagger = false;
+          return stints.slice(0, -1).map((s, idx) => {
+            const pct = Math.min(94, Math.max(6, (s.end / safeTotalLaps) * 100));
+            if (Math.abs(pct - prevPct) < 10) {
+              stagger = !stagger;
+            } else {
+              stagger = false;
+            }
+            prevPct = pct;
+            return (
+              <span
+                key={`pit-${idx}-${s.end}`}
+                className={`absolute z-20 -translate-x-1/2 rounded-full border border-hairline-strong bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas shadow-xs whitespace-nowrap ${
+                  stagger ? "top-3" : "top-0"
+                }`}
+                style={{ left: `${pct}%` }}
+              >
+                PIT L{s.end}
+              </span>
+            );
+          });
+        })()}
       </div>
     </figure>
   );

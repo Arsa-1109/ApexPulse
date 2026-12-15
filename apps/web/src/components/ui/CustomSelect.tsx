@@ -25,6 +25,7 @@ export interface CustomSelectProps {
   className?: string;
   accentClassName?: string;
   id?: string;
+  showSublabelInTrigger?: boolean;
 }
 
 export function CustomSelect({
@@ -37,6 +38,7 @@ export function CustomSelect({
   className = "",
   accentClassName = "",
   id,
+  showSublabelInTrigger = false,
 }: CustomSelectProps) {
   const autoId = useId();
   const selectId = id || `custom-select-${autoId}`;
@@ -169,7 +171,7 @@ export function CustomSelect({
         aria-controls={listboxId}
         onClick={handleToggle}
         onKeyDown={handleKeyDown}
-        className={`flex min-h-[42px] w-full items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2 text-left text-sm transition-all ${
+        className={`flex min-h-[44px] w-full items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2 text-left text-sm transition-all ${
           open
             ? "border-accent bg-surface ring-2 ring-accent/20"
             : "border-hairline-strong bg-well hover:border-ink-2/40"
@@ -191,7 +193,7 @@ export function CustomSelect({
               {selectedOption.badge}
             </span>
           )}
-          {selectedOption?.sublabel && (
+          {showSublabelInTrigger && selectedOption?.sublabel && (
             <span className="hidden truncate font-mono text-xs text-muted sm:inline">
               {selectedOption.sublabel}
             </span>
@@ -224,6 +226,7 @@ export function CustomSelect({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder="Filter options…"
+                aria-label={`Filter ${label || "options"}`}
                 className="w-full bg-transparent text-xs text-ink placeholder:text-muted focus:outline-none"
               />
             </div>
@@ -250,7 +253,7 @@ export function CustomSelect({
                       if (!opt.disabled) setActiveIndex(idx);
                     }}
                     onClick={() => handleSelect(opt)}
-                    className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-xs transition-colors ${
                       opt.disabled
                         ? "cursor-not-allowed opacity-45"
                         : isSelected

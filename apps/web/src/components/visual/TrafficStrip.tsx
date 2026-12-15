@@ -119,7 +119,7 @@ export function TrafficStrip({
             Before Stop {activeRejoin?.stop_number ?? 1}
           </span>
           <div className="flex items-baseline gap-1.5">
-            <span className="font-display text-xl font-extrabold tabular-nums text-ink">
+            <span className="font-mono text-xl font-bold tabular-nums text-ink">
               P{posBefore}
             </span>
             <span className="font-mono text-[10px] text-ink-2">
@@ -132,7 +132,7 @@ export function TrafficStrip({
           <span className="font-mono text-[10px] uppercase text-muted">Pit Exit Rejoin</span>
           <div className="flex items-baseline gap-1.5">
             <span
-              className={`font-display text-xl font-extrabold tabular-nums ${
+              className={`font-mono text-xl font-bold tabular-nums ${
                 !isCleanAir ? "text-warn" : "text-ink"
               }`}
             >
@@ -150,7 +150,7 @@ export function TrafficStrip({
           <span className="font-mono text-[10px] uppercase text-muted">Projected Finish</span>
           <div className="flex items-baseline gap-1.5">
             <span
-              className={`font-display text-xl font-extrabold tabular-nums ${
+              className={`font-mono text-xl font-bold tabular-nums ${
                 posDelta > 0 ? "text-gain" : posDelta < 0 ? "text-warn" : "text-ink"
               }`}
             >

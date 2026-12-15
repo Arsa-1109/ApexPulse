@@ -60,7 +60,9 @@ export function AnalyticsWorkbench() {
   // Tab switcher state (Degradation & Pace | Worm Chart | Sector Matrix)
   const [activeTab, setActiveTab] = useState<"degradation" | "racetrace" | "sectors">("degradation");
   const [raceTraceData, setRaceTraceData] = useState<RaceTraceResponse | null>(null);
+  const [raceTraceLoading, setRaceTraceLoading] = useState(false);
   const [sectorMatrixData, setSectorMatrixData] = useState<SectorMatrixResponse | null>(null);
+  const [sectorLoading, setSectorLoading] = useState(false);
   const [hiddenWormDrivers, setHiddenWormDrivers] = useState<Set<string>>(new Set());
   const [sectorSortField, setSectorSortField] = useState<"actual" | "ideal" | "unclaimed">("ideal");
 
@@ -138,47 +140,63 @@ export function AnalyticsWorkbench() {
     }
   }, [seasonYear, gp, driver, seasonRaces, catalog]);
 
-  // Query backend stints + degradation curves + race trace + sector matrix
+  // 1. Query filtered stints & degradation curves whenever any filter changes
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      setStintsLoading(true);
-      const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
-
-      const [res, rt, sm] = await Promise.all([
-        apexApi.getStints({
-          year: seasonYear,
-          grand_prix: gp,
-          driver,
-          team,
-          compound,
-          stint_number: stintNum === "All" ? undefined : stintNum,
-        }),
-        apexApi.getRaceTrace({ year: seasonYear, grand_prix: targetGp }),
-        apexApi.getSectorMatrix({ year: seasonYear, grand_prix: targetGp }),
-      ]);
-
-      if (cancelled) return;
-      setStintsLoading(false);
-      setStintsMs(res.measured_roundtrip_ms);
-      if (res.ok && res.data) {
-        setStintsData(res.data);
-        setStintsErr(null);
-      } else {
-        setStintsErr(res.error ?? "Filtered stints query failed");
-      }
-
-      if (rt.ok && rt.data) {
-        setRaceTraceData(rt.data);
-      }
-      if (sm.ok && sm.data) {
-        setSectorMatrixData(sm.data);
-      }
-    })();
+    setStintsLoading(true);
+    apexApi
+      .getStints({
+        year: seasonYear,
+        grand_prix: gp,
+        driver,
+        team,
+        compound,
+        stint_number: stintNum === "All" ? undefined : stintNum,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        setStintsLoading(false);
+        setStintsMs(res.measured_roundtrip_ms);
+        if (res.ok && res.data) {
+          setStintsData(res.data);
+          setStintsErr(null);
+        } else {
+          setStintsErr(res.error ?? "Filtered stints query failed");
+        }
+      });
     return () => {
       cancelled = true;
     };
   }, [seasonYear, gp, team, driver, compound, stintNum]);
+
+  // 2. Query full-field Race Trace & Sector Matrix only when (seasonYear, gp) changes
+  useEffect(() => {
+    let cancelled = false;
+    const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+    setRaceTraceLoading(true);
+    setSectorLoading(true);
+    Promise.all([
+      apexApi.getRaceTrace({ year: seasonYear, grand_prix: targetGp }),
+      apexApi.getSectorMatrix({ year: seasonYear, grand_prix: targetGp }),
+    ]).then(([rt, sm]) => {
+      if (cancelled) return;
+      setRaceTraceLoading(false);
+      setSectorLoading(false);
+      if (rt.ok && rt.data) {
+        setRaceTraceData(rt.data);
+      } else {
+        setRaceTraceData(null);
+      }
+      if (sm.ok && sm.data) {
+        setSectorMatrixData(sm.data);
+      } else {
+        setSectorMatrixData(null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [seasonYear, gp]);
 
   // Build CustomSelect options for Season, Grand Prix, Constructor (Team), and Driver
   const seasonOptions: SelectOption[] = useMemo(() => {
@@ -309,12 +327,41 @@ export function AnalyticsWorkbench() {
     compound !== "All" ||
     stintNum !== "All";
 
+  const isStintsCurrent = useMemo(() => {
+    if (!stintsData) return false;
+    if (stintsData.filters.year !== seasonYear) return false;
+    const fGp = stintsData.filters.grand_prix ?? null;
+    if (gp === "All") return !fGp;
+    return fGp?.toLowerCase() === gp.toLowerCase();
+  }, [stintsData, seasonYear, gp]);
+
+  const activeStintsData = isStintsCurrent ? stintsData : null;
+  const isStintsBusy = stintsLoading || !isStintsCurrent;
+
+  const isRaceTraceCurrent = useMemo(() => {
+    if (!raceTraceData) return false;
+    const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+    return (
+      raceTraceData.year === seasonYear &&
+      raceTraceData.grand_prix.toLowerCase() === targetGp.toLowerCase()
+    );
+  }, [raceTraceData, seasonYear, gp]);
+
+  const isSectorCurrent = useMemo(() => {
+    if (!sectorMatrixData) return false;
+    const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+    return (
+      sectorMatrixData.year === seasonYear &&
+      sectorMatrixData.grand_prix.toLowerCase() === targetGp.toLowerCase()
+    );
+  }, [sectorMatrixData, seasonYear, gp]);
+
   const circuits =
     gp === "All"
       ? GRAND_PRIX_LIST.map((g) => CIRCUIT_DEFAULTS[g]).filter(Boolean)
       : [CIRCUIT_DEFAULTS[gp]].filter(Boolean);
   const pitLoss =
-    stintsData?.kpis?.pit_loss_sec ??
+    activeStintsData?.kpis?.pit_loss_sec ??
     (circuits.length > 0
       ? circuits.reduce((s, c) => s + c.pitLossS, 0) / circuits.length
       : 22.1);
@@ -323,7 +370,7 @@ export function AnalyticsWorkbench() {
       ? `${Math.min(...circuits.map((c) => c.totalLaps))}–${Math.max(...circuits.map((c) => c.totalLaps))}`
       : String(circuits[0]?.totalLaps ?? 71);
 
-  const avgSlope = stintsData?.kpis?.deg_slope_sec_per_lap ?? null;
+  const avgSlope = activeStintsData?.kpis?.deg_slope_sec_per_lap ?? null;
 
   const race = useMemo(() => {
     if (!backtest || gp === "All") return null;
@@ -349,7 +396,7 @@ export function AnalyticsWorkbench() {
 
   // Build Multi-Compound Tyre Degradation SVG Chart geometry
   const degChart = useMemo(() => {
-    const curvesMap = stintsData?.degradation_curves ?? {};
+    const curvesMap = activeStintsData?.degradation_curves ?? {};
     const softPts = [...(curvesMap["SOFT"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
     const medPts = [...(curvesMap["MEDIUM"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
     const hardPts = [...(curvesMap["HARD"] ?? [])].sort((a, b) => a.tyre_life - b.tyre_life);
@@ -412,18 +459,18 @@ export function AnalyticsWorkbench() {
       toY,
       maxAge,
     };
-  }, [stintsData?.degradation_curves, degMetric]);
+  }, [activeStintsData?.degradation_curves, degMetric]);
 
   // Sorted Stints Table
   const sortedStints = useMemo(() => {
-    const list = [...(stintsData?.stints ?? [])];
+    const list = [...(activeStintsData?.stints ?? [])];
     list.sort((a, b) => {
       const va = a[sortField];
       const vb = b[sortField];
       return sortAsc ? va - vb : vb - va;
     });
     return list;
-  }, [stintsData?.stints, sortField, sortAsc]);
+  }, [activeStintsData?.stints, sortField, sortAsc]);
 
   const toggleSort = (field: SortField) => {
     if (sortField === field) {
@@ -443,8 +490,8 @@ export function AnalyticsWorkbench() {
     stint_number: stintNum,
     pit_loss_s: Number(pitLoss.toFixed(1)),
     wear_slope_s_per_lap: avgSlope !== null ? Number(avgSlope.toFixed(3)) : null,
-    lap_count: stintsData?.kpis?.lap_count ?? 0,
-    mean_lap_time_s: stintsData?.kpis?.mean_lap_time ?? 0,
+    lap_count: activeStintsData?.kpis?.lap_count ?? 0,
+    mean_lap_time_s: activeStintsData?.kpis?.mean_lap_time ?? 0,
     held_out_mae_s: mae ?? null,
     saved_plans_matching: matching.length,
   };
@@ -710,11 +757,37 @@ export function AnalyticsWorkbench() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {activeStintsData?.data_source && (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    activeStintsData.data_source === "openf1_real" || activeStintsData.data_source === "fastf1_real"
+                      ? "border-gain/40 bg-gain/10 text-gain"
+                      : "border-contender/40 bg-contender/10 text-contender"
+                  }`}
+                >
+                  {activeStintsData.data_source === "openf1_real" || activeStintsData.data_source === "fastf1_real"
+                    ? "Real FIA Timing (OpenF1)"
+                    : activeStintsData.data_source === "mixed"
+                      ? "Real FIA + 2026 Modelled"
+                      : "Physics-Modelled (2026 Projection)"}
+                </span>
+              )}
               <span className="font-mono text-[11px] text-ink-2">
                 Active: <strong className="text-ink">{filterWords}</strong> (
-                {stintsData?.kpis?.lap_count ?? 0} laps)
+                {activeStintsData?.kpis?.lap_count ?? 0} laps)
               </span>
+              <button
+                type="button"
+                onClick={() => openCrud()}
+                className="inline-flex items-center gap-1.5 rounded-full border border-hairline bg-well px-2.5 py-1 font-mono text-[11px] font-semibold text-ink-2 transition-colors hover:border-accent/50 hover:text-ink"
+              >
+                <Bookmark className="size-3 text-accent" aria-hidden="true" />
+                {matching.length} saved {matching.length === 1 ? "plan" : "plans"}
+                {bestPlan?.projected_delta_s !== undefined
+                  ? ` (best ${bestPlan.projected_delta_s > 0 ? "+" : ""}${bestPlan.projected_delta_s.toFixed(2)}s)`
+                  : ""}
+              </button>
               {hasCustomFilters && (
                 <button
                   type="button"
@@ -748,20 +821,43 @@ export function AnalyticsWorkbench() {
         </div>
       )}
 
+      {!isStintsBusy && !stintsErr && activeStintsData && activeStintsData.kpis.lap_count === 0 && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-hairline-strong bg-well/80 px-4 py-3.5 text-sm text-ink-2"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="size-4 shrink-0 text-warn" aria-hidden="true" />
+            <p className="text-pretty">
+              No clean green-flag laps matched <strong className="text-ink">{filterWords}</strong>
+              {stintNum !== "All" ? ` (Stint ${stintNum})` : ""}. Try broadening your filter or resetting to the latest Grand Prix.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={resetFilters}
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-semibold text-white transition-colors hover:opacity-90"
+          >
+            <FilterX className="size-3.5" aria-hidden="true" />
+            Reset Filters
+          </button>
+        </div>
+      )}
+
       {/* Step 2 — KPI Summary Cards */}
       <section data-tour-step="2" aria-label="Key numbers" className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         {[
           {
             label: "Fastest Green-Flag Lap",
-            value: stintsLoading
+            value: isStintsBusy
               ? "…"
-              : stintsData?.kpis?.fastest_lap
-                ? `${stintsData.kpis.fastest_lap.toFixed(3)}s`
+              : activeStintsData?.kpis?.fastest_lap
+                ? `${activeStintsData.kpis.fastest_lap.toFixed(3)}s`
                 : "—",
-            note: stintsData?.kpis?.mean_lap_time
-              ? `Mean pace: ${stintsData.kpis.mean_lap_time.toFixed(2)}s (${stintsData.kpis.lap_count.toLocaleString()} laps)`
+            note: activeStintsData?.kpis?.mean_lap_time
+              ? `Mean pace: ${activeStintsData.kpis.mean_lap_time.toFixed(2)}s (${activeStintsData.kpis.lap_count.toLocaleString("en-US")} laps)`
               : "Clean green-flag racing laps",
-            bar: stintsData?.kpis?.fastest_lap ? 84 : 0,
+            bar: activeStintsData?.kpis?.fastest_lap ? 84 : 0,
             tone: "bg-gain",
           },
           {
@@ -769,24 +865,24 @@ export function AnalyticsWorkbench() {
               compound === "All"
                 ? "Mean Stint Degradation"
                 : `${COMPOUNDS[compound].label} Degradation`,
-            value: stintsLoading ? "…" : avgSlope !== null ? `+${avgSlope.toFixed(3)}s/L` : "—",
+            value: isStintsBusy ? "…" : avgSlope !== null ? `+${avgSlope.toFixed(3)}s/L` : "—",
             note: `Fuel-corrected wear slope (${lapsLabel} laps)`,
             bar: avgSlope !== null ? Math.min(100, (avgSlope / maxSlope) * 100) : 0,
             tone: "bg-accent",
           },
           {
             label: "Pit-Lane Turnaround Loss",
-            value: `${pitLoss.toFixed(1)}s`,
+            value: isStintsBusy ? "…" : `${pitLoss.toFixed(1)}s`,
             note: gp === "All" ? "Season average pit loss" : `${gp} green-flag pit loss`,
             bar: Math.min(100, (pitLoss / 28) * 100),
             tone: "bg-warn",
           },
           {
             label: "Pace Model Accuracy (MAE)",
-            value: mae ? `${mae.toFixed(3)}s` : "0.130s",
-            note: bestPlan
-              ? `Best saved delta: ${bestPlan.projected_delta_s!.toFixed(2)}s (${matching.length} plans)`
-              : `−52.3% vs OLS baseline (${matching.length} saved plans)`,
+            value: mae ? `${mae.toFixed(3)}s` : "—",
+            note: backtest?.aggregate_held_out_metrics
+              ? `−${backtest.aggregate_held_out_metrics.mae_reduction_vs_ols_pct.toFixed(1)}% vs OLS · ${backtest.aggregate_held_out_metrics.p10_p90_empirical_coverage_pct.toFixed(1)}% P10–P90`
+              : "Held-out backtest benchmark",
             bar: 81,
             tone: "bg-contender",
           },
@@ -794,7 +890,7 @@ export function AnalyticsWorkbench() {
           <article key={k.label} className="double-bezel-shell">
             <div className="double-bezel-core flex h-full flex-col gap-2 p-4">
               <span className="text-xs font-semibold text-muted">{k.label}</span>
-              <span className="font-display text-2xl font-extrabold tabular-nums text-ink sm:text-3xl">
+              <span className="font-mono text-2xl font-bold tabular-nums text-ink sm:text-3xl">
                 {k.value}
               </span>
               <div className="h-1.5 overflow-hidden rounded-full bg-well" aria-hidden="true">
@@ -1042,8 +1138,23 @@ export function AnalyticsWorkbench() {
                 )}
               </svg>
             ) : (
-              <div className="flex h-48 items-center justify-center rounded-2xl bg-well text-xs text-muted">
-                {stintsLoading ? "Computing degradation curves…" : "No stint laps for current filter"}
+              <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-2xl bg-well px-4 text-center text-xs text-muted">
+                {stintsLoading ? (
+                  <span>Computing degradation curves…</span>
+                ) : (
+                  <>
+                    <span>No stint laps for current filter ({filterWords}).</span>
+                    {hasCustomFilters && (
+                      <button
+                        type="button"
+                        onClick={resetFilters}
+                        className="rounded-full border border-hairline-strong bg-surface px-3 py-1 font-semibold text-ink hover:border-accent"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </>
+                )}
               </div>
             )}
 
@@ -1134,7 +1245,7 @@ export function AnalyticsWorkbench() {
       </div>
 
       {/* Deep Analysis Section 2: Constructor & Driver Pace Consistency Breakdown */}
-      {stintsData?.driver_pace_summary && stintsData.driver_pace_summary.length > 0 && (
+      {activeStintsData?.driver_pace_summary && activeStintsData.driver_pace_summary.length > 0 && (
         <section
           aria-label="Constructor and driver pace consistency analysis"
           className="double-bezel-shell"
@@ -1151,13 +1262,13 @@ export function AnalyticsWorkbench() {
                 </p>
               </div>
               <span className="rounded-full border border-hairline bg-well px-3 py-1 font-mono text-[11px] text-ink-2">
-                {stintsData.driver_pace_summary.length} Drivers Ranked
+                {activeStintsData.driver_pace_summary.length} Drivers Ranked
               </span>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
-              {stintsData.driver_pace_summary.slice(0, 14).map((d, idx) => {
-                const fastestMedian = stintsData.driver_pace_summary![0].median_lap_time;
+              {activeStintsData.driver_pace_summary.slice(0, 14).map((d, idx) => {
+                const fastestMedian = activeStintsData.driver_pace_summary![0].median_lap_time;
                 const gapToLeader = d.median_lap_time - fastestMedian;
                 const tColor = getTeamColor(d.team);
                 const iqrWidthPct = Math.min(100, Math.max(12, (d.iqr_lap_time / 1.8) * 100));
@@ -1282,7 +1393,7 @@ export function AnalyticsWorkbench() {
             </div>
 
             {/* SVG Worm Chart */}
-            {raceTraceData && raceTraceData.series.length > 0 ? (() => {
+            {isRaceTraceCurrent && raceTraceData && raceTraceData.series.length > 0 ? (() => {
               const totalLaps = Math.max(10, raceTraceData.total_laps);
               const visibleSeries = raceTraceData.series.filter((s) => !hiddenWormDrivers.has(s.driver)).slice(0, 10);
               
@@ -1299,7 +1410,7 @@ export function AnalyticsWorkbench() {
               const gapRange = maxGap - minGap || 1;
 
               const padL = 54;
-              const padR = 24;
+              const padR = 44;
               const padT = 20;
               const padB = 250;
               const plotW = 680 - padL - padR;
@@ -1307,6 +1418,30 @@ export function AnalyticsWorkbench() {
 
               const toX = (lap: number) => padL + ((lap - 1) / Math.max(1, totalLaps - 1)) * plotW;
               const toY = (gap: number) => padB - ((gap - minGap) / gapRange) * plotH;
+
+              // De-collide right-edge driver labels vertically
+              const MIN_GAP = 10;
+              const labelTargets = visibleSeries
+                .filter((s) => s.laps.length > 0)
+                .map((s) => {
+                  const last = s.laps[s.laps.length - 1];
+                  const rawY = toY(last.gap_to_ref_s) + 3;
+                  return { driver: s.driver, x: toX(last.lap), rawY, labelY: rawY };
+                })
+                .sort((a, b) => a.rawY - b.rawY);
+
+              for (let i = 1; i < labelTargets.length; i++) {
+                if (labelTargets[i].labelY - labelTargets[i - 1].labelY < MIN_GAP) {
+                  labelTargets[i].labelY = labelTargets[i - 1].labelY + MIN_GAP;
+                }
+              }
+              for (let i = labelTargets.length - 1; i >= 0; i--) {
+                const maxAllowed = padB - 2 - (labelTargets.length - 1 - i) * MIN_GAP;
+                if (labelTargets[i].labelY > maxAllowed) {
+                  labelTargets[i].labelY = Math.max(padT + 8, maxAllowed);
+                }
+              }
+              const labelPosByDriver = new Map(labelTargets.map((t) => [t.driver, t]));
 
               const zeroY = toY(0);
 
@@ -1437,19 +1572,37 @@ export function AnalyticsWorkbench() {
                               strokeWidth="1.5"
                             />
                           ))}
-                          {/* Driver Code Label at Final Lap */}
-                          {s.laps.length > 0 && (
-                            <text
-                              x={toX(s.laps[s.laps.length - 1].lap) + 4}
-                              y={toY(s.laps[s.laps.length - 1].gap_to_ref_s) + 3}
-                              fill={tColor}
-                              fontSize="8"
-                              fontWeight="bold"
-                              className="font-mono"
-                            >
-                              {s.driver}
-                            </text>
-                          )}
+                          {/* De-collided Driver Code Label at Final Lap */}
+                          {(() => {
+                            const lbl = labelPosByDriver.get(s.driver);
+                            if (!lbl) return null;
+                            const shifted = Math.abs(lbl.labelY - lbl.rawY) > 3;
+                            return (
+                              <g>
+                                {shifted && (
+                                  <line
+                                    x1={lbl.x + 2}
+                                    y1={lbl.rawY - 3}
+                                    x2={lbl.x + 8}
+                                    y2={lbl.labelY - 3}
+                                    stroke={tColor}
+                                    strokeWidth="0.9"
+                                    strokeOpacity="0.65"
+                                  />
+                                )}
+                                <text
+                                  x={lbl.x + (shifted ? 10 : 5)}
+                                  y={lbl.labelY}
+                                  fill={tColor}
+                                  fontSize="8"
+                                  fontWeight="bold"
+                                  className="font-mono"
+                                >
+                                  {s.driver}
+                                </text>
+                              </g>
+                            );
+                          })()}
                         </g>
                       );
                     })}
@@ -1457,8 +1610,12 @@ export function AnalyticsWorkbench() {
                 </div>
               );
             })() : (
-              <div className="flex h-48 items-center justify-center rounded-2xl bg-well text-xs text-muted">
-                Loading race trace worm chart data…
+              <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-2xl bg-well px-4 text-center text-xs text-muted">
+                <span>
+                  {raceTraceLoading
+                    ? "Loading race trace worm chart data…"
+                    : `No race trace laps available for ${seasonYear} ${gp === "All" ? LATEST_RACE.grandPrix : gp}.`}
+                </span>
               </div>
             )}
 
@@ -1526,7 +1683,7 @@ export function AnalyticsWorkbench() {
             </div>
 
             {/* Sector Matrix Table */}
-            {sectorMatrixData && sectorMatrixData.drivers.length > 0 ? (() => {
+            {isSectorCurrent && sectorMatrixData && sectorMatrixData.drivers.length > 0 ? (() => {
               const sortedDrivers = [...sectorMatrixData.drivers].sort((a, b) => {
                 if (sectorSortField === "ideal") return a.ideal_lap_s - b.ideal_lap_s;
                 if (sectorSortField === "actual") return a.actual_best_s - b.actual_best_s;
@@ -1637,8 +1794,12 @@ export function AnalyticsWorkbench() {
                 </div>
               );
             })() : (
-              <div className="flex h-48 items-center justify-center rounded-2xl bg-well text-xs text-muted">
-                Loading ideal lap and sector matrix data…
+              <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-2xl bg-well px-4 text-center text-xs text-muted">
+                <span>
+                  {sectorLoading
+                    ? "Loading ideal lap and sector matrix data…"
+                    : `No sector matrix data available for ${seasonYear} ${gp === "All" ? LATEST_RACE.grandPrix : gp}.`}
+                </span>
               </div>
             )}
 
@@ -1658,7 +1819,7 @@ export function AnalyticsWorkbench() {
       )}
 
       {/* Deep Analysis Section 3: Sortable Historical Stint Strategy & Pit-Window Table */}
-      {stintsData && stintsData.stints.length > 0 && (
+      {activeStintsData && activeStintsData.stints.length > 0 && (
         <section data-tour-step="3" aria-label="Filtered stint runs table" className="double-bezel-shell">
           <div className="double-bezel-core flex flex-col gap-3 p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1668,7 +1829,7 @@ export function AnalyticsWorkbench() {
                 </h2>
                 <p className="text-xs text-ink-2">
                   Showing {Math.min(25, sortedStints.length)} of {sortedStints.length} matching stints
-                  ({stintsData.kpis.lap_count.toLocaleString()} clean laps queried in {stintsMs}ms) ·
+                  ({activeStintsData.kpis.lap_count.toLocaleString("en-US")} clean laps queried in {stintsMs}ms) ·
                   Click column headers to sort
                 </p>
               </div>

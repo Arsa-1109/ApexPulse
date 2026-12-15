@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, ArrowUpRight, SendHorizontal, Sparkles } from "lucide-react";
 import { AiActionItem, apexApi } from "@/lib/api";
-import { useAppUi } from "@/components/AppProviders";
+import { useAppUi, usePageContext } from "@/components/AppProviders";
 import { SlideOver } from "@/components/SlideOver";
 
 interface Turn {
@@ -132,7 +132,8 @@ const DEFAULT_CHIPS = [
 ];
 
 export function ApexAiDrawer() {
-  const { aiOpen, closeAi, aiPrompt, pageContext } = useAppUi();
+  const { aiOpen, closeAi, aiPrompt } = useAppUi();
+  const pageContext = usePageContext();
   const [input, setInput] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const idRef = useRef(0);
