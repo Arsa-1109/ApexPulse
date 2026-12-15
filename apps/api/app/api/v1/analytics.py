@@ -4,19 +4,20 @@ ApexPulse Analytics Router
 Provides:
 - GET /api/v1/analytics/standings: Live Jolpica-synced driver/constructor standings (2023-2026)
 - GET /api/v1/analytics/catalog: Session participation matrix (seasons, completed/upcoming races, participating drivers & teams, latest_race)
-- GET /api/v1/analytics/stints: Multi-filter stint analytics querying pre-materialized laps.parquet (< 150ms) with team filter, tyre degradation curves, and driver/constructor pace consistency summaries.
+- GET /api/v1/analytics/stints: Multi-filter stint analytics querying pre-indexed laps.parquet (< 150ms)
+- GET /api/v1/analytics/race-trace: Full-field Lap 1..N worm chart
+- GET /api/v1/analytics/sector-matrix: Theoretical ideal lap & sector execution matrix
 """
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
+from functools import lru_cache
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
 from fastapi import APIRouter, Query
 
-from app.core.data_store import get_laps_df, get_session_catalog
+from app.core.data_store import get_laps_mtime, get_laps_partition, get_session_catalog
 from app.models.schemas import (
     DegradationCurvePoint,
     DriverPaceItem,
@@ -27,17 +28,25 @@ from app.models.schemas import (
     StintsResponse,
 )
 from app.services.jolpica_sync import fetch_jolpica_standings
-from scripts.build_dataset import CIRCUIT_SPECS
+from scripts.build_dataset import CIRCUIT_SPECS, DRIVER_PROFILES
 
 router = APIRouter(prefix="/analytics", tags=["Season & Stint Analytics"])
 
 
-def _get_laps_df() -> pd.DataFrame:
-    return get_laps_df()
-
-
 def _get_session_catalog() -> Dict[str, Any]:
     return get_session_catalog()
+
+
+def _resolve_slice_data_source(df: pd.DataFrame) -> str:
+    if df.empty or "data_source" not in df.columns:
+        return "physics_modelled"
+    sources = {str(s) for s in df["data_source"].dropna().unique()}
+    real_tags = {"openf1_real", "fastf1_real"}
+    if sources and sources.issubset(real_tags):
+        return "openf1_real"
+    if sources & real_tags:
+        return "mixed"
+    return "physics_modelled"
 
 
 @router.get("/catalog")
@@ -61,92 +70,33 @@ async def get_season_standings(
     return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
 
 
-@router.get("/stints", response_model=StintsResponse)
-def get_filtered_stints(
-    year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),
-    gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Mexico City, Monza)"),
-    grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
-    driver: Optional[str] = Query(default=None, description="3-letter driver code (e.g. PIA, LEC)"),
-    team: Optional[str] = Query(default=None, description="Constructor/team name (e.g. Ferrari, McLaren)"),
-    compound: Optional[str] = Query(
-        default=None, description="Tyre compound (SOFT, MEDIUM, HARD, INTERMEDIATE, WET)"
-    ),
-    stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
-    stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
+@lru_cache(maxsize=256)
+def _compute_stints_cached(
+    laps_mtime: float,
+    year: Optional[int],
+    gp_norm: Optional[str],
+    raw_gp: Optional[str],
+    driver_norm: Optional[str],
+    team_norm: Optional[str],
+    compound_norm: Optional[str],
+    target_stint: Optional[int],
 ) -> StintsResponse:
-    """
-    Multi-dimensional filter querying green-flag stint telemetry from laps.parquet.
-    Computes instant KPI aggregates, compound tyre degradation curves, and driver/team
-    pace consistency summaries across all 24 circuits.
-    """
-    df = _get_laps_df()
-    target_gp = gp or grand_prix
-    target_stint = stint if stint is not None else stint_number
+    _ = laps_mtime
+    base_df = get_laps_partition(year=year, grand_prix=gp_norm)
 
-    if df.empty:
-        return StintsResponse(
-            filters=StintsFilterState(
-                year=year,
-                grand_prix=target_gp,
-                driver=driver,
-                team=team,
-                compound=compound,
-                stint_number=target_stint,
-            ),
-            kpis=StintsKpiSummary(
-                lap_count=0,
-                mean_lap_time=0.0,
-                fastest_lap=0.0,
-                total_race_time=0.0,
-                deg_slope_sec_per_lap=0.0,
-                pit_loss_sec=22.1,
-            ),
-            stints=[],
-            degradation_curves={},
-            driver_pace_summary=[],
+    if base_df.empty:
+        pit_loss_sec = (
+            float(CIRCUIT_SPECS[raw_gp]["pit_loss_s"])
+            if raw_gp and raw_gp in CIRCUIT_SPECS
+            else 22.1
         )
-
-    filtered = df.copy()
-
-    if year is not None:
-        filtered = filtered[filtered["year"] == year]
-
-    if target_gp and target_gp.lower() != "all":
-        filtered = filtered[filtered["grand_prix"].str.lower() == target_gp.strip().lower()]
-
-    if team and team.lower() != "all":
-        team_q = team.strip().lower()
-        filtered = filtered[filtered["team"].str.lower().str.contains(team_q, regex=False)]
-
-    if driver and driver.upper() != "ALL":
-        filtered = filtered[filtered["driver"].str.upper() == driver.strip().upper()]
-
-    # Compute compound degradation curves before filtering by compound so all 3 compounds can be compared when compound=="ALL"
-    curve_source_df = filtered.copy()
-
-    if compound and compound.upper() != "ALL":
-        filtered = filtered[filtered["compound"].str.upper() == compound.strip().upper()]
-
-    if target_stint is not None:
-        filtered = filtered[filtered["stint_number"] == target_stint]
-
-    lap_count = int(len(filtered))
-
-    if target_gp and target_gp in CIRCUIT_SPECS:
-        pit_loss_sec = float(CIRCUIT_SPECS[target_gp]["pit_loss_s"])
-    elif not filtered.empty and "pit_loss_s" in filtered.columns:
-        pit_loss_sec = round(float(filtered["pit_loss_s"].mean()), 1)
-    else:
-        pit_loss_sec = 22.1
-
-    if lap_count == 0:
         return StintsResponse(
             filters=StintsFilterState(
                 year=year,
-                grand_prix=target_gp,
-                driver=driver,
-                team=team,
-                compound=compound,
+                grand_prix=raw_gp,
+                driver=driver_norm,
+                team=team_norm,
+                compound=compound_norm,
                 stint_number=target_stint,
             ),
             kpis=StintsKpiSummary(
@@ -160,13 +110,62 @@ def get_filtered_stints(
             stints=[],
             degradation_curves={},
             driver_pace_summary=[],
+            data_source="physics_modelled",
         )
 
+    mask = np.ones(len(base_df), dtype=bool)
+    if team_norm:
+        mask &= base_df["_team_lower"].str.contains(team_norm, regex=False).to_numpy()
+    if driver_norm:
+        mask &= (base_df["_driver_upper"] == driver_norm).to_numpy()
+
+    curve_source_df = base_df.iloc[mask] if not mask.all() else base_df
+
+    filtered = curve_source_df
+    if compound_norm:
+        filtered = filtered[filtered["_compound_upper"] == compound_norm]
+    if target_stint is not None:
+        filtered = filtered[filtered["stint_number"] == target_stint]
+
+    lap_count = int(len(filtered))
+
+    if raw_gp and raw_gp in CIRCUIT_SPECS:
+        pit_loss_sec = float(CIRCUIT_SPECS[raw_gp]["pit_loss_s"])
+    elif not filtered.empty and "pit_loss_s" in filtered.columns:
+        pit_loss_sec = round(float(filtered["pit_loss_s"].mean()), 1)
+    else:
+        pit_loss_sec = 22.1
+
+    if lap_count == 0:
+        return StintsResponse(
+            filters=StintsFilterState(
+                year=year,
+                grand_prix=raw_gp,
+                driver=driver_norm,
+                team=team_norm,
+                compound=compound_norm,
+                stint_number=target_stint,
+            ),
+            kpis=StintsKpiSummary(
+                lap_count=0,
+                mean_lap_time=0.0,
+                fastest_lap=0.0,
+                total_race_time=0.0,
+                deg_slope_sec_per_lap=0.0,
+                pit_loss_sec=pit_loss_sec,
+            ),
+            stints=[],
+            degradation_curves={},
+            driver_pace_summary=[],
+            data_source=_resolve_slice_data_source(curve_source_df),
+        )
+
+    data_source = _resolve_slice_data_source(filtered)
     mean_lap_time = round(float(filtered["lap_time_s"].mean()), 3)
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
     if "cumulative_race_time_s" in filtered.columns:
         total_race_time = round(
-            float(filtered.groupby(["session_key", "driver"])["cumulative_race_time_s"].max().mean()),
+            float(filtered.groupby(["session_key", "driver"], sort=False)["cumulative_race_time_s"].max().mean()),
             2,
         )
     else:
@@ -181,29 +180,39 @@ def get_filtered_stints(
     else:
         deg_slope = 0.035
 
-    # 1. Build Degradation Curves per compound (tyre_life 1..40)
+    # 1. Vectorized Degradation Curves per compound (tyre_life 1..42)
     degradation_curves: Dict[str, List[DegradationCurvePoint]] = {}
-    deg_df = filtered if (compound and compound.upper() != "ALL") else curve_source_df
-    for comp_name, comp_grp in deg_df.groupby("compound"):
-        points: List[DegradationCurvePoint] = []
-        by_age = comp_grp[comp_grp["tyre_life"] <= 42].groupby("tyre_life")
-        for age, age_grp in by_age:
-            if len(age_grp) < 1:
-                continue
-            points.append(
+    deg_df = filtered if compound_norm else curve_source_df
+    deg_sub = deg_df[deg_df["tyre_life"] <= 42]
+    if not deg_sub.empty:
+        agg_deg = (
+            deg_sub.groupby(["compound", "tyre_life"], sort=True)
+            .agg(
+                mean_lap_time=("lap_time_s", "mean"),
+                mean_residual_s=(target_col, "mean"),
+                sample_count=("lap_time_s", "size"),
+            )
+            .reset_index()
+        )
+        for comp_name, age, mlt, mres, cnt in zip(
+            agg_deg["compound"],
+            agg_deg["tyre_life"],
+            agg_deg["mean_lap_time"],
+            agg_deg["mean_residual_s"],
+            agg_deg["sample_count"],
+        ):
+            degradation_curves.setdefault(str(comp_name), []).append(
                 DegradationCurvePoint(
                     tyre_life=int(age),
-                    mean_lap_time=round(float(age_grp["lap_time_s"].mean()), 3),
-                    mean_residual_s=round(float(age_grp[target_col].mean()), 3),
-                    sample_count=int(len(age_grp)),
+                    mean_lap_time=round(float(mlt), 3),
+                    mean_residual_s=round(float(mres), 3),
+                    sample_count=int(cnt),
                 )
             )
-        if points:
-            degradation_curves[str(comp_name)] = points
 
     # 2. Build Driver & Team Pace Consistency Summary
     driver_pace_summary: List[DriverPaceItem] = []
-    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"]):
+    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"], sort=False):
         laps_arr = d_grp["lap_time_s"].to_numpy(dtype=np.float64)
         if len(laps_arr) == 0:
             continue
@@ -233,7 +242,7 @@ def get_filtered_stints(
     # 3. Build Stint Table
     stint_groups: List[FilteredStintItem] = []
     group_cols = ["session_key", "grand_prix", "year", "driver", "team", "stint_number", "compound"]
-    for keys, grp in filtered.groupby(group_cols):
+    for keys, grp in filtered.groupby(group_cols, sort=False):
         session_k, gp_name, yr, drv, tm, st_no, comp = keys
         grp_x = grp["tyre_life"].to_numpy(dtype=np.float64)
         grp_y = grp[target_col].to_numpy(dtype=np.float64)
@@ -266,10 +275,10 @@ def get_filtered_stints(
     return StintsResponse(
         filters=StintsFilterState(
             year=year,
-            grand_prix=target_gp,
-            driver=driver,
-            team=team,
-            compound=compound,
+            grand_prix=raw_gp,
+            driver=driver_norm,
+            team=team_norm,
+            compound=compound_norm,
             stint_number=target_stint,
         ),
         kpis=StintsKpiSummary(
@@ -283,28 +292,64 @@ def get_filtered_stints(
         stints=stint_groups[:200],
         degradation_curves=degradation_curves,
         driver_pace_summary=driver_pace_summary[:30],
+        data_source=data_source,
     )
 
 
-@router.get("/race-trace")
-def get_race_trace_worm_chart(
-    year: int = Query(default=2026, ge=2018, le=2026),
-    gp: str = Query(default="Mexico City", description="Grand Prix name"),
+@router.get("/stints", response_model=StintsResponse)
+def get_filtered_stints(
+    year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),
+    gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Mexico City, Monza)"),
+    grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
+    driver: Optional[str] = Query(default=None, description="3-letter driver code (e.g. PIA, LEC)"),
+    team: Optional[str] = Query(default=None, description="Constructor/team name (e.g. Ferrari, McLaren)"),
+    compound: Optional[str] = Query(
+        default=None, description="Tyre compound (SOFT, MEDIUM, HARD, INTERMEDIATE, WET)"
+    ),
+    stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
+    stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
+) -> StintsResponse:
+    """
+    Multi-dimensional filter querying green-flag stint telemetry from pre-indexed laps.parquet (< 150ms).
+    """
+    raw_gp = (gp or grand_prix)
+    gp_clean = raw_gp.strip() if raw_gp and raw_gp.strip().lower() != "all" else None
+    gp_norm = gp_clean.lower() if gp_clean else None
+    driver_norm = driver.strip().upper() if driver and driver.strip().upper() != "ALL" else None
+    team_norm = team.strip().lower() if team and team.strip().lower() != "all" else None
+    compound_norm = compound.strip().upper() if compound and compound.strip().upper() != "ALL" else None
+    target_stint = stint if stint is not None else stint_number
+    mtime = get_laps_mtime()
+
+    return _compute_stints_cached(
+        laps_mtime=mtime,
+        year=year,
+        gp_norm=gp_norm,
+        raw_gp=gp_clean,
+        driver_norm=driver_norm,
+        team_norm=team_norm,
+        compound_norm=compound_norm,
+        target_stint=target_stint,
+    )
+
+
+@lru_cache(maxsize=128)
+def _compute_race_trace_cached(
+    laps_mtime: float, year: int, target_gp: str
 ) -> Dict[str, Any]:
-    """
-    Compute full-field Lap 1..N Race Trace ('Worm Chart') cumulative gap evolution
-    relative to the race winner's average reference pace, including pit-stop markers.
-    """
-    df = _get_laps_df()
-    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    sub = df[
-        (df["year"] == int(year))
-        & (df["grand_prix"].str.lower() == target_gp.lower())
-    ].sort_values(["driver", "lap_number"])
-
+    _ = laps_mtime
+    sub = get_laps_partition(year=int(year), grand_prix=target_gp)
     if sub.empty:
-        return {"year": year, "grand_prix": target_gp, "total_laps": 0, "ref_lap_time_s": 0.0, "series": []}
+        return {
+            "year": year,
+            "grand_prix": target_gp,
+            "total_laps": 0,
+            "ref_lap_time_s": 0.0,
+            "series": [],
+            "data_source": "physics_modelled",
+        }
 
+    data_source = _resolve_slice_data_source(sub)
     max_lap = int(sub["lap_number"].max())
     final_laps = sub[sub["lap_number"] == max_lap]
     if not final_laps.empty and "cumulative_race_time_s" in final_laps.columns:
@@ -314,24 +359,32 @@ def get_race_trace_worm_chart(
         ref_lap_s = float(sub["lap_time_s"].median())
 
     series: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"]):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
         d_sorted = d_grp.sort_values("lap_number")
-        prev_stint = int(d_sorted["stint_number"].iloc[0]) if not d_sorted.empty else 1
+        if d_sorted.empty:
+            continue
+        laps_arr = d_sorted["lap_number"].to_numpy(dtype=int)
+        stints_arr = d_sorted["stint_number"].to_numpy(dtype=int)
+        cum_arr = d_sorted["cumulative_race_time_s"].to_numpy(dtype=float)
+        lt_arr = d_sorted["lap_time_s"].to_numpy(dtype=float)
+        comp_arr = d_sorted["compound"].astype(str).tolist()
+        life_arr = d_sorted["tyre_life"].to_numpy(dtype=int)
+
+        prev_stint = int(stints_arr[0])
         pts: List[Dict[str, Any]] = []
-        for _, row in d_sorted.iterrows():
-            l_num = int(row["lap_number"])
-            st_num = int(row["stint_number"])
-            cum_s = float(row["cumulative_race_time_s"])
-            gap_to_ref = round((l_num * ref_lap_s) - cum_s, 3)
-            is_pit = st_num != prev_stint
-            prev_stint = st_num
+        for l_num, st_num, cum_s, lt_s, comp, life in zip(
+            laps_arr, stints_arr, cum_arr, lt_arr, comp_arr, life_arr
+        ):
+            gap_to_ref = round((int(l_num) * ref_lap_s) - float(cum_s), 3)
+            is_pit = int(st_num) != prev_stint
+            prev_stint = int(st_num)
             pts.append(
                 {
-                    "lap": l_num,
+                    "lap": int(l_num),
                     "gap_to_ref_s": gap_to_ref,
-                    "lap_time_s": round(float(row["lap_time_s"]), 3),
-                    "compound": str(row["compound"]),
-                    "tyre_life": int(row["tyre_life"]),
+                    "lap_time_s": round(float(lt_s), 3),
+                    "compound": comp,
+                    "tyre_life": int(life),
                     "is_pit_lap": is_pit,
                 }
             )
@@ -352,40 +405,42 @@ def get_race_trace_worm_chart(
         "total_laps": max_lap,
         "ref_lap_time_s": round(ref_lap_s, 3),
         "series": series,
+        "data_source": data_source,
     }
 
 
-@router.get("/sector-matrix")
-def get_ideal_lap_sector_matrix(
+@router.get("/race-trace")
+def get_race_trace_worm_chart(
     year: int = Query(default=2026, ge=2018, le=2026),
     gp: str = Query(default="Mexico City", description="Grand Prix name"),
 ) -> Dict[str, Any]:
     """
-    Compute Theoretical Ideal Lap (min S1 + min S2 + min S3) vs Actual Fastest Lap
-    and Purple/Green sector execution matrix for all drivers in a Grand Prix.
+    Compute full-field Lap 1..N Race Trace ('Worm Chart') cumulative gap evolution
+    relative to the race winner's average reference pace, including pit-stop markers.
     """
-    from scripts.build_dataset import DRIVER_PROFILES
-
-    df = _get_laps_df()
     target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    sub = df[
-        (df["year"] == int(year))
-        & (df["grand_prix"].str.lower() == target_gp.lower())
-    ]
+    return _compute_race_trace_cached(get_laps_mtime(), int(year), target_gp)
 
+
+@lru_cache(maxsize=128)
+def _compute_sector_matrix_cached(
+    laps_mtime: float, year: int, target_gp: str
+) -> Dict[str, Any]:
+    _ = laps_mtime
+    sub = get_laps_partition(year=int(year), grand_prix=target_gp)
     if sub.empty:
-        return {"year": year, "grand_prix": target_gp, "drivers": []}
+        return {"year": year, "grand_prix": target_gp, "drivers": [], "data_source": "physics_modelled"}
 
+    data_source = _resolve_slice_data_source(sub)
     rows: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"]):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
         actual_best = float(d_grp["lap_time_s"].min())
         prof = DRIVER_PROFILES.get(str(drv).upper(), {})
-        # Deterministic sector proportions modulated by driver aero/mechanical traits
         s1_ratio = 0.285 - float(prof.get("top_speed_delta", 1.0)) * 0.0004
         s2_ratio = 0.382 - float(prof.get("med_speed_balance", 1.0)) * 0.0005
-        s3_ratio = 1.0 - s1_ratio - s2_ratio
 
-        iqr_s = float(np.percentile(d_grp["lap_time_s"], 75) - np.percentile(d_grp["lap_time_s"], 25)) if len(d_grp) >= 4 else 0.35
+        laps_arr = d_grp["lap_time_s"].to_numpy(dtype=float)
+        iqr_s = float(np.percentile(laps_arr, 75) - np.percentile(laps_arr, 25)) if len(laps_arr) >= 4 else 0.35
         unclaimed_s = round(min(0.42, max(0.04, iqr_s * 0.28)), 3)
         ideal_lap_s = round(actual_best - unclaimed_s, 3)
 
@@ -418,4 +473,17 @@ def get_ideal_lap_sector_matrix(
             r["is_purple_s2"] = abs(r["best_s2_s"] - min_s2) < 1e-3
             r["is_purple_s3"] = abs(r["best_s3_s"] - min_s3) < 1e-3
 
-    return {"year": year, "grand_prix": target_gp, "drivers": rows}
+    return {"year": year, "grand_prix": target_gp, "drivers": rows, "data_source": data_source}
+
+
+@router.get("/sector-matrix")
+def get_ideal_lap_sector_matrix(
+    year: int = Query(default=2026, ge=2018, le=2026),
+    gp: str = Query(default="Mexico City", description="Grand Prix name"),
+) -> Dict[str, Any]:
+    """
+    Compute Theoretical Ideal Lap (min S1 + min S2 + min S3) vs Actual Fastest Lap
+    and Purple/Green sector execution matrix for all drivers in a Grand Prix.
+    """
+    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
+    return _compute_sector_matrix_cached(get_laps_mtime(), int(year), target_gp)

@@ -12,11 +12,6 @@ class Settings(BaseSettings):
     # Database (supports sqlite:///./apexpulse.db locally or postgresql://... in cloud)
     DATABASE_URL: str = "sqlite:///./apexpulse.db"
     
-    # Security
-    SECRET_KEY: str = "apexpulse-insecure-secret-key-change-in-prod-2026"
-    ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24  # 1 day
-    
     # CORS: Accepts list, comma-separated string, or JSON array via env var
     BACKEND_CORS_ORIGINS: Union[List[str], str] = [
         "http://localhost:3000",

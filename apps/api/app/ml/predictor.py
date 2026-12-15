@@ -300,7 +300,7 @@ def _rollout_stints(
 
     feat_df = pd.DataFrame(lap_rows)
     models = bundle["models"]
-    resid_std = float(bundle.get("residual_std_s", 0.22))
+    resid_std = min(0.35, float(bundle.get("residual_std_s", 0.22)))
 
     raw_p10 = models["p10"].predict(feat_df[FEATURE_COLS])
     raw_p50 = models["p50"].predict(feat_df[FEATURE_COLS])
@@ -423,8 +423,10 @@ def _rollout_stints(
         p10_lap = min(p10_lap, p50_lap)
         p90_lap = max(p90_lap, p50_lap)
 
-        lo_res = max(0.05, p50_lap - p10_lap)
-        hi_res = max(0.05, p90_lap - p50_lap)
+        raw_lo_res = max(0.05, p50_lap - p10_lap)
+        raw_hi_res = max(0.05, p90_lap - p50_lap)
+        lo_res = raw_lo_res if excess_laps > 0 else min(0.55, raw_lo_res)
+        hi_res = raw_hi_res if excess_laps > 0 else min(0.55, raw_hi_res)
         cum_var_lo += lo_res ** 2
         cum_var_hi += hi_res ** 2
         if excess_laps > 0:

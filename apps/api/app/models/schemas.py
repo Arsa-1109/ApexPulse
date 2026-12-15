@@ -235,6 +235,7 @@ class StintsResponse(BaseModel):
     stints: List[FilteredStintItem]
     degradation_curves: Dict[str, List[DegradationCurvePoint]] = PydanticField(default_factory=dict)
     driver_pace_summary: List[DriverPaceItem] = PydanticField(default_factory=list)
+    data_source: str = "fastf1_real"
 
 
 # ==========================================

@@ -311,6 +311,14 @@ def get_dual_driver_comparison(
             d1_slice = d1_df.iloc[:min_len].copy()
             d2_slice = d2_df.iloc[:min_len].copy()
 
+            d1_src = str(d1_slice["telemetry_source"].iloc[0]) if "telemetry_source" in d1_slice.columns else source_tag
+            d2_src = str(d2_slice["telemetry_source"].iloc[0]) if "telemetry_source" in d2_slice.columns else source_tag
+            if d1_src in ("openf1_real", "fastf1_real") and d2_src in ("openf1_real", "fastf1_real"):
+                telemetry_source = "openf1_real"
+            else:
+                telemetry_source = "fia_geojson_physics_modelled"
+            is_projected = (canonical_gp in ("Madrid", "Sepang")) or (int(year) >= 2026)
+
             d1_slice = _enrich_aero_and_soc_columns(d1_slice)
             d2_slice = _enrich_aero_and_soc_columns(d2_slice)
 
@@ -345,6 +353,18 @@ def get_dual_driver_comparison(
             return {
                 "session": f"{year} {canonical_gp} - {session_type}",
                 "source": source_tag,
+                "telemetry_source": telemetry_source,
+                "estimated_channels": ["AeroMode", "BatterySoC"],
+                "is_projected_circuit": is_projected,
+                "channel_provenance": {
+                    "Speed": telemetry_source,
+                    "Throttle": telemetry_source,
+                    "Brake": telemetry_source,
+                    "nGear": telemetry_source,
+                    "DeltaTime": telemetry_source,
+                    "AeroMode": "physics_estimated",
+                    "BatterySoC": "physics_estimated",
+                },
                 "step_meters": 1.0,
                 "latency_ms": elapsed_ms,
                 "samples_count": min_len,

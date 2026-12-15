@@ -536,14 +536,59 @@ def _driver_strategy_for_session(
         return [("SOFT", 1, pit1), ("HARD", pit1 + 1, total_laps)]
 
 
+FASTF1_LAPS_DIR = API_ROOT / "data" / "fastf1_laps"
+FASTF1_TEL_DIR = API_ROOT / "data" / "fastf1_telemetry"
+
+
+def _load_real_fastf1_laps() -> Dict[Tuple[int, str], pd.DataFrame]:
+    loaded: Dict[Tuple[int, str], pd.DataFrame] = {}
+    if not FASTF1_LAPS_DIR.exists():
+        return loaded
+    for p in sorted(FASTF1_LAPS_DIR.glob("*.parquet")):
+        try:
+            df = pd.read_parquet(p)
+            if df.empty:
+                continue
+            yr = int(df["year"].iloc[0])
+            gp = str(df["grand_prix"].iloc[0])
+            if "data_source" not in df.columns:
+                df["data_source"] = "fastf1_real"
+            loaded[(yr, gp)] = df
+        except Exception:
+            continue
+    return loaded
+
+
+def _load_real_fastf1_telemetry() -> Dict[Tuple[int, str, str], pd.DataFrame]:
+    loaded: Dict[Tuple[int, str, str], pd.DataFrame] = {}
+    if not FASTF1_TEL_DIR.exists():
+        return loaded
+    for p in sorted(FASTF1_TEL_DIR.glob("*.parquet")):
+        try:
+            df = pd.read_parquet(p)
+            if df.empty:
+                continue
+            for (yr, gp, drv), grp in df.groupby(["year", "grand_prix", "driver"]):
+                out = grp.reset_index(drop=True)
+                if "telemetry_source" not in out.columns:
+                    out["telemetry_source"] = "fastf1_real"
+                loaded[(int(yr), str(gp), str(drv).upper())] = out
+        except Exception:
+            continue
+    return loaded
+
+
 def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """
-    Build the clean green-flag racing lap corpus across 2023, 2024, 2025, and 2026 seasons
-    strictly following the synced Jolpica race calendars and driver participation lists.
+    Build the clean green-flag racing lap corpus across 2023, 2024, 2025, and 2026 seasons:
+    - Uses real FastF1 dry-race laps (2023-2025) wherever ingested in data/fastf1_laps/ (data_source="fastf1_real").
+    - Uses physics-modelled rollouts for projected 2026 races & remaining circuits (data_source="physics_modelled").
     Also builds the session_catalog.json dictionary.
     """
     rng = np.random.default_rng(seed)
     rows: List[Dict[str, Any]] = []
+    real_laps_map = _load_real_fastf1_laps()
+    real_frames: List[pd.DataFrame] = []
 
     seasons_catalog: Dict[str, Any] = {}
     all_drivers_meta: Dict[str, Dict[str, Any]] = {}
@@ -631,6 +676,86 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
             base_lap_s = float(spec["base_lap_s"]) + (2024 - year) * 0.22
             pit_loss_s = float(spec["pit_loss_s"])
             track_temp = float(spec["track_temp_c"]) + float(rng.uniform(-1.5, 1.5))
+
+            real_race_df = real_laps_map.get((year, gp_name))
+            if real_race_df is not None and not real_race_df.empty:
+                real_frames.append(real_race_df)
+                total_laps = int(real_race_df["total_laps"].max())
+                race_drivers_meta_real: List[Dict[str, Any]] = []
+                race_teams_set_real: List[str] = []
+                for d_idx, res_entry in enumerate(results):
+                    driver = str(res_entry.get("code", "")).upper()
+                    if not driver or len(driver) != 3:
+                        continue
+                    d_prof = DRIVER_PROFILES.get(driver, {})
+                    team_name = str(res_entry.get("team") or d_prof.get("team", "Unknown"))
+                    driver_full_name = str(res_entry.get("name") or d_prof.get("name", driver))
+                    finish_pos = int(res_entry.get("position", d_idx + 1))
+                    grid_pos = int(res_entry.get("grid", finish_pos) or finish_pos)
+
+                    d_real = real_race_df[real_race_df["driver"] == driver]
+                    if not d_real.empty:
+                        actual_stints_meta = []
+                        for st_no, st_grp in d_real.groupby("stint_number", sort=True):
+                            s_start = int(st_grp["lap_number"].min())
+                            s_end = int(st_grp["lap_number"].max())
+                            comp = str(st_grp["compound"].mode().iloc[0])
+                            actual_stints_meta.append(
+                                {
+                                    "stint_number": int(st_no),
+                                    "compound": comp,
+                                    "start_lap": s_start,
+                                    "end_lap": s_end,
+                                    "laps": s_end - s_start + 1,
+                                }
+                            )
+                    else:
+                        stints_fb = _driver_strategy_for_session(gp_name, driver, total_laps, rng, year=year)
+                        actual_stints_meta = [
+                            {
+                                "stint_number": s_i,
+                                "compound": comp,
+                                "start_lap": s_start,
+                                "end_lap": s_end,
+                                "laps": s_end - s_start + 1,
+                            }
+                            for s_i, (comp, s_start, s_end) in enumerate(stints_fb, start=1)
+                        ]
+
+                    race_drivers_meta_real.append(
+                        {
+                            "code": driver,
+                            "name": driver_full_name,
+                            "team": team_name,
+                            "grid": grid_pos,
+                            "position": finish_pos,
+                            "status": str(res_entry.get("status", "Finished")),
+                            "points": float(res_entry.get("points", 0.0)),
+                            "actual_stints": actual_stints_meta,
+                        }
+                    )
+                    season_drivers_seen[driver] = {"code": driver, "name": driver_full_name, "team": team_name}
+                    all_drivers_meta[driver] = {"code": driver, "name": driver_full_name, "team": team_name}
+                    if team_name not in race_teams_set_real:
+                        race_teams_set_real.append(team_name)
+                    if team_name not in season_teams_seen:
+                        season_teams_seen.append(team_name)
+
+                season_races_meta.append(
+                    {
+                        "round": int(race.get("round", 0)),
+                        "grand_prix": gp_name,
+                        "race_name": str(race.get("race_name", f"{gp_name} Grand Prix")),
+                        "circuit_id": spec["circuit_id"],
+                        "date": r_date,
+                        "completed": True,
+                        "total_laps": total_laps,
+                        "pit_loss_s": pit_loss_s,
+                        "drivers": race_drivers_meta_real,
+                        "teams": race_teams_set_real,
+                    }
+                )
+                continue
 
             session_driver_laps: Dict[str, List[Dict[str, Any]]] = {}
             race_drivers_meta: List[Dict[str, Any]] = []
@@ -829,6 +954,7 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
                                 "lap_time_s": rec["lap_time_s"],
                                 "pace_residual_s": rec["pace_residual_s"],
                                 "cumulative_race_time_s": rec["cumulative_race_time_s"],
+                                "data_source": "physics_modelled",
                             }
                         )
 
@@ -859,13 +985,21 @@ def generate_laps_dataset(seed: int = 2026) -> Tuple[pd.DataFrame, Dict[str, Any
         "seasons": seasons_catalog,
         "all_drivers": list(all_drivers_meta.values()),
     }
-    return pd.DataFrame(rows), catalog_payload
+    frames_to_concat: List[pd.DataFrame] = []
+    if real_frames:
+        frames_to_concat.extend(real_frames)
+    if rows:
+        frames_to_concat.append(pd.DataFrame(rows))
+    combined_df = pd.concat(frames_to_concat, ignore_index=True) if frames_to_concat else pd.DataFrame()
+    return combined_df, catalog_payload
 
 
 def generate_spatial_telemetry_cache() -> pd.DataFrame:
     """
     Pre-compute 1.0m distance-resampled telemetry traces for Hero Circuits
-    across 2024 and 2026 using authentic surveyed FIA GeoJSON coordinates.
+    across 2024 and 2026:
+    - Uses real FastF1 1.0m telemetry wherever ingested in data/fastf1_telemetry/ (telemetry_source="fastf1_real").
+    - Uses FIA GeoJSON curvature physics traces for remaining slots (telemetry_source="fia_geojson_physics_modelled").
     """
     hero_circuits = [
         "Interlagos",
@@ -879,12 +1013,19 @@ def generate_spatial_telemetry_cache() -> pd.DataFrame:
         "Suzuka",
     ]
     core_drivers = ["ANT", "VER", "NOR", "LEC", "PIA", "HAM", "RUS", "SAI"]
+    real_tel_map = _load_real_fastf1_telemetry()
     records: List[pd.DataFrame] = []
 
     for yr in (2024, 2026):
         for gp in hero_circuits:
             for drv in core_drivers:
-                records.append(synthesize_driver_lap_telemetry(yr, gp, drv))
+                real_df = real_tel_map.get((yr, gp, drv))
+                if real_df is not None and not real_df.empty:
+                    records.append(real_df)
+                else:
+                    synth = synthesize_driver_lap_telemetry(yr, gp, drv)
+                    synth["telemetry_source"] = "fia_geojson_physics_modelled"
+                    records.append(synth)
 
     return pd.concat(records, ignore_index=True)
 

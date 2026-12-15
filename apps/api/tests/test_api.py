@@ -697,3 +697,42 @@ def test_ai_diagnose_returns_contextual_actions():
     assert len(body["actions"]) >= 2
     assert all("label" in a and "href" in a for a in body["actions"])
     assert any("/telemetry?" in a["href"] for a in body["actions"])
+
+
+def test_analytics_stints_latency_and_provenance():
+    """Phase 2.1/2.2: Verify warm /analytics/stints responds in < 150ms and tags real OpenF1 vs 2026 modelled."""
+    import time
+
+    # Warm the cache
+    r_warm = client.get("/api/v1/analytics/stints?year=2024&gp=Monza")
+    assert r_warm.status_code == 200
+    assert r_warm.json()["data_source"] == "openf1_real"
+
+    t0 = time.perf_counter()
+    r_timed = client.get("/api/v1/analytics/stints?year=2024&gp=Monza")
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert r_timed.status_code == 200
+    assert elapsed_ms < 150.0, f"Expected < 150ms, got {elapsed_ms:.2f}ms"
+
+    r_2026 = client.get("/api/v1/analytics/stints?year=2026&gp=Lusail")
+    assert r_2026.status_code == 200
+    assert r_2026.json()["kpis"]["lap_count"] > 0
+    assert r_2026.json()["data_source"] == "physics_modelled"
+
+
+def test_telemetry_provenance_and_dead_auth_removed():
+    """Phase 2.2/5: Verify telemetry provenance fields and removal of dead security.py."""
+    r_real = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=Monza&session_type=R&driver1=LEC&driver2=VER")
+    assert r_real.status_code == 200
+    d_real = r_real.json()
+    assert d_real["telemetry_source"] == "openf1_real"
+    assert d_real["is_projected_circuit"] is False
+    assert set(d_real["estimated_channels"]) == {"AeroMode", "BatterySoC"}
+
+    r_proj = client.get("/api/v1/telemetry/compare?year=2026&grand_prix=Madrid&session_type=R&driver1=NOR&driver2=VER")
+    assert r_proj.status_code == 200
+    d_proj = r_proj.json()
+    assert d_proj["telemetry_source"] == "fia_geojson_physics_modelled"
+    assert d_proj["is_projected_circuit"] is True
+
+    assert not (API_DIR / "app" / "core" / "security.py").exists()

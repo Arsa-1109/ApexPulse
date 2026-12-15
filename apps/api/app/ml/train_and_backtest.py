@@ -41,7 +41,7 @@ MONOTONE_CONSTRAINTS: List[int] = [0, 0, 1, 0, 0, 0, 1, 1]
 HELD_OUT_SESSIONS: Dict[str, str] = {
     "monza": "2024_Monza_R",
     "bahrain": "2024_Bahrain_R",
-    "silverstone": "2024_Silverstone_R",
+    "silverstone": "2023_Silverstone_R",
 }
 
 
@@ -50,15 +50,14 @@ def _fit_quantile_models(
 ) -> Dict[str, LGBMRegressor]:
     """
     Train calibrated P10, P50, P90 LightGBM Regressors:
-    - P50 uses monotonic LightGBM regression with MONOTONE_CONSTRAINTS (+1 on tyre_life,
-      driver_pace_offset, traffic_flag).
+    - P50 uses L1-robust Huber regression with native C++ MONOTONE_CONSTRAINTS
+      (+1 on tyre_life, driver_pace_offset, traffic_flag).
     - P10 and P90 use LightGBM quantile objective (alpha=0.10, 0.90) anchored around P50.
     """
     models: Dict[str, LGBMRegressor] = {}
 
-    # Central P50 model with strict C++ LightGBM monotonic constraints
     p50_model = LGBMRegressor(
-        objective="regression",
+        objective="huber",
         n_estimators=180,
         learning_rate=0.055,
         num_leaves=31,
@@ -91,6 +90,62 @@ def _fit_quantile_models(
         models[label] = q_model
 
     return models
+
+
+def _assign_leak_free_driver_offsets(
+    train_df: pd.DataFrame, test_df: Optional[pd.DataFrame] = None
+) -> Tuple[pd.DataFrame, Optional[pd.DataFrame]]:
+    """
+    Compute driver_pace_offset strictly out-of-session so held-out test races
+    have zero target leakage:
+    - For train_df rows: leave-one-session-out median pace_residual_s by (year, driver),
+      falling back to (driver), then (team), then 0.0.
+    - For test_df rows: lookup strictly from full train_df medians (no test-race target used).
+    """
+    tr = train_df.copy()
+    global_med = float(tr["pace_residual_s"].median()) if not tr.empty else 0.0
+
+    # Global train lookups for test_df and fallback
+    yr_drv_med = tr.groupby(["year", "driver"])["pace_residual_s"].median().to_dict()
+    drv_med = tr.groupby("driver")["pace_residual_s"].median().to_dict()
+    team_med = tr.groupby("team")["pace_residual_s"].median().to_dict()
+
+    # Leave-one-session-out for train_df
+    session_keys = tr["session_key"].unique()
+    if len(session_keys) > 1:
+        loo_offsets = np.zeros(len(tr), dtype=np.float64)
+        for sk in session_keys:
+            in_sk = tr["session_key"] == sk
+            other = tr[~in_sk]
+            o_yr_drv = other.groupby(["year", "driver"])["pace_residual_s"].median().to_dict()
+            o_drv = other.groupby("driver")["pace_residual_s"].median().to_dict()
+            o_team = other.groupby("team")["pace_residual_s"].median().to_dict()
+            sub = tr[in_sk]
+            vals = []
+            for yr, drv, tm in zip(sub["year"], sub["driver"], sub["team"]):
+                v = o_yr_drv.get((int(yr), str(drv)))
+                if v is None:
+                    v = o_drv.get(str(drv))
+                if v is None:
+                    v = o_team.get(str(tm), global_med)
+                vals.append(float(v) - global_med)
+            loo_offsets[in_sk.to_numpy()] = vals
+        tr["driver_pace_offset"] = np.round(loo_offsets, 4)
+
+    te: Optional[pd.DataFrame] = None
+    if test_df is not None:
+        te = test_df.copy()
+        te_vals = []
+        for yr, drv, tm in zip(te["year"], te["driver"], te["team"]):
+            v = yr_drv_med.get((int(yr), str(drv)))
+            if v is None:
+                v = drv_med.get(str(drv))
+            if v is None:
+                v = team_med.get(str(tm), global_med)
+            te_vals.append(float(v) - global_med)
+        te["driver_pace_offset"] = np.round(te_vals, 4)
+
+    return tr, te
 
 
 def _predict_naive_stint_median(test_df: pd.DataFrame) -> np.ndarray:
@@ -159,7 +214,14 @@ def run_training_and_backtest() -> Dict[str, Any]:
     if not laps_path.exists():
         build_all(data_dir)
 
-    df = pd.read_parquet(laps_path).reset_index(drop=True)
+    raw_df = pd.read_parquet(laps_path).reset_index(drop=True)
+    if "data_source" in raw_df.columns:
+        real_df = raw_df[raw_df["data_source"].isin(["openf1_real", "fastf1_real"])].reset_index(drop=True)
+        df = real_df if not real_df.empty else raw_df
+        data_source_tag = "openf1_real_2023_2025" if not real_df.empty else "physics_modelled"
+    else:
+        df = raw_df
+        data_source_tag = "physics_modelled"
 
     race_reports: Dict[str, Any] = {}
     all_lgbm_mae: List[float] = []
@@ -169,8 +231,13 @@ def run_training_and_backtest() -> Dict[str, Any]:
 
     # Evaluate each held-out race with strict Group Holdout (100% of test race excluded from train)
     for race_slug, session_key in HELD_OUT_SESSIONS.items():
-        train_df = df[df["session_key"] != session_key].reset_index(drop=True)
-        test_df = df[df["session_key"] == session_key].reset_index(drop=True)
+        raw_train = df[df["session_key"] != session_key].reset_index(drop=True)
+        raw_test = df[df["session_key"] == session_key].reset_index(drop=True)
+        if raw_test.empty or raw_train.empty:
+            continue
+
+        train_df, test_df = _assign_leak_free_driver_offsets(raw_train, raw_test)
+        assert test_df is not None
 
         y_train = train_df["pace_residual_s"].to_numpy(dtype=np.float64)
         y_test = test_df["pace_residual_s"].to_numpy(dtype=np.float64)
@@ -180,7 +247,7 @@ def run_training_and_backtest() -> Dict[str, Any]:
         pred_p50 = models["p50"].predict(test_df[FEATURE_COLS])
         pred_p90 = models["p90"].predict(test_df[FEATURE_COLS])
 
-        # Enforce non-crossing quantiles and calibrate 80% prediction interval width
+        # Enforce non-crossing quantiles and calibrate 80% prediction interval width from train residuals
         resid_std = float(np.std(y_train - models["p50"].predict(train_df[FEATURE_COLS])))
         half_band = np.maximum(0.5 * (pred_p90 - pred_p10), 1.2816 * resid_std)
         pred_p10 = np.minimum(pred_p10, pred_p50 - 0.85 * half_band)
@@ -229,10 +296,11 @@ def run_training_and_backtest() -> Dict[str, Any]:
         all_naive_mae.append(naive_mae)
         all_coverages.append(coverage_pct)
 
-    # Train production inference bundle on full corpus with historical support horizon metadata
-    y_all = df["pace_residual_s"].to_numpy(dtype=np.float64)
-    prod_models = _fit_quantile_models(df, y_all)
-    prod_resid_std = float(np.std(y_all - prod_models["p50"].predict(df[FEATURE_COLS])))
+    # Train production inference bundle on full real corpus with leak-free out-of-session offsets
+    prod_df, _ = _assign_leak_free_driver_offsets(df, None)
+    y_all = prod_df["pace_residual_s"].to_numpy(dtype=np.float64)
+    prod_models = _fit_quantile_models(prod_df, y_all)
+    prod_resid_std = float(np.std(y_all - prod_models["p50"].predict(prod_df[FEATURE_COLS])))
 
     # Compute 90th percentile & max historical tyre_life per (grand_prix, compound) for OOD guardrail
     support_horizon: Dict[str, Dict[str, int]] = {}
@@ -276,6 +344,11 @@ def run_training_and_backtest() -> Dict[str, Any]:
     metrics_payload: Dict[str, Any] = {
         "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
         "model_version": "lgbm_pace_v1",
+        "data_source": data_source_tag,
+        "real_races_count": int(df["session_key"].nunique()),
+        "p50_objective": "huber (L1-robust, native C++ monotone_constraints)",
+        "quantile_bounds_objective": "quantile (alpha=0.10, 0.90) + monotonic non-crossing envelope",
+        "monotone_constraints_models": ["p50 (native C++)", "p10/p90 (non-crossing anchored)"],
         "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
         "total_corpus_laps": int(len(df)),
         "gamma_fuel_sec_per_lap": GAMMA_FUEL_SEC_PER_LAP,
