@@ -47,6 +47,7 @@ class CounterfactualSimulateRequest(BaseModel):
         default="DRY",
         description="Track surface condition: DRY, DAMP, or WET",
     )
+    monte_carlo_runs: int = Field(default=0, ge=0, le=200, description="Optional vectorized Monte Carlo simulation runs")
 
 
 class StrategyOptimizeRequest(BaseModel):
@@ -59,6 +60,7 @@ class StrategyOptimizeRequest(BaseModel):
         default="DRY",
         description="Track surface condition: DRY, DAMP, or WET",
     )
+    monte_carlo_runs: int = Field(default=0, ge=0, le=200, description="Optional vectorized Monte Carlo simulation runs")
     max_stops: int = Field(default=3, ge=1, le=3)
 
 
@@ -89,6 +91,7 @@ def simulate_strategy_endpoint(
             counterfactual_stints=cf_dicts,
             caution_windows=[cw.model_dump() for cw in payload.caution_windows],
             track_condition=payload.track_condition,
+            monte_carlo_runs=payload.monte_carlo_runs,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

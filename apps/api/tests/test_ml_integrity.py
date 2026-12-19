@@ -47,3 +47,35 @@ def test_native_booster_feature_count_and_monotonicity():
     assert p50[0] <= p50[1] <= p50[2]
     assert np.all(np.minimum(p10, p50) <= p50)
     assert np.all(np.maximum(p90, p50) >= p50)
+
+
+def test_fia_two_compound_rule_and_monte_carlo():
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    c = TestClient(app)
+    # Single dry compound must be flagged regulation_compliant=False
+    r_bad = c.post(
+        "/api/v1/strategy/simulate",
+        json={
+            "year": 2024,
+            "grand_prix": "Monza",
+            "driver": "LEC",
+            "track_condition": "DRY",
+            "counterfactual_stints": [
+                {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 26},
+                {"stint_number": 2, "compound": "MEDIUM", "start_lap": 27, "end_lap": 53},
+            ],
+            "monte_carlo_runs": 100,
+        },
+    )
+    assert r_bad.status_code == 200
+    d_bad = r_bad.json()
+    assert d_bad["regulation_compliant"] is False
+    assert len(d_bad["regulation_warnings"]) >= 1
+    assert d_bad["driver_baseline_source"] == "race_empirical"
+    mc = d_bad["monte_carlo"]
+    assert mc is not None and mc["runs"] == 100
+    assert 0.0 <= mc["win_probability"] <= mc["podium_probability"] <= mc["points_probability"] <= 1.0
+    assert 1.0 <= mc["expected_finish_position"] <= 20.0
+

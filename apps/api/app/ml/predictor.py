@@ -691,6 +691,76 @@ def _rollout_stints(
     }
 
 
+def _validate_fia_compounds(
+    stints: List[Dict[str, Any]],
+    track_condition: str,
+) -> Tuple[bool, List[str]]:
+    """Enforce FIA Sporting Regulations mandatory 2 distinct dry compounds in dry races."""
+    if track_condition.upper() in ("DAMP", "WET"):
+        return True, []
+    comps = {str(s.get("compound", "")).upper().strip() for s in stints if s.get("compound")}
+    if comps & {"INTERMEDIATE", "WET"}:
+        return True, []
+    dry_comps = comps & {"SOFT", "MEDIUM", "HARD"}
+    if len(dry_comps) < 2:
+        return (
+            False,
+            ["FIA Sporting Regs require at least 2 distinct dry tyre compounds in a dry race."],
+        )
+    return True, []
+
+
+def _run_monte_carlo_variance(
+    p50_total_s: float,
+    p10_total_s: float,
+    p90_total_s: float,
+    rival_final_times: np.ndarray,
+    num_stops: int,
+    runs: int,
+) -> Dict[str, Any]:
+    """Pure NumPy vectorized Monte Carlo finishing-position & probability estimate."""
+    rng = np.random.default_rng(42)
+    sigma_pace = max(0.35, abs(p90_total_s - p10_total_s) / 2.5631)
+    pace_noise = rng.normal(0.0, sigma_pace, size=runs)
+    pit_noise = rng.normal(0.0, 0.55 * max(1, num_stops), size=runs) if num_stops > 0 else 0.0
+    sim_totals = p50_total_s + pace_noise + pit_noise
+
+    if rival_final_times.size == 0:
+        positions = np.clip(np.round(1.0 + (sim_totals - p50_total_s) / 4.0), 1, 20)
+    else:
+        rival_noise = rng.normal(0.0, 1.8, size=(runs, rival_final_times.size))
+        rivals_sim = rival_final_times[None, :] + rival_noise
+        positions = 1 + np.sum(rivals_sim < sim_totals[:, None], axis=1)
+
+    return {
+        "runs": int(runs),
+        "win_probability": round(float(np.mean(positions == 1)), 4),
+        "podium_probability": round(float(np.mean(positions <= 3)), 4),
+        "points_probability": round(float(np.mean(positions <= 10)), 4),
+        "expected_finish_position": round(float(np.mean(positions)), 2),
+    }
+
+
+def _resolve_driver_baseline_source(
+    laps_df: pd.DataFrame,
+    year: int,
+    grand_prix: str,
+    driver: str,
+) -> str:
+    if laps_df.empty:
+        return "circuit_median"
+    gp_l = grand_prix.strip().lower()
+    drv_u = driver.strip().upper()
+    if "_gp_lower" in laps_df.columns and "_driver_upper" in laps_df.columns:
+        m_race = (laps_df["year"] == int(year)) & (laps_df["_gp_lower"] == gp_l) & (laps_df["_driver_upper"] == drv_u)
+        if bool(m_race.any()):
+            return "race_empirical"
+        m_yr = (laps_df["year"] == int(year)) & (laps_df["_driver_upper"] == drv_u)
+        if bool(m_yr.any()):
+            return "season_median"
+    return "circuit_median"
+
+
 def simulate_counterfactual(
     year: int,
     grand_prix: str,
@@ -699,6 +769,7 @@ def simulate_counterfactual(
     counterfactual_stints: List[Dict[str, Any]],
     caution_windows: Optional[List[Dict[str, Any]]] = None,
     track_condition: str = "DRY",
+    monte_carlo_runs: int = 0,
     _precomputed_actual_rollout: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
@@ -806,10 +877,34 @@ def simulate_counterfactual(
         race_slug, metrics.get("aggregate_held_out_metrics", {})
     )
 
+    reg_compliant, reg_warnings = _validate_fia_compounds(cf_norm, track_cond)
+    baseline_source = _resolve_driver_baseline_source(laps_df, year, gp_clean, driver)
+    monte_carlo_result: Optional[Dict[str, Any]] = None
+    if monte_carlo_runs and int(monte_carlo_runs) > 0:
+        rival_idx = get_race_rival_index(year, gp_clean)
+        final_lap = max(rival_idx.keys()) if rival_idx else total_laps
+        drv_u = driver.upper()
+        rival_times = np.array(
+            [rv["cumulative_race_time_s"] for rv in rival_idx.get(final_lap, []) if rv["driver"] != drv_u],
+            dtype=np.float64,
+        )
+        monte_carlo_result = _run_monte_carlo_variance(
+            p50_total_s=cf_total,
+            p10_total_s=float(cf_rollout["total_p10_s"]),
+            p90_total_s=float(cf_rollout["total_p90_s"]),
+            rival_final_times=rival_times,
+            num_stops=max(0, len(cf_norm) - 1),
+            runs=min(200, int(monte_carlo_runs)),
+        )
+
     return {
         "year": year,
         "grand_prix": gp_clean,
         "driver": driver.upper(),
+        "driver_baseline_source": baseline_source,
+        "regulation_compliant": reg_compliant,
+        "regulation_warnings": reg_warnings,
+        "monte_carlo": monte_carlo_result,
         "total_laps": total_laps,
         "actual_total_time_s": actual_total,
         "counterfactual_total_time_s": cf_total,
