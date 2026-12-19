@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Query, HTTPException, Request, Response
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Literal, Optional
 from app.core.data_store import get_latest_catalog_year
 from app.core.http_cache import CachePolicy, json_cached_response, serialize_json_compact
 from app.services.telemetry import get_dual_driver_comparison, get_driver_session_laps
@@ -17,6 +17,11 @@ def compare_driver_telemetry(
     driver2: str = Query(default="LEC", min_length=3, max_length=3, description="3-letter driver identifier"),
     driver1_lap: Optional[int] = Query(default=None, ge=1, le=90, description="Specific lap number for driver 1"),
     driver2_lap: Optional[int] = Query(default=None, ge=1, le=90, description="Specific lap number for driver 2"),
+    step_meters: float = Query(default=1.0, ge=1.0, le=25.0, description="Spatial sampling stride in meters"),
+    format: Literal["legacy", "columnar"] = Query(
+        default="legacy",
+        description="Payload format: 'legacy' includes row arrays + channels; 'columnar' omits duplicate row arrays",
+    ),
 ) -> Response:
     """
     Ingest qualifying or race telemetry via FastF1 / spatial 1.0m engine, compute distance-interpolated
@@ -28,8 +33,10 @@ def compare_driver_telemetry(
         session_type=session_type,
         driver1=driver1.upper(),
         driver2=driver2.upper(),
+        step_meters=step_meters,
         driver1_lap=driver1_lap,
         driver2_lap=driver2_lap,
+        response_format=format,
     )
     if "error" in result:
         raise HTTPException(status_code=500, detail=result["error"])

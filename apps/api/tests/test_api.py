@@ -813,3 +813,51 @@ def test_http_cache_gzip_etag_and_catalog_summary():
     assert r_act.status_code == 200
     assert "max-age=300" in r_act.headers.get("cache-control", "")
 
+
+def test_telemetry_parquet_row_groups_columnar_and_step_meters():
+    """Commit 1.2: Verify repacked row groups, columnar bridge, step_meters stride, and LRU warm cache."""
+    import gzip as _gzip
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(API_DIR / "data" / "telemetry_cache.parquet")
+    assert pf.num_row_groups >= 70
+    assert pf.metadata.num_rows == 754160
+
+    # Default legacy format keeps row arrays + channels for backward compatibility
+    r_leg = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM")
+    assert r_leg.status_code == 200
+    d_leg = r_leg.json()
+    assert "telemetry" in d_leg["driver1"]
+    assert "channels" in d_leg
+
+    # Columnar format omits duplicate row arrays and compresses <= 130 KB gzip
+    r_col_cold = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar"
+    )
+    assert r_col_cold.status_code == 200
+    d_col = r_col_cold.json()
+    assert "telemetry" not in d_col["driver1"]
+    assert "telemetry" not in d_col["driver2"]
+    assert len(d_col["channels"]["distance_m"]) == d_col["samples_count"]
+    gz_size = len(_gzip.compress(r_col_cold.content, compresslevel=6))
+    assert gz_size <= 130 * 1024, f"Expected columnar gzip <= 130 KB, got {gz_size} bytes"
+
+    # Warm request should hit LRU cache fast
+    r_col_warm = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar"
+    )
+    assert r_col_warm.status_code == 200
+    assert r_col_warm.json()["latency_ms"] < 25.0
+
+    # step_meters=5 downsamples ~5x while preserving start and finish distances
+    r_step = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar&step_meters=5"
+    )
+    assert r_step.status_code == 200
+    d_step = r_step.json()
+    assert d_step["step_meters"] == 5.0
+    assert d_step["samples_count"] < d_col["samples_count"] / 4
+    assert d_step["channels"]["distance_m"][0] == d_col["channels"]["distance_m"][0]
+    assert d_step["channels"]["distance_m"][-1] == d_col["channels"]["distance_m"][-1]
+
+
