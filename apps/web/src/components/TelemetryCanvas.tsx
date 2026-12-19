@@ -109,6 +109,8 @@ export function TelemetryCanvas() {
   const ghost2Ref = useRef<SVGGElement | null>(null);
   const scrubberRef = useRef<HTMLInputElement | null>(null);
   const liveHudRef = useRef<HTMLSpanElement | null>(null);
+  const cursorCaptionRef = useRef<HTMLParagraphElement | null>(null);
+  const kpiValueRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const playCursorRef = useRef<number>(850);
   const requestId = useRef(0);
 
@@ -697,8 +699,8 @@ export function TelemetryCanvas() {
       ctx.strokeRect(startX, 8, endX - startX, canvasHeight - 30);
     }
 
-    // Crosshair cursor (only when within zoom bounds)
-    if (clampedHover >= zoomStart && clampedHover <= zoomEnd) {
+    // Crosshair cursor (only when paused and within zoom bounds; moving playhead draws on overlay during playback)
+    if (!isPlaying && clampedHover >= zoomStart && clampedHover <= zoomEnd) {
       const hoverX = padL + ((clampedHover - zoomStart) / viewSpan) * plotW;
       ctx.save();
       ctx.strokeStyle = pal.crosshair;
@@ -714,6 +716,7 @@ export function TelemetryCanvas() {
     d1Samples,
     d2Samples,
     clampedHover,
+    isPlaying,
     resolvedTheme,
     canvasWidth,
     showAeroChannel,
@@ -854,12 +857,41 @@ export function TelemetryCanvas() {
       if (scrubberRef.current) {
         scrubberRef.current.value = String(idx1);
       }
+      const distVal = Math.round(d1Pt?.Distance ?? idx1);
+      const s1 = d1Pt?.Speed ?? 0;
+      const s2 = d2Pt?.Speed ?? 0;
+      const dt = d2Pt?.DeltaTime ?? 0;
       if (liveHudRef.current) {
-        const distVal = Math.round(d1Pt?.Distance ?? idx1);
-        const s1 = Math.round(d1Pt?.Speed ?? 0);
-        const s2 = Math.round(d2Pt?.Speed ?? 0);
-        const dt = d2Pt?.DeltaTime ?? 0;
-        liveHudRef.current.textContent = `${distVal}m · ${driver1} ${s1} / ${driver2} ${s2} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
+        liveHudRef.current.textContent = `${distVal}m · ${driver1} ${Math.round(s1)} / ${driver2} ${Math.round(s2)} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
+      }
+      // Keep all 8 KPI cards and map cursor caption live at 60fps during Ghost Lap playback
+      const kpis = kpiValueRefs.current;
+      if (kpis[0]) kpis[0].textContent = `${d1Pt?.Distance ?? idx1} m`;
+      if (kpis[1]) kpis[1].textContent = `${s1} / ${s2}`;
+      if (kpis[2]) kpis[2].textContent = `${d1Pt?.Throttle ?? 0} / ${d2Pt?.Throttle ?? 0}`;
+      if (kpis[3]) kpis[3].textContent = `${d1Pt?.Brake ?? 0} / ${d2Pt?.Brake ?? 0}`;
+      if (kpis[4]) kpis[4].textContent = `${d1Pt?.nGear ?? "–"} / ${d2Pt?.nGear ?? "–"}`;
+      if (kpis[5]) kpis[5].textContent = `${dt >= 0 ? "+" : ""}${dt.toFixed(3)} s`;
+      if (kpis[6]) {
+        const d1Aero = d1Pt?.AeroMode ?? (d1Pt?.DRS ? "X" : "Z");
+        const d2Aero = d2Pt?.AeroMode ?? (d2Pt?.DRS ? "X" : "Z");
+        kpis[6].textContent = `${d1Aero} [${d1Pt?.DRS ? "DRS" : "OFF"}] / ${d2Aero}`;
+        kpis[6].className = `font-mono text-base font-bold tabular-nums ${
+          d1Pt?.AeroMode === "X" ? "text-gain" : "text-ink"
+        }`;
+      }
+      if (kpis[7]) kpis[7].textContent = `${d1Pt?.BatterySoC ?? 90}% / ${d2Pt?.BatterySoC ?? 90}%`;
+      if (cursorCaptionRef.current && corners.length > 0) {
+        let bestCorner = corners[0];
+        let bestDist = Math.abs(bestCorner.distM - distVal);
+        for (let ci = 1; ci < corners.length; ci++) {
+          const cd = Math.abs(corners[ci].distM - distVal);
+          if (cd < bestDist) {
+            bestDist = cd;
+            bestCorner = corners[ci];
+          }
+        }
+        cursorCaptionRef.current.textContent = `Cursor at ${distVal}m · Nearest apex: ${bestCorner.name} (${bestCorner.distM}m)`;
       }
 
       const ov = playheadCanvasRef.current;
@@ -893,7 +925,7 @@ export function TelemetryCanvas() {
         octx.restore();
       }
     },
-    [d1Samples, d2Samples, pathPoints, driver1, driver2, canvasWidth, canvasHeight, padL, zoomDomain]
+    [d1Samples, d2Samples, pathPoints, corners, driver1, driver2, canvasWidth, canvasHeight, padL, zoomDomain]
   );
 
   useEffect(() => {
@@ -913,7 +945,7 @@ export function TelemetryCanvas() {
     let lastTs = performance.now();
     const zStart = zoomDomain ? zoomDomain[0] : 0;
     const zEnd = zoomDomain ? zoomDomain[1] : d1Samples.length - 1;
-    if (playCursorRef.current < zStart || playCursorRef.current > zEnd) {
+    if (playCursorRef.current < zStart || playCursorRef.current >= zEnd - 2) {
       playCursorRef.current = zStart;
     }
 
@@ -1382,7 +1414,7 @@ export function TelemetryCanvas() {
                 <h2 className="text-sm font-semibold text-ink">
                   {circuit.officialName} · 3-Sector Broadcast Map
                 </h2>
-                <p className="font-mono text-[11px] text-ink-2">
+                <p ref={cursorCaptionRef} className="font-mono text-[11px] text-ink-2">
                   Cursor at {clampedHover}m · Nearest apex: {nearestCorner.name} ({nearestCorner.distM}m)
                 </p>
               </div>
@@ -1625,10 +1657,13 @@ export function TelemetryCanvas() {
                 value: `${activeD1?.BatterySoC ?? 90}% / ${activeD2?.BatterySoC ?? 90}%`,
                 tone: "",
               },
-            ].map((s) => (
+            ].map((s, idx) => (
               <div key={s.label} className="flex flex-col rounded-xl bg-well px-3 py-2">
                 <span className="text-[11px] font-semibold text-muted">{s.label}</span>
                 <span
+                  ref={(el) => {
+                    kpiValueRefs.current[idx] = el;
+                  }}
                   className={`font-mono text-base font-bold tabular-nums ${
                     s.tone === "gain" ? "text-gain" : "text-ink"
                   }`}
