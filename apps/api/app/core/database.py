@@ -2,13 +2,19 @@ from sqlalchemy import event, text
 from sqlmodel import create_engine, SQLModel, Session
 from app.core.config import settings
 
-_is_sqlite = settings.DATABASE_URL.startswith("sqlite")
+_raw_db_url = settings.DATABASE_URL
+if _raw_db_url.startswith("postgres://"):
+    _raw_db_url = "postgresql+psycopg://" + _raw_db_url[len("postgres://"):]
+elif _raw_db_url.startswith("postgresql://"):
+    _raw_db_url = "postgresql+psycopg://" + _raw_db_url[len("postgresql://"):]
+
+_is_sqlite = _raw_db_url.startswith("sqlite")
 connect_args = {"check_same_thread": False, "timeout": 5.0} if _is_sqlite else {}
 engine_kwargs = {"echo": False, "connect_args": connect_args}
 if not _is_sqlite:
     engine_kwargs["pool_pre_ping"] = True
 
-engine = create_engine(settings.DATABASE_URL, **engine_kwargs)
+engine = create_engine(_raw_db_url, **engine_kwargs)
 
 if _is_sqlite:
     @event.listens_for(engine, "connect")

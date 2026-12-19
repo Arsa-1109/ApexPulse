@@ -100,12 +100,23 @@ class RaceStrategyUpdate(SQLModel):
     name: Optional[str] = None
     driver: Optional[str] = None
     grand_prix: Optional[str] = None
-    year: Optional[int] = None
+    year: Optional[int] = PydanticField(default=None, ge=2020, le=2030)
     planned_stops: Optional[int] = None
     stints_config: Optional[str] = None
+    stints: Optional[List[Dict[str, Any]]] = None
+    pit_laps: Optional[List[int]] = None
     predicted_race_time: Optional[float] = None
     projected_delta_s: Optional[float] = None
+    uncertainty_p10_p90: Optional[List[float]] = None
     tyre_deg_notes: Optional[str] = None
+    notes: Optional[str] = None
+
+    @field_validator("pit_laps")
+    @classmethod
+    def validate_pit_laps_ascending(cls, v: Optional[List[int]]) -> Optional[List[int]]:
+        if v is not None and any(b <= a for a, b in zip(v, v[1:])):
+            raise ValueError("pit_laps must be strictly ascending")
+        return v
 
 
 class RaceStrategyRead(RaceStrategyBase):
@@ -116,6 +127,7 @@ class RaceStrategyRead(RaceStrategyBase):
     stints: Optional[List[Dict[str, Any]]] = None
     pit_laps: Optional[List[int]] = None
     notes: Optional[str] = None
+    uncertainty_p10_p90: Optional[List[float]] = None
 
 
 # ==========================================

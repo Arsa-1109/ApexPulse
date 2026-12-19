@@ -5,6 +5,8 @@
  * - Graceful offline fallback state
  */
 
+import { getWorkspaceId } from "@/lib/workspace";
+
 export interface ApiResult<T> {
   ok: boolean;
   status: number;
@@ -632,11 +634,17 @@ async function requestJson<T>(
     const start = performance.now();
 
     try {
+      const workspaceHeader: Record<string, string> = {};
+      if (path.startsWith("/api/v1/strategies") || path.startsWith("/api/v1/bookmarks")) {
+        const wsId = getWorkspaceId();
+        if (wsId) workspaceHeader["X-Apex-Workspace-Id"] = wsId;
+      }
       const res = await fetch(url, {
         ...options,
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
+          ...workspaceHeader,
           ...options.headers,
         },
         signal: effectiveSignal || AbortSignal.timeout(timeoutMs),
