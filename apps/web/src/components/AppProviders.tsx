@@ -21,6 +21,10 @@ const StrategyCrudDrawer = dynamic(
   () => import("@/components/StrategyCrudDrawer").then((mod) => mod.StrategyCrudDrawer),
   { ssr: false }
 );
+const CommandPalette = dynamic(
+  () => import("@/components/CommandPalette").then((mod) => mod.CommandPalette),
+  { ssr: false }
+);
 
 /* ------------------------------------------------------------------ */
 /* Theme (System / Dark / Light) — persisted under `apexpulse-theme`    */
@@ -125,10 +129,24 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   const [crudOpen, setCrudOpen] = useState(false);
   const [hasOpenedAi, setHasOpenedAi] = useState(false);
   const [hasOpenedCrud, setHasOpenedCrud] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [hasOpenedCmd, setHasOpenedCmd] = useState(false);
   const [aiPrompt, setAiPrompt] = useState<{ text: string; nonce: number } | null>(null);
   const [crudDraft, setCrudDraft] = useState<StrategyDraft | null>(null);
   const pageContextRef = useRef<PageContextPayload | null>(null);
   const [aiPageContext, setAiPageContext] = useState<PageContextPayload | null>(null);
+
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setHasOpenedCmd(true);
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
 
   useEffect(() => {
     setThemeState(readStoredTheme());
@@ -223,6 +241,9 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
             </PageContextStateContext.Provider>
           )}
           {hasOpenedCrud && <StrategyCrudDrawer />}
+          {hasOpenedCmd && (
+            <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+          )}
         </AppUiContext.Provider>
       </PageContextRefContext.Provider>
     </ThemeContext.Provider>
