@@ -680,11 +680,11 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
         {mapMode === "dominance" ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#FF1E00]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#FF1E00]" />
               {driver1Code || "DRIVER 1"} DOMINANCE
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#38BDF8]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#38BDF8]" />
               {driver2Code || "DRIVER 2"} DOMINANCE
             </span>
             <span className="text-muted">(25 micro-sectors evaluated)</span>
@@ -692,30 +692,30 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
         ) : mapMode === "speed" ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#F59E0B]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#F59E0B]" />
               &lt; 150 km/h (Slow Corner)
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#10B981]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#10B981]" />
               150–280 km/h (Medium)
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#EC4899]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#EC4899]" />
               280+ km/h (Straight)
             </span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#E10600]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#E10600]" />
               SECTOR 1
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#00C3FF]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#00C3FF]" />
               SECTOR 2
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#F5C400]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#F5C400]" />
               SECTOR 3
             </span>
             <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
@@ -738,7 +738,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
       {/* Main Broadcast SVG Stage */}
       <div
         className={`relative flex w-full items-center justify-center overflow-hidden rounded-2xl border border-hairline bg-[#0B0B10] ${
-          compact ? "h-64 sm:h-72" : "h-72 sm:h-88"
+          compact ? "h-64 sm:h-72" : "h-72 sm:h-[22rem]"
         }`}
       >
         <svg

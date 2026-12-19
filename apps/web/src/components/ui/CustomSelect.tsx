@@ -180,7 +180,7 @@ export function CustomSelect({
         <span className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
           {selectedOption?.colorDot && (
             <span
-              className="size-2.5 shrink-0 rounded-full shadow-xs"
+              className="size-2.5 shrink-0 rounded-full shadow-sm"
               style={{ backgroundColor: selectedOption.colorDot }}
               aria-hidden="true"
             />

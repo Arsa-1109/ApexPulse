@@ -379,13 +379,13 @@ export const TrafficStrip = React.memo(function TrafficStrip({
           </span>
           <div className="flex items-center gap-3 font-mono text-[10px] text-muted">
             <span className="flex items-center gap-1">
-              <span className="size-2 rounded-xs bg-gain/60" /> Clean
+              <span className="size-2 rounded-sm bg-gain/60" /> Clean
             </span>
             <span className="flex items-center gap-1">
-              <span className="size-2 rounded-xs bg-warn" /> Wake (&lt;1.5s)
+              <span className="size-2 rounded-sm bg-warn" /> Wake (&lt;1.5s)
             </span>
             <span className="flex items-center gap-1">
-              <span className="size-2 rounded-xs bg-ink" /> Pit Lap
+              <span className="size-2 rounded-sm bg-ink" /> Pit Lap
             </span>
           </div>
         </div>

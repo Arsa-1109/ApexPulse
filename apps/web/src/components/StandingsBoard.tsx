@@ -153,7 +153,7 @@ export function StandingsBoard({
                 onClick={() => setTab("drivers")}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
                   tab === "drivers"
-                    ? "bg-ink text-canvas shadow-xs"
+                    ? "bg-ink text-canvas shadow-sm"
                     : "text-ink-2 hover:text-ink"
                 }`}
               >
@@ -167,7 +167,7 @@ export function StandingsBoard({
                 onClick={() => setTab("constructors")}
                 className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors ${
                   tab === "constructors"
-                    ? "bg-ink text-canvas shadow-xs"
+                    ? "bg-ink text-canvas shadow-sm"
                     : "text-ink-2 hover:text-ink"
                 }`}
               >
