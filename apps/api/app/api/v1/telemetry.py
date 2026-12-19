@@ -19,8 +19,8 @@ def compare_driver_telemetry(
     driver2_lap: Optional[int] = Query(default=None, ge=1, le=90, description="Specific lap number for driver 2"),
     step_meters: float = Query(default=1.0, ge=1.0, le=25.0, description="Spatial sampling stride in meters"),
     format: Literal["legacy", "columnar"] = Query(
-        default="legacy",
-        description="Payload format: 'legacy' includes row arrays + channels; 'columnar' omits duplicate row arrays",
+        default="columnar",
+        description="Payload format: 'columnar' omits duplicate row arrays (default); 'legacy' is deprecated",
     ),
 ) -> Response:
     """
@@ -42,7 +42,10 @@ def compare_driver_telemetry(
         raise HTTPException(status_code=500, detail=result["error"])
     payload_bytes = serialize_json_compact(result)
     cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
-    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
+    resp = json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
+    if format == "legacy":
+        resp.headers["Deprecation"] = "true"
+    return resp
 
 
 @router.get("/laps")

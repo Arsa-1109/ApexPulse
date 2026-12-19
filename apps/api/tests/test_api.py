@@ -207,9 +207,11 @@ def test_spatial_telemetry_compare_1m():
     assert data["driver1"]["samples"] >= 5000
     assert data["driver2"]["samples"] >= 5000
 
-    sample_row = data["driver2"]["telemetry"][100]
-    for required_col in ("Distance", "Speed", "Throttle", "Brake", "nGear", "DeltaTime"):
-        assert required_col in sample_row
+    assert "telemetry" not in data["driver2"]
+    channels = data["channels"]
+    for required_col in ("distance_m", "driver2_speed", "driver2_throttle", "driver2_brake", "driver2_gear", "delta_time_s"):
+        assert required_col in channels
+        assert len(channels[required_col]) == data["driver2"]["samples"]
 
 
 def test_analytics_standings_sync():
@@ -420,11 +422,12 @@ def test_telemetry_laps_and_2026_active_aero_channels():
     assert res_compare.status_code == 200
     comp_data = res_compare.json()
     assert comp_data["driver1"]["lap_number"] == 12
-    sample_row = comp_data["driver1"]["telemetry"][50]
-    for required_channel in ("DRS", "AeroMode", "BatterySoC", "Speed", "Throttle", "Brake", "nGear"):
-        assert required_channel in sample_row
-    assert sample_row["AeroMode"] in ("X", "Z")
-    assert 0.0 <= sample_row["BatterySoC"] <= 100.0
+    assert "telemetry" not in comp_data["driver1"]
+    channels = comp_data["channels"]
+    for required_channel in ("driver1_drs", "driver1_aero", "driver1_soc", "driver1_speed", "driver1_throttle", "driver1_brake", "driver1_gear"):
+        assert required_channel in channels
+    assert channels["driver1_aero"][50] in ("X", "Z")
+    assert 0.0 <= channels["driver1_soc"][50] <= 100.0
 
 
 def test_strategy_caution_window_and_used_tyres():
@@ -823,16 +826,19 @@ def test_telemetry_parquet_row_groups_columnar_and_step_meters():
     assert pf.num_row_groups >= 70
     assert pf.metadata.num_rows == 754160
 
-    # Default legacy format keeps row arrays + channels for backward compatibility
-    r_leg = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM")
+    # Explicit legacy format keeps row arrays + sets Deprecation header
+    r_leg = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=legacy"
+    )
     assert r_leg.status_code == 200
+    assert r_leg.headers.get("deprecation") == "true"
     d_leg = r_leg.json()
     assert "telemetry" in d_leg["driver1"]
     assert "channels" in d_leg
 
-    # Columnar format omits duplicate row arrays and compresses <= 130 KB gzip
+    # Default format is now columnar (omits duplicate row arrays, <= 130 KB gzip)
     r_col_cold = client.get(
-        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar"
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM"
     )
     assert r_col_cold.status_code == 200
     d_col = r_col_cold.json()
