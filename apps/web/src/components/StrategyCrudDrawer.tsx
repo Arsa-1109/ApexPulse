@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Check, Edit2, MapPin, Plus, RefreshCw, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { AlertTriangle, ArrowUpRight, Check, Edit2, MapPin, Plus, RefreshCw, Trash2 } from "lucide-react";
 import {
   apexApi,
   RaceStrategyRead,
@@ -545,6 +546,14 @@ export function StrategyCrudDrawer() {
                       {s.stints?.map((st) => (
                         <TyreRing key={st.stint_number} compound={st.compound as Compound3} size={18} />
                       ))}
+                      <Link
+                        href={`/simulator?year=${s.year}&gp=${encodeURIComponent(s.grand_prix)}&driver=${encodeURIComponent(s.driver || "NOR")}&strategyId=${encodeURIComponent(s.id)}`}
+                        onClick={closeCrud}
+                        className="inline-flex items-center gap-1 rounded-full border border-hairline-strong bg-surface px-2.5 py-0.5 font-mono text-[10px] font-semibold text-ink hover:border-accent hover:text-accent"
+                      >
+                        Load in Simulator
+                        <ArrowUpRight className="size-3" />
+                      </Link>
                       {typeof s.projected_delta_s === "number" && (
                         <span
                           className={`ml-auto font-mono text-xs font-semibold tabular-nums ${
@@ -744,6 +753,14 @@ export function StrategyCrudDrawer() {
                       </div>
                       {editingBookmarkId !== b.id && (
                         <div className="flex shrink-0 items-center gap-1">
+                          <Link
+                            href={`/telemetry?driver1=${encodeURIComponent(b.driver1)}&driver2=${encodeURIComponent(b.driver2)}&gp=${encodeURIComponent((b.session_id || "").split("-")[1] || LATEST_RACE.grandPrix)}`}
+                            onClick={closeCrud}
+                            aria-label={`Open ${b.corner_or_sector} in Telemetry`}
+                            className="flex size-8 items-center justify-center rounded-full text-ink-2 hover:bg-surface hover:text-accent"
+                          >
+                            <ArrowUpRight className="size-3.5" />
+                          </Link>
                           <button
                             type="button"
                             onClick={() => {

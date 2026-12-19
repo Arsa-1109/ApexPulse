@@ -451,3 +451,84 @@ export const CIRCUIT_DEFAULTS: Record<string, CircuitSpec> = {
     "defaultCfPitLap": 17
   }
 };
+
+/** Resolve a driver's historically accurate team for a given season from session catalog. */
+export function resolveDriverTeam(
+  driverCode: string,
+  year: number,
+  catalog?: {
+    seasons?: Record<
+      string,
+      {
+        races?: Array<{
+          drivers?: Array<{ code: string; team: string }>;
+        }>;
+      }
+    >;
+  } | null
+): string {
+  const code = driverCode.toUpperCase().trim();
+  const season = catalog?.seasons?.[String(year)];
+  if (season?.races?.length) {
+    for (let i = season.races.length - 1; i >= 0; i--) {
+      const match = season.races[i]?.drivers?.find((d) => d.code.toUpperCase() === code);
+      if (match?.team) return match.team;
+    }
+  }
+  return DRIVER_LIST.find((d) => d.code === code)?.team ?? "Unknown";
+}
+
+export interface SimulatorShareState {
+  year: number;
+  gp: string;
+  driver: string;
+  pits: number[];
+  compounds: CompoundType[];
+  ages?: number[];
+  weather?: "DRY" | "DAMP" | "WET";
+  caution?: { type: "SC" | "VSC"; startLap: number; duration: number } | null;
+}
+
+export function buildSimulatorShareUrl(state: SimulatorShareState): string {
+  const q = new URLSearchParams();
+  q.set("year", String(state.year));
+  q.set("gp", state.gp);
+  q.set("driver", state.driver.toUpperCase());
+  if (state.pits.length) q.set("pits", state.pits.join(","));
+  if (state.compounds.length) q.set("compounds", state.compounds.join(","));
+  if (state.ages?.length) q.set("ages", state.ages.join(","));
+  if (state.weather && state.weather !== "DRY") q.set("weather", state.weather);
+  if (state.caution) {
+    q.set("caution", `${state.caution.type}:${state.caution.startLap}:${state.caution.duration}`);
+  }
+  return `/simulator?${q.toString()}`;
+}
+
+export function parseSimulatorShareUrl(search: string | URLSearchParams): Partial<SimulatorShareState> {
+  const p = typeof search === "string" ? new URLSearchParams(search) : search;
+  const out: Partial<SimulatorShareState> = {};
+  const yr = Number(p.get("year"));
+  if (yr >= 2020 && yr <= 2030) out.year = yr;
+  const gp = p.get("gp");
+  if (gp) out.gp = gp;
+  const drv = p.get("driver");
+  if (drv && drv.length === 3) out.driver = drv.toUpperCase();
+  const pits = p.get("pits");
+  if (pits) out.pits = pits.split(",").map(Number).filter((n) => Number.isFinite(n) && n >= 2);
+  const comps = p.get("compounds");
+  if (comps) out.compounds = comps.split(",").map((c) => normalizeCompound(c));
+  const ages = p.get("ages");
+  if (ages) out.ages = ages.split(",").map((n) => Math.max(0, Number(n) || 0));
+  const weather = p.get("weather");
+  if (weather === "DRY" || weather === "DAMP" || weather === "WET") out.weather = weather;
+  const caution = p.get("caution");
+  if (caution) {
+    const [ctype, startStr, durStr] = caution.split(":");
+    const startLap = Number(startStr);
+    const duration = Number(durStr);
+    if ((ctype === "SC" || ctype === "VSC") && startLap >= 2 && duration >= 1) {
+      out.caution = { type: ctype, startLap, duration };
+    }
+  }
+  return out;
+}

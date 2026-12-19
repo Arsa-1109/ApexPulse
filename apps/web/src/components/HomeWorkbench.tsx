@@ -486,14 +486,14 @@ export function HomeWorkbench({
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <Link
-                  href="/telemetry"
+                  href={`/telemetry?year=${latestYear}&gp=${encodeURIComponent(circuit.name)}`}
                   className="flex min-h-[44px] items-center gap-2 rounded-full bg-ink px-4 py-2 font-mono text-xs font-semibold text-canvas transition-transform hover:-translate-y-0.5"
                 >
                   Inspect {circuit.name} Telemetry
                   <ArrowUpRight className="size-3.5" />
                 </Link>
                 <Link
-                  href="/simulator"
+                  href={`/simulator?year=${latestYear}&gp=${encodeURIComponent(circuit.name)}`}
                   className="flex min-h-[44px] items-center gap-2 rounded-full border border-hairline-strong bg-well px-4 py-2 font-mono text-xs font-semibold text-ink transition-colors hover:border-hairline"
                 >
                   Simulate Pit Window
