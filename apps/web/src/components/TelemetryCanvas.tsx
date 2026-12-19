@@ -224,24 +224,34 @@ export function TelemetryCanvas() {
     }
   }, [catalog, seasonRaces, seasonYear, grandPrix, driver1, driver2]);
 
-  // Fetch telemetry comparison from backend
+  // Fetch telemetry comparison from backend (columnar payload + AbortController)
   useEffect(() => {
     setZoomDomain(null);
     const id = ++requestId.current;
+    const ac = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      const res = await apexApi.compareTelemetry({
-        year: seasonYear,
-        grand_prix: grandPrix,
-        session_type: sessionType,
-        driver1,
-        driver2,
-        driver1_lap: driver1Lap === "fastest" ? null : driver1Lap,
-        driver2_lap: driver2Lap === "fastest" ? null : driver2Lap,
-      });
-      if (id !== requestId.current) return;
+      const res = await apexApi.compareTelemetry(
+        {
+          year: seasonYear,
+          grand_prix: grandPrix,
+          session_type: sessionType,
+          driver1,
+          driver2,
+          driver1_lap: driver1Lap === "fastest" ? null : driver1Lap,
+          driver2_lap: driver2Lap === "fastest" ? null : driver2Lap,
+          format: "columnar",
+        },
+        { signal: ac.signal }
+      );
+      if (ac.signal.aborted || id !== requestId.current) return;
       setLoading(false);
-      if (res.ok && res.data && res.data.driver1?.telemetry?.length) {
+      const hasData =
+        res.ok &&
+        res.data &&
+        (Boolean(res.data.channels?.distance_m?.length) ||
+          Boolean(res.data.driver1?.telemetry?.length));
+      if (hasData && res.data) {
         setTelemetryData(res.data);
         setApiError(null);
       } else {
@@ -249,7 +259,10 @@ export function TelemetryCanvas() {
         setTelemetryData(null);
       }
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
   }, [seasonYear, grandPrix, driver1, driver2, sessionType, driver1Lap, driver2Lap, retryTick]);
 
   const [circuitGeom, setCircuitGeom] = useState<CircuitGeometry | null>(null);
@@ -269,8 +282,52 @@ export function TelemetryCanvas() {
   );
   const corners = circuit.corners;
 
-  const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
-  const d2Samples = useMemo(() => telemetryData?.driver2.telemetry ?? [], [telemetryData]);
+  const { d1Samples, d2Samples } = useMemo(() => {
+    if (!telemetryData) return { d1Samples: [], d2Samples: [] };
+    if (telemetryData.driver1?.telemetry?.length && telemetryData.driver2?.telemetry?.length) {
+      return {
+        d1Samples: telemetryData.driver1.telemetry,
+        d2Samples: telemetryData.driver2.telemetry,
+      };
+    }
+    const ch = telemetryData.channels;
+    if (!ch || !ch.distance_m?.length) return { d1Samples: [], d2Samples: [] };
+    const n = ch.distance_m.length;
+    const s1 = new Array(n);
+    const s2 = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const dist = ch.distance_m[i];
+      const tx = ch.track_x?.[i];
+      const ty = ch.track_y?.[i];
+      s1[i] = {
+        Distance: dist,
+        Speed: ch.driver1_speed[i],
+        Throttle: ch.driver1_throttle[i],
+        Brake: ch.driver1_brake[i],
+        nGear: ch.driver1_gear[i],
+        DRS: ch.driver1_drs?.[i],
+        AeroMode: ch.driver1_aero?.[i],
+        BatterySoC: ch.driver1_soc?.[i],
+        DeltaTime: 0,
+        X: tx,
+        Y: ty,
+      };
+      s2[i] = {
+        Distance: dist,
+        Speed: ch.driver2_speed[i],
+        Throttle: ch.driver2_throttle[i],
+        Brake: ch.driver2_brake[i],
+        nGear: ch.driver2_gear[i],
+        DRS: ch.driver2_drs?.[i],
+        AeroMode: ch.driver2_aero?.[i],
+        BatterySoC: ch.driver2_soc?.[i],
+        DeltaTime: ch.delta_time_s[i],
+        X: tx,
+        Y: ty,
+      };
+    }
+    return { d1Samples: s1, d2Samples: s2 };
+  }, [telemetryData]);
   const totalSamples = d1Samples.length;
   const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
   const activeD1 = d1Samples[clampedHover];
@@ -1587,8 +1644,6 @@ export function TelemetryCanvas() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
-              onTouchStart={onTouchScrub}
-              onTouchMove={onTouchScrub}
               onKeyDown={onKeyDown}
               style={{ height: canvasHeight }}
               className="block w-full cursor-crosshair touch-pan-y"

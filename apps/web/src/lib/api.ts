@@ -368,7 +368,9 @@ export interface SectorMatrixResponse {
 export interface TelemetryCompareResponse {
   session: string;
   source?: string;
-    telemetry_source?: string;
+  format?: "legacy" | "columnar";
+  delta_convention?: string;
+  telemetry_source?: string;
   estimated_channels?: string[];
   is_projected_circuit?: boolean;
   channel_provenance?: Record<string, string>;
@@ -381,7 +383,7 @@ export interface TelemetryCompareResponse {
     compound: string;
     samples: number;
     lap_number?: number | null;
-    telemetry: TelemetrySamplePoint[];
+    telemetry?: TelemetrySamplePoint[];
   };
   driver2: {
     code: string;
@@ -389,7 +391,7 @@ export interface TelemetryCompareResponse {
     compound: string;
     samples: number;
     lap_number?: number | null;
-    telemetry: TelemetrySamplePoint[];
+    telemetry?: TelemetrySamplePoint[];
   };
   channels?: {
     distance_m: number[];

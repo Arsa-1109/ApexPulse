@@ -184,7 +184,32 @@ function placeNonOverlapping(
   return best;
 }
 
-export function F1CircuitMap({
+interface ComputedCircuitGeo {
+  center: Point2D;
+  s1Len: number;
+  s2Len: number;
+  s3Len: number;
+  s1Mid: Point2D;
+  s2Mid: Point2D;
+  s3Mid: Point2D;
+  s1Anchor: Point2D;
+  s2Anchor: Point2D;
+  s3Anchor: Point2D;
+  drsSubPaths: string[];
+  drsDetPt: Point2D;
+  drsPillPos: Point2D;
+  speedTrapPt: Point2D;
+  speedTrapPillPos: Point2D;
+  sfTangentAngle: number;
+  sfLabelPos: Point2D;
+  cornerBadges: Point2D[];
+  microPaths: string[];
+}
+
+// Module-level geometry + collision-label cache keyed by circuit geoId + svg length
+const GEO_LAYOUT_CACHE = new Map<string, ComputedCircuitGeo>();
+
+export const F1CircuitMap = React.memo(function F1CircuitMap({
   circuit,
   activeCornerIdx = 0,
   onSelectCorner,
@@ -199,7 +224,10 @@ export function F1CircuitMap({
   driver1Code,
   driver2Code,
 }: F1CircuitMapProps) {
-  const geo = useMemo(() => {
+  const geo: ComputedCircuitGeo = useMemo(() => {
+    const cacheKey = `${circuit.geoId || circuit.name}:${circuit.svgPath.length}`;
+    const hit = circuit.svgPath.length > 0 ? GEO_LAYOUT_CACHE.get(cacheKey) : undefined;
+    if (hit) return hit;
     const rawPts = parseSvgPoints(circuit.svgPath);
     if (rawPts.length < 10) {
       return {
@@ -564,7 +592,7 @@ export function F1CircuitMap({
       samples
     );
 
-    return {
+    const computed = {
       center: { x: cx, y: cy },
       s1Len,
       s2Len,
@@ -585,6 +613,10 @@ export function F1CircuitMap({
       cornerBadges,
       microPaths,
     };
+    if (circuit.svgPath.length > 0) {
+      GEO_LAYOUT_CACHE.set(cacheKey, computed);
+    }
+    return computed;
   }, [circuit]);
 
   return (
@@ -1204,4 +1236,4 @@ export function F1CircuitMap({
       </div>
     </div>
   );
-}
+});
