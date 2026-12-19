@@ -386,7 +386,7 @@ export function HomeWorkbench({
 
             {/* Circuit Selector Pills */}
             <div
-              className="flex flex-wrap gap-1.5 pt-1"
+              className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 pt-1 snap-x sm:flex-wrap sm:overflow-visible"
               role="tablist"
               aria-label="Formula 1 World Championship Circuits"
             >
@@ -399,7 +399,7 @@ export function HomeWorkbench({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => handleSelectCircuit(gpKey)}
-                    className={`min-h-[44px] rounded-full px-3.5 py-2 font-mono text-xs font-semibold transition-all ${
+                    className={`min-h-[44px] shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-2 font-mono text-xs font-semibold transition-all ${
                       isActive
                         ? "bg-accent text-white shadow-sm"
                         : "border border-hairline-strong bg-well text-ink-2 hover:border-hairline hover:text-ink"

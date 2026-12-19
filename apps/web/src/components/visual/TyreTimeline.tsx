@@ -64,6 +64,9 @@ export const TyreTimeline = React.memo(function TyreTimeline({
                 }}
               >
                 <TyreRing compound={s.compound} size={24} />
+                <span className="truncate font-mono text-[10px] font-bold tabular-nums text-ink sm:hidden">
+                  {meta.label[0]}·{laps}L
+                </span>
                 <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
                   <span className="truncate font-mono text-[11px] font-semibold tabular-nums text-ink">
                     {meta.label} · {laps}L
