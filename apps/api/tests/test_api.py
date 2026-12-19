@@ -927,5 +927,36 @@ def test_ml_fast_booster_and_optimizer_latency():
     assert d_opt["inference_latency_ms"] < 250.0, f"Optimizer too slow: {d_opt['inference_latency_ms']} ms"
 
 
+def test_native_lgbm_booster_parity_and_categorical_store():
+    """Commit 1.5: Verify native .txt boosters match joblib (< 1e-7) and categorical store works."""
+    import joblib
+    import numpy as np
+    from app.core.data_store import get_laps_df, get_laps_partition
+    from app.ml.predictor import MODEL_PATH, load_model_bundle
+
+    bundle = load_model_bundle()
+    assert bundle.get("loader") == "native_txt"
+
+    jb_bundle = joblib.load(MODEL_PATH)
+    X_test = np.array(
+        [
+            [0, 1, 5, 1, 0.1, 32.0, 0.0, 0],
+            [3, 2, 18, 2, 0.55, 28.0, -0.3, 1],
+            [7, 0, 12, 1, 0.25, 41.0, 0.4, 0],
+        ],
+        dtype=np.float64,
+    )
+    for q in ("p10", "p50", "p90"):
+        pred_txt = np.asarray(bundle["models"][q].predict(X_test, num_threads=1), dtype=np.float64)
+        pred_jb = np.asarray(jb_bundle["models"][q].booster_.predict(X_test, num_threads=1), dtype=np.float64)
+        assert np.allclose(pred_txt, pred_jb, atol=1e-7), f"Booster mismatch for {q}"
+
+    df = get_laps_df()
+    assert str(df["grand_prix"].dtype) == "category"
+    part = get_laps_partition(year=2026, grand_prix="Yas Marina")
+    assert not part.empty
+
+
+
 
 

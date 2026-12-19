@@ -15,11 +15,12 @@ Implements:
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
 import numpy as np
 import pandas as pd
 
@@ -37,32 +38,79 @@ from app.core.data_store import (
 from app.ml.train_and_backtest import FEATURE_COLS, run_training_and_backtest
 
 API_ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = API_ROOT / "models" / "lgbm_pace_v1.joblib"
-METRICS_PATH = API_ROOT / "models" / "backtest_metrics.json"
+MODEL_DIR = API_ROOT / "models"
+MODEL_PATH = MODEL_DIR / "lgbm_pace_v1.joblib"
+BOOSTER_META_PATH = MODEL_DIR / "lgbm_pace_meta.json"
+METRICS_PATH = MODEL_DIR / "backtest_metrics.json"
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
 
+_MODEL_LOCK = threading.RLock()
+_DEV_HOT_RELOAD = os.getenv("DEV_HOT_RELOAD") == "1"
 _MODEL_BUNDLE: Optional[Dict[str, Any]] = None
 _MODEL_MTIME: Optional[float] = None
 _BACKTEST_METRICS: Optional[Dict[str, Any]] = None
 _METRICS_MTIME: Optional[float] = None
 
 
+def _load_native_booster_bundle() -> Optional[Dict[str, Any]]:
+    if not BOOSTER_META_PATH.exists():
+        return None
+    meta = json.loads(BOOSTER_META_PATH.read_text(encoding="utf-8"))
+    booster_files = meta.get("booster_files") or {}
+    if not all((MODEL_DIR / booster_files.get(k, "")).exists() for k in ("p10", "p50", "p90")):
+        return None
+    import lightgbm as lgb
+
+    models = {
+        q: lgb.Booster(model_file=str(MODEL_DIR / booster_files[q]))
+        for q in ("p10", "p50", "p90")
+    }
+    return {
+        "models": models,
+        "feature_columns": meta.get("feature_cols") or list(FEATURE_COLS),
+        "residual_std_s": float(meta.get("residual_std_s", 0.22)),
+        "support_horizon": meta.get("support_horizon") or {},
+        "calibration": meta.get("calibration") or {},
+        "model_version": meta.get("version") or "lgbm_pace_v1",
+        "loader": "native_txt",
+    }
+
+
+def load_model_bundle() -> Dict[str, Any]:
+    """Thread-safe loader preferring native LightGBM .txt boosters with joblib fallback."""
+    global _MODEL_BUNDLE, _MODEL_MTIME
+    if _MODEL_BUNDLE is not None and not _DEV_HOT_RELOAD:
+        return _MODEL_BUNDLE
+    with _MODEL_LOCK:
+        target_mtime_path = BOOSTER_META_PATH if BOOSTER_META_PATH.exists() else MODEL_PATH
+        if not target_mtime_path.exists():
+            run_training_and_backtest()
+            target_mtime_path = BOOSTER_META_PATH if BOOSTER_META_PATH.exists() else MODEL_PATH
+
+        current_mtime = target_mtime_path.stat().st_mtime
+        if _MODEL_BUNDLE is None or (_DEV_HOT_RELOAD and _MODEL_MTIME != current_mtime):
+            native_bundle = _load_native_booster_bundle()
+            if native_bundle is not None:
+                _MODEL_BUNDLE = native_bundle
+            else:
+                import joblib
+
+                _MODEL_BUNDLE = joblib.load(MODEL_PATH)
+            _MODEL_MTIME = current_mtime
+        return _MODEL_BUNDLE
+
+
 def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
-    global _MODEL_BUNDLE, _MODEL_MTIME, _BACKTEST_METRICS, _METRICS_MTIME
-    if not MODEL_PATH.exists() or not METRICS_PATH.exists() or not LAPS_PATH.exists():
-        run_training_and_backtest()
-
-    model_mtime = MODEL_PATH.stat().st_mtime
-    if _MODEL_BUNDLE is None or _MODEL_MTIME != model_mtime:
-        _MODEL_BUNDLE = joblib.load(MODEL_PATH)
-        _MODEL_MTIME = model_mtime
-
-    metrics_mtime = METRICS_PATH.stat().st_mtime
-    if _BACKTEST_METRICS is None or _METRICS_MTIME != metrics_mtime:
-        _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-        _METRICS_MTIME = metrics_mtime
-
-    return _MODEL_BUNDLE, get_laps_df(), _BACKTEST_METRICS
+    global _BACKTEST_METRICS, _METRICS_MTIME
+    bundle = load_model_bundle()
+    with _MODEL_LOCK:
+        if not METRICS_PATH.exists() or not LAPS_PATH.exists():
+            run_training_and_backtest()
+        metrics_mtime = METRICS_PATH.stat().st_mtime
+        if _BACKTEST_METRICS is None or (_DEV_HOT_RELOAD and _METRICS_MTIME != metrics_mtime):
+            _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+            _METRICS_MTIME = metrics_mtime
+        return bundle, get_laps_df(), _BACKTEST_METRICS
 
 
 def get_backtest_metrics() -> Dict[str, Any]:

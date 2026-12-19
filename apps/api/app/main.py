@@ -1,8 +1,11 @@
+from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
+from app.core.data_store import preload_data_store
 from app.core.database import init_db
+from app.ml.predictor import load_model_bundle
 from app.api.v1.strategies import router as strategies_router
 from app.api.v1.strategy import router as strategy_sim_router
 from app.api.v1.telemetry import router as telemetry_router
@@ -10,10 +13,21 @@ from app.api.v1.bookmarks import router as bookmarks_router
 from app.api.v1.analytics import router as analytics_router
 from app.api.v1.ai import router as ai_router
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Preload DB schema, categorical laps/catalog caches, and native LightGBM boosters at boot."""
+    init_db()
+    preload_data_store()
+    load_model_bundle()
+    yield
+
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.VERSION,
     description="Formula 1 Telemetry Intelligence & Race Strategy Platform",
+    lifespan=lifespan,
 )
 
 # CORS configuration for Next.js frontend (permits localhost, preview, and production domains)
@@ -27,11 +41,6 @@ app.add_middleware(
 )
 # Register GZipMiddleware after CORSMiddleware so CORS headers wrap compressed responses cleanly
 app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
-
-
-@app.on_event("startup")
-def on_startup():
-    init_db()
 
 
 @app.get("/health", tags=["Health"])

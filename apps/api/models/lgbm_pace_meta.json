@@ -1,0 +1,204 @@
+{
+  "version": "lgbm_pace_v1",
+  "feature_cols": [
+    "circuit_idx",
+    "compound_id",
+    "tyre_life",
+    "stint_number",
+    "lap_fraction",
+    "track_temp",
+    "driver_pace_offset",
+    "traffic_flag"
+  ],
+  "residual_std_s": 0.8088079281423908,
+  "support_horizon": {
+    "Austin": {
+      "HARD": 41,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Bahrain": {
+      "HARD": 30,
+      "MEDIUM": 31,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Baku": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Barcelona": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Budapest": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Imola": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 7,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Interlagos": {
+      "SOFT": 24,
+      "MEDIUM": 34,
+      "HARD": 44,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Jeddah": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 19,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Las Vegas": {
+      "HARD": 33,
+      "MEDIUM": 31,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Lusail": {
+      "HARD": 30,
+      "MEDIUM": 34,
+      "SOFT": 19,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Madrid": {
+      "HARD": 44,
+      "MEDIUM": 20,
+      "SOFT": 22,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Melbourne": {
+      "HARD": 44,
+      "MEDIUM": 27,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Mexico City": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Miami": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Monaco": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Montreal": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Monza": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Sepang": {
+      "HARD": 33,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Shanghai": {
+      "HARD": 44,
+      "MEDIUM": 30,
+      "SOFT": 19,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Silverstone": {
+      "HARD": 33,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Singapore": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Spa": {
+      "HARD": 34,
+      "MEDIUM": 24,
+      "SOFT": 13,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Spielberg": {
+      "HARD": 41,
+      "MEDIUM": 33,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Suzuka": {
+      "HARD": 38,
+      "MEDIUM": 33,
+      "SOFT": 20,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Yas Marina": {
+      "HARD": 44,
+      "MEDIUM": 34,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    },
+    "Zandvoort": {
+      "HARD": 44,
+      "MEDIUM": 32,
+      "SOFT": 24,
+      "INTERMEDIATE": 32,
+      "WET": 36
+    }
+  },
+  "calibration": {},
+  "booster_files": {
+    "p10": "lgbm_pace_p10.txt",
+    "p50": "lgbm_pace_p50.txt",
+    "p90": "lgbm_pace_p90.txt"
+  }
+}

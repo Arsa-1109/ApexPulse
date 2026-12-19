@@ -2,17 +2,19 @@
 ApexPulse Shared Process-Wide Data Cache
 
 Keeps a single in-memory copy of laps.parquet and session_catalog.json across
-all routers and services (instead of per-module duplicates) so the FastAPI
-worker stays comfortably within Render's 512 MB Free-tier memory budget, and
-pre-indexes laps by (year, grand_prix) for < 50ms analytics queries.
+all routers and services with categorical dtypes, zero-copy integer slice bounds,
+double-checked threading.Lock initialization, and optional DEV_HOT_RELOAD mtime checks.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import pandas as pd
 
 from app.core.http_cache import make_etag, serialize_json_compact
@@ -21,11 +23,14 @@ API_ROOT = Path(__file__).resolve().parents[2]
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
 CATALOG_PATH = API_ROOT / "data" / "session_catalog.json"
 
+_LOCK = threading.RLock()
+_DEV_HOT_RELOAD = os.getenv("DEV_HOT_RELOAD") == "1"
+
 _LAPS_DF: Optional[pd.DataFrame] = None
 _LAPS_MTIME: Optional[float] = None
-_LAPS_BY_YEAR: Dict[int, pd.DataFrame] = {}
-_LAPS_BY_YEAR_GP: Dict[Tuple[int, str], pd.DataFrame] = {}
-_LAPS_BY_GP: Dict[str, pd.DataFrame] = {}
+_YEAR_BOUNDS: Dict[int, Tuple[int, int]] = {}
+_YEAR_GP_BOUNDS: Dict[Tuple[int, str], Tuple[int, int]] = {}
+_GP_POSITIONS: Dict[str, np.ndarray] = {}
 
 _CATALOG_DATA: Optional[Dict[str, Any]] = None
 _CATALOG_MTIME: Optional[float] = None
@@ -37,53 +42,112 @@ _CATALOG_SUMMARY_ETAG: Optional[str] = None
 _LATEST_YEAR: int = 2026
 _CATALOG_RACE_INDEX: Dict[Tuple[int, str], Dict[str, Any]] = {}
 _CATALOG_RACE_DRIVER_INDEX: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
+
 _RIVAL_INDEX_CACHE: Dict[Tuple[int, str], Dict[int, List[Dict[str, Any]]]] = {}
 _RIVAL_INDEX_MTIME: Optional[float] = None
 
+_CATEGORICAL_COLS = (
+    "grand_prix",
+    "driver",
+    "team",
+    "compound",
+    "data_source",
+    "circuit_id",
+    "session_key",
+)
+
+
+def _should_reload(current_mtime: Optional[float], path: Path, is_loaded: bool) -> bool:
+    if not is_loaded:
+        return True
+    if not _DEV_HOT_RELOAD:
+        return False
+    return current_mtime != path.stat().st_mtime
+
 
 def _ensure_laps_loaded() -> None:
-    global _LAPS_DF, _LAPS_MTIME, _LAPS_BY_YEAR, _LAPS_BY_YEAR_GP, _LAPS_BY_GP
-    if not LAPS_PATH.exists():
-        _LAPS_DF = pd.DataFrame()
-        _LAPS_MTIME = 0.0
-        _LAPS_BY_YEAR = {}
-        _LAPS_BY_YEAR_GP = {}
-        _LAPS_BY_GP = {}
+    global _LAPS_DF, _LAPS_MTIME, _YEAR_BOUNDS, _YEAR_GP_BOUNDS, _GP_POSITIONS
+    if _LAPS_DF is not None and not _DEV_HOT_RELOAD:
         return
+    with _LOCK:
+        if not LAPS_PATH.exists():
+            _LAPS_DF = pd.DataFrame()
+            _LAPS_MTIME = 0.0
+            _YEAR_BOUNDS = {}
+            _YEAR_GP_BOUNDS = {}
+            _GP_POSITIONS = {}
+            return
 
-    mtime = LAPS_PATH.stat().st_mtime
-    if _LAPS_DF is not None and _LAPS_MTIME == mtime:
-        return
+        if not _should_reload(_LAPS_MTIME, LAPS_PATH, _LAPS_DF is not None):
+            return
 
-    df = pd.read_parquet(LAPS_PATH)
-    for col in df.select_dtypes(include=["int64"]).columns:
-        df[col] = df[col].astype("int32")
+        mtime = LAPS_PATH.stat().st_mtime
+        df = pd.read_parquet(LAPS_PATH)
+        for col in df.select_dtypes(include=["int64"]).columns:
+            df[col] = df[col].astype("int32")
 
-    if "data_source" not in df.columns:
-        df["data_source"] = "physics_modelled"
+        if "data_source" not in df.columns:
+            df["data_source"] = "physics_modelled"
 
-    df["_gp_lower"] = df["grand_prix"].astype(str).str.strip().str.lower()
-    df["_team_lower"] = df["team"].astype(str).str.strip().str.lower()
-    df["_driver_upper"] = df["driver"].astype(str).str.strip().str.upper()
-    df["_compound_upper"] = df["compound"].astype(str).str.strip().str.upper()
+        # Normalize helper columns as categoricals to minimize RSS and speed groupby
+        df["_gp_lower"] = df["grand_prix"].astype(str).str.strip().str.lower().astype("category")
+        df["_team_lower"] = df["team"].astype(str).str.strip().str.lower().astype("category")
+        df["_driver_upper"] = df["driver"].astype(str).str.strip().str.upper().astype("category")
+        df["_compound_upper"] = df["compound"].astype(str).str.strip().str.upper().astype("category")
 
-    by_year: Dict[int, pd.DataFrame] = {}
-    for yr, grp in df.groupby("year", sort=False):
-        by_year[int(yr)] = grp
+        for col in _CATEGORICAL_COLS:
+            if col in df.columns:
+                df[col] = df[col].astype("category")
 
-    by_year_gp: Dict[Tuple[int, str], pd.DataFrame] = {}
-    for (yr, gp_l), grp in df.groupby(["year", "_gp_lower"], sort=False):
-        by_year_gp[(int(yr), str(gp_l))] = grp
+        # Sort once by (year, _gp_lower, driver, lap_number) for zero-copy iloc slices
+        df = df.sort_values(
+            ["year", "_gp_lower", "_driver_upper", "lap_number"],
+            kind="mergesort",
+        ).reset_index(drop=True)
 
-    by_gp: Dict[str, pd.DataFrame] = {}
-    for gp_l, grp in df.groupby("_gp_lower", sort=False):
-        by_gp[str(gp_l)] = grp
+        years = df["year"].to_numpy()
+        gps = df["_gp_lower"].astype(str).to_numpy()
 
-    _LAPS_DF = df
-    _LAPS_MTIME = mtime
-    _LAPS_BY_YEAR = by_year
-    _LAPS_BY_YEAR_GP = by_year_gp
-    _LAPS_BY_GP = by_gp
+        year_bounds: Dict[int, Tuple[int, int]] = {}
+        year_gp_bounds: Dict[Tuple[int, str], Tuple[int, int]] = {}
+        gp_pos_lists: Dict[str, List[Tuple[int, int]]] = {}
+
+        n_rows = len(df)
+        if n_rows > 0:
+            yr_start = 0
+            gp_start = 0
+            cur_yr = int(years[0])
+            cur_gp = str(gps[0])
+            for i in range(1, n_rows):
+                y_i = int(years[i])
+                g_i = str(gps[i])
+                if y_i != cur_yr:
+                    year_bounds[cur_yr] = (yr_start, i)
+                    year_gp_bounds[(cur_yr, cur_gp)] = (gp_start, i)
+                    gp_pos_lists.setdefault(cur_gp, []).append((gp_start, i))
+                    cur_yr = y_i
+                    cur_gp = g_i
+                    yr_start = i
+                    gp_start = i
+                elif g_i != cur_gp:
+                    year_gp_bounds[(cur_yr, cur_gp)] = (gp_start, i)
+                    gp_pos_lists.setdefault(cur_gp, []).append((gp_start, i))
+                    cur_gp = g_i
+                    gp_start = i
+            year_bounds[cur_yr] = (yr_start, n_rows)
+            year_gp_bounds[(cur_yr, cur_gp)] = (gp_start, n_rows)
+            gp_pos_lists.setdefault(cur_gp, []).append((gp_start, n_rows))
+
+        gp_positions: Dict[str, np.ndarray] = {
+            gp_k: np.concatenate([np.arange(lo, hi, dtype=np.int32) for lo, hi in spans])
+            for gp_k, spans in gp_pos_lists.items()
+        }
+
+        _LAPS_DF = df
+        _LAPS_MTIME = mtime
+        _YEAR_BOUNDS = year_bounds
+        _YEAR_GP_BOUNDS = year_gp_bounds
+        _GP_POSITIONS = gp_positions
 
 
 def get_laps_mtime() -> float:
@@ -93,23 +157,26 @@ def get_laps_mtime() -> float:
 
 
 def get_laps_df() -> pd.DataFrame:
-    """Return the shared cached laps DataFrame (downcasting int64 -> int32 to save RAM)."""
+    """Return the shared cached laps DataFrame (categorical + int32 downcast)."""
     _ensure_laps_loaded()
     return _LAPS_DF if _LAPS_DF is not None else pd.DataFrame()
 
 
 def get_laps_partition(year: Optional[int] = None, grand_prix: Optional[str] = None) -> pd.DataFrame:
-    """O(1) pre-indexed partition lookup by (year, grand_prix) without copying."""
+    """O(1) zero-copy partition lookup by (year, grand_prix) using integer slice bounds."""
     _ensure_laps_loaded()
     if _LAPS_DF is None or _LAPS_DF.empty:
         return pd.DataFrame()
     gp_norm = grand_prix.strip().lower() if grand_prix and grand_prix.strip().lower() != "all" else None
     if year is not None and gp_norm is not None:
-        return _LAPS_BY_YEAR_GP.get((int(year), gp_norm), _LAPS_DF.iloc[0:0])
+        bounds = _YEAR_GP_BOUNDS.get((int(year), gp_norm))
+        return _LAPS_DF.iloc[bounds[0]:bounds[1]] if bounds is not None else _LAPS_DF.iloc[0:0]
     if year is not None:
-        return _LAPS_BY_YEAR.get(int(year), _LAPS_DF.iloc[0:0])
+        bounds = _YEAR_BOUNDS.get(int(year))
+        return _LAPS_DF.iloc[bounds[0]:bounds[1]] if bounds is not None else _LAPS_DF.iloc[0:0]
     if gp_norm is not None:
-        return _LAPS_BY_GP.get(gp_norm, _LAPS_DF.iloc[0:0])
+        pos = _GP_POSITIONS.get(gp_norm)
+        return _LAPS_DF.iloc[pos] if pos is not None else _LAPS_DF.iloc[0:0]
     return _LAPS_DF
 
 
@@ -156,29 +223,35 @@ def _build_catalog_summary(catalog: Dict[str, Any]) -> Dict[str, Any]:
 def _ensure_catalog_loaded() -> None:
     global _CATALOG_DATA, _CATALOG_MTIME, _CATALOG_BYTES, _CATALOG_ETAG
     global _CATALOG_SUMMARY, _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG, _LATEST_YEAR
-    if not CATALOG_PATH.exists():
-        if _CATALOG_DATA is None:
-            _CATALOG_DATA = {
-                "latest_race": {
-                    "year": 2026,
-                    "grand_prix": "Lusail",
-                    "round": 22,
-                    "date": "2026-11-29",
-                    "race_name": "Qatar Grand Prix",
-                },
-                "seasons": {},
-                "all_drivers": [],
-            }
-            _CATALOG_BYTES = serialize_json_compact(_CATALOG_DATA)
-            _CATALOG_ETAG = make_etag(_CATALOG_BYTES)
-            _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA)
-            _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
-            _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
-            _LATEST_YEAR = 2026
+    global _CATALOG_RACE_INDEX, _CATALOG_RACE_DRIVER_INDEX
+    if _CATALOG_DATA is not None and not _DEV_HOT_RELOAD:
         return
+    with _LOCK:
+        if not CATALOG_PATH.exists():
+            if _CATALOG_DATA is None:
+                _CATALOG_DATA = {
+                    "latest_race": {
+                        "year": 2026,
+                        "grand_prix": "Lusail",
+                        "round": 22,
+                        "date": "2026-11-29",
+                        "race_name": "Qatar Grand Prix",
+                    },
+                    "seasons": {},
+                    "all_drivers": [],
+                }
+                _CATALOG_BYTES = serialize_json_compact(_CATALOG_DATA)
+                _CATALOG_ETAG = make_etag(_CATALOG_BYTES)
+                _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA)
+                _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
+                _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
+                _LATEST_YEAR = 2026
+            return
 
-    mtime = CATALOG_PATH.stat().st_mtime
-    if _CATALOG_DATA is None or _CATALOG_MTIME != mtime:
+        if not _should_reload(_CATALOG_MTIME, CATALOG_PATH, _CATALOG_DATA is not None):
+            return
+
+        mtime = CATALOG_PATH.stat().st_mtime
         try:
             data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
         except Exception:
@@ -216,51 +289,8 @@ def _ensure_catalog_loaded() -> None:
                     code_u = str(d_meta.get("code") or "").strip().upper()
                     if code_u:
                         drv_idx[(yr_int, gp_l, code_u)] = d_meta
-        global _CATALOG_RACE_INDEX, _CATALOG_RACE_DRIVER_INDEX
         _CATALOG_RACE_INDEX = race_idx
         _CATALOG_RACE_DRIVER_INDEX = drv_idx
-
-
-def get_catalog_race_driver_index() -> Tuple[Dict[Tuple[int, str], Dict[str, Any]], Dict[Tuple[int, str, str], Dict[str, Any]]]:
-    """Return O(1) lookup maps for (year, gp_lower) -> race and (year, gp_lower, driver_upper) -> driver meta."""
-    _ensure_catalog_loaded()
-    return _CATALOG_RACE_INDEX, _CATALOG_RACE_DRIVER_INDEX
-
-
-def get_race_rival_index(year: int, grand_prix: str) -> Dict[int, List[Dict[str, Any]]]:
-    """Lazily build and cache per-lap rival arrays for a (year, grand_prix) race."""
-    global _RIVAL_INDEX_CACHE, _RIVAL_INDEX_MTIME
-    _ensure_laps_loaded()
-    if _RIVAL_INDEX_MTIME != _LAPS_MTIME:
-        _RIVAL_INDEX_CACHE = {}
-        _RIVAL_INDEX_MTIME = _LAPS_MTIME
-
-    key = (int(year), grand_prix.strip().lower())
-    cached = _RIVAL_INDEX_CACHE.get(key)
-    if cached is not None:
-        return cached
-
-    part = get_laps_partition(year=key[0], grand_prix=key[1])
-    by_lap: Dict[int, List[Dict[str, Any]]] = {}
-    if not part.empty and "lap_number" in part.columns:
-        lap_nums = part["lap_number"].to_numpy()
-        drivers = part["driver"].astype(str).tolist()
-        teams = part["team"].astype(str).tolist()
-        compounds = part["compound"].astype(str).tolist()
-        tyre_lives = part["tyre_life"].to_numpy()
-        cum_times = part["cumulative_race_time_s"].to_numpy(dtype=float)
-        for ln, drv, tm, comp, tl, ct in zip(lap_nums, drivers, teams, compounds, tyre_lives, cum_times):
-            by_lap.setdefault(int(ln), []).append(
-                {
-                    "driver": drv,
-                    "team": tm,
-                    "compound": comp,
-                    "tyre_life": int(tl),
-                    "cumulative_race_time_s": float(ct),
-                }
-            )
-    _RIVAL_INDEX_CACHE[key] = by_lap
-    return by_lap
 
 
 def get_session_catalog() -> Dict[str, Any]:
@@ -296,9 +326,60 @@ def get_catalog_summary_bytes() -> Tuple[bytes, str]:
     global _CATALOG_SUMMARY, _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG
     _ensure_catalog_loaded()
     _ensure_laps_loaded()
-    if _CATALOG_SUMMARY is not None and _CATALOG_SUMMARY.get("total_laps", 0) == 0 and _LAPS_DF is not None and not _LAPS_DF.empty:
-        _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA or {})
-        _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
-        _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
-    assert _CATALOG_SUMMARY_BYTES is not None and _CATALOG_SUMMARY_ETAG is not None
-    return _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG
+    with _LOCK:
+        if _CATALOG_SUMMARY is not None and _CATALOG_SUMMARY.get("total_laps", 0) == 0 and _LAPS_DF is not None and not _LAPS_DF.empty:
+            _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA or {})
+            _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
+            _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
+        assert _CATALOG_SUMMARY_BYTES is not None and _CATALOG_SUMMARY_ETAG is not None
+        return _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG
+
+
+def get_catalog_race_driver_index() -> Tuple[Dict[Tuple[int, str], Dict[str, Any]], Dict[Tuple[int, str, str], Dict[str, Any]]]:
+    """Return O(1) lookup maps for (year, gp_lower) -> race and (year, gp_lower, driver_upper) -> driver meta."""
+    _ensure_catalog_loaded()
+    return _CATALOG_RACE_INDEX, _CATALOG_RACE_DRIVER_INDEX
+
+
+def get_race_rival_index(year: int, grand_prix: str) -> Dict[int, List[Dict[str, Any]]]:
+    """Lazily build and cache per-lap rival arrays for a (year, grand_prix) race."""
+    global _RIVAL_INDEX_CACHE, _RIVAL_INDEX_MTIME
+    _ensure_laps_loaded()
+    key = (int(year), grand_prix.strip().lower())
+    with _LOCK:
+        if _RIVAL_INDEX_MTIME != _LAPS_MTIME:
+            _RIVAL_INDEX_CACHE = {}
+            _RIVAL_INDEX_MTIME = _LAPS_MTIME
+
+        cached = _RIVAL_INDEX_CACHE.get(key)
+        if cached is not None:
+            return cached
+
+        part = get_laps_partition(year=key[0], grand_prix=key[1])
+        by_lap: Dict[int, List[Dict[str, Any]]] = {}
+        if not part.empty and "lap_number" in part.columns:
+            lap_nums = part["lap_number"].to_numpy()
+            drivers = part["driver"].astype(str).tolist()
+            teams = part["team"].astype(str).tolist()
+            compounds = part["compound"].astype(str).tolist()
+            tyre_lives = part["tyre_life"].to_numpy()
+            cum_times = part["cumulative_race_time_s"].to_numpy(dtype=float)
+            for ln, drv, tm, comp, tl, ct in zip(lap_nums, drivers, teams, compounds, tyre_lives, cum_times):
+                by_lap.setdefault(int(ln), []).append(
+                    {
+                        "driver": drv,
+                        "team": tm,
+                        "compound": comp,
+                        "tyre_life": int(tl),
+                        "cumulative_race_time_s": float(ct),
+                    }
+                )
+        _RIVAL_INDEX_CACHE[key] = by_lap
+        return by_lap
+
+
+def preload_data_store() -> None:
+    """Warm laps.parquet and session_catalog.json once during FastAPI lifespan startup."""
+    _ensure_laps_loaded()
+    _ensure_catalog_loaded()
+    get_catalog_summary_bytes()

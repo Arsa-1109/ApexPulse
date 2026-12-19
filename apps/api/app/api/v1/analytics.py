@@ -205,7 +205,7 @@ def _compute_stints_cached(
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
     if "cumulative_race_time_s" in filtered.columns:
         total_race_time = round(
-            float(filtered.groupby(["session_key", "driver"], sort=False)["cumulative_race_time_s"].max().mean()),
+            float(filtered.groupby(["session_key", "driver"], observed=True, sort=False)["cumulative_race_time_s"].max().mean()),
             2,
         )
     else:
@@ -226,7 +226,7 @@ def _compute_stints_cached(
     deg_sub = deg_df[deg_df["tyre_life"] <= 42]
     if not deg_sub.empty:
         agg_deg = (
-            deg_sub.groupby(["compound", "tyre_life"], sort=True)
+            deg_sub.groupby(["compound", "tyre_life"], observed=True, sort=True)
             .agg(
                 mean_lap_time=("lap_time_s", "mean"),
                 mean_residual_s=(target_col, "mean"),
@@ -252,7 +252,7 @@ def _compute_stints_cached(
 
     # 2. Build Driver & Team Pace Consistency Summary
     driver_pace_summary: List[DriverPaceItem] = []
-    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"], sort=False):
+    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"], observed=True, sort=False):
         laps_arr = d_grp["lap_time_s"].to_numpy(dtype=np.float64)
         if len(laps_arr) == 0:
             continue

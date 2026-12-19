@@ -13,6 +13,7 @@ from __future__ import annotations
 from functools import lru_cache
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -34,6 +35,7 @@ API_ROOT = Path(__file__).resolve().parents[2]
 TELEMETRY_CACHE_PATH = API_ROOT / "data" / "telemetry_cache.parquet"
 
 _FASTF1_MODULE: Optional[Any] = None
+_CACHE_LOCK = threading.RLock()
 
 
 def _get_fastf1() -> Any:
@@ -127,8 +129,9 @@ def get_driver_session_laps(
 @lru_cache(maxsize=64)
 def _load_telemetry_slice_cached(year: int, canonical_gp: str, driver: str) -> pd.DataFrame:
     """Read and cache a single (year, grand_prix, driver) slice via Parquet predicate pushdown."""
-    if not TELEMETRY_CACHE_PATH.exists():
-        build_all(API_ROOT / "data")
+    with _CACHE_LOCK:
+        if not TELEMETRY_CACHE_PATH.exists():
+            build_all(API_ROOT / "data")
     try:
         df = pd.read_parquet(
             TELEMETRY_CACHE_PATH,
