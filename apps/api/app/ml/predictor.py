@@ -68,10 +68,13 @@ def _load_native_booster_bundle() -> Optional[Dict[str, Any]]:
     return {
         "models": models,
         "feature_columns": meta.get("feature_cols") or list(FEATURE_COLS),
+        "team_to_idx": meta.get("team_to_idx") or {},
+        "circuit_to_idx": meta.get("circuit_to_idx") or {},
+        "deg_multiplier": meta.get("deg_multiplier") or {},
         "residual_std_s": float(meta.get("residual_std_s", 0.22)),
         "support_horizon": meta.get("support_horizon") or {},
         "calibration": meta.get("calibration") or {},
-        "model_version": meta.get("version") or "lgbm_pace_v1",
+        "model_version": meta.get("version") or "lgbm_pace_v2",
         "loader": "native_txt",
     }
 
@@ -352,6 +355,10 @@ def _rollout_stints(
             if is_lap_ood:
                 ood_triggered = True
 
+            lap_frac = round(lap / total_laps, 4)
+            drv_team = str(DRIVER_PROFILES.get(driver.upper(), {}).get("team", "")).strip().lower()
+            team_idx = int((bundle.get("team_to_idx") or {}).get(drv_team, -1))
+            deg_mult = float((bundle.get("deg_multiplier") or {}).get(grand_prix, 1.0))
             lap_rows.append(
                 {
                     "lap": lap,
@@ -362,10 +369,15 @@ def _rollout_stints(
                     "max_hist_life": max_hist_life,
                     "is_ood": is_lap_ood,
                     "circuit_idx": circuit_idx,
-                    "lap_fraction": round(lap / total_laps, 4),
+                    "team_idx": team_idx,
+                    "year": int(year),
+                    "lap_fraction": lap_frac,
                     "track_temp": track_temp,
                     "driver_pace_offset": driver_offset,
+                    "circuit_deg_multiplier": deg_mult,
+                    "gap_ahead_s": 5.0,
                     "traffic_flag": 0,
+                    "fuel_correction_s": GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap),
                     "is_pit_in": lap in pit_in_laps,
                     "is_pit_out": lap in pit_out_laps,
                 }
@@ -998,16 +1010,24 @@ def optimize_strategy(
                 feat_key = (comp_id, stint_no, lap, tyre_life)
                 if feat_key not in unique_keys:
                     unique_keys[feat_key] = len(unique_rows)
+                    drv_team = str(DRIVER_PROFILES.get(driver.upper(), {}).get("team", "")).strip().lower()
+                    team_idx = int((bundle.get("team_to_idx") or {}).get(drv_team, -1))
+                    deg_mult = float((bundle.get("deg_multiplier") or {}).get(gp_clean, 1.0))
                     unique_rows.append(
                         {
                             "tyre_life": tyre_life,
                             "compound_id": comp_id,
                             "circuit_idx": circuit_idx,
+                            "team_idx": team_idx,
+                            "year": int(year),
                             "lap_fraction": round(lap / total_laps, 4),
                             "track_temp": track_temp,
                             "driver_pace_offset": driver_offset,
+                            "circuit_deg_multiplier": deg_mult,
+                            "gap_ahead_s": 5.0,
                             "stint_number": stint_no,
                             "traffic_flag": 0,
+                            "fuel_correction_s": GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap),
                         }
                     )
                 plan_refs.append(
