@@ -4,10 +4,17 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Trophy } from "lucide-react";
 import { StandingsBoard } from "@/components/StandingsBoard";
+import type { StandingsResponse } from "@/lib/api";
 import { SeasonYear } from "@/lib/racing";
 
-export function StandingsClientPage() {
-  const [selectedYear, setSelectedYear] = useState<SeasonYear>(2026);
+export function StandingsClientPage({
+  initialYear = 2026,
+  initialData = null,
+}: {
+  initialYear?: SeasonYear;
+  initialData?: StandingsResponse | null;
+}) {
+  const [selectedYear, setSelectedYear] = useState<SeasonYear>(initialYear);
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-8 px-4 pb-24 sm:px-6 lg:px-8">
@@ -43,7 +50,11 @@ export function StandingsClientPage() {
       </header>
 
       {/* Standings Board Component */}
-      <StandingsBoard year={selectedYear} onYearChange={setSelectedYear} />
+      <StandingsBoard
+        year={selectedYear}
+        onYearChange={setSelectedYear}
+        initialData={selectedYear === initialYear ? initialData : null}
+      />
     </div>
   );
 }

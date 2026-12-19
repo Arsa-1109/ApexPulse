@@ -230,6 +230,18 @@ export interface CatalogSeasonEntry {
   teams: string[];
 }
 
+export interface CatalogSummaryResponse {
+  latest_race: {
+    year: number;
+    grand_prix: string;
+    round: number;
+  };
+  years: number[];
+  total_races: number;
+  total_laps: number;
+  circuits: Array<{ grand_prix: string; years: number[] }>;
+}
+
 export interface SessionCatalogResponse {
   latest_race: {
     year: number;

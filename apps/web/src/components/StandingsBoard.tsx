@@ -28,19 +28,24 @@ export function StandingsBoard({
   const [loading, setLoading] = useState<boolean>(!initialData);
 
   useEffect(() => {
-    let cancelled = false;
+    if (initialData && initialData.year === activeYear) {
+      setStandings(initialData);
+      setLoading(false);
+      return;
+    }
+    const ac = new AbortController();
     setLoading(true);
-    apexApi.getStandings(activeYear).then((res) => {
-      if (cancelled) return;
+    apexApi.getStandings(activeYear, { signal: ac.signal }).then((res) => {
+      if (ac.signal.aborted) return;
       setLoading(false);
       if (res.ok && res.data) {
         setStandings(res.data);
       }
     });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
-  }, [activeYear]);
+  }, [activeYear, initialData]);
 
   const handleSelectYear = (yr: SeasonYear) => {
     if (onYearChange) {

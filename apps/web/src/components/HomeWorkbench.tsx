@@ -11,7 +11,13 @@ import {
   Sliders,
   Trophy,
 } from "lucide-react";
-import { apexApi, BacktestMetricsResponse, HealthResponse, SessionCatalogResponse } from "@/lib/api";
+import {
+  apexApi,
+  BacktestMetricsResponse,
+  CatalogSummaryResponse,
+  HealthResponse,
+  SessionCatalogResponse,
+} from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
 import {
   CIRCUIT_META,
@@ -28,6 +34,7 @@ export interface HomeWorkbenchProps {
   initialHealth: HealthResponse | null;
   initialHealthMs: number;
   initialCatalog: SessionCatalogResponse | null;
+  initialCatalogSummary?: CatalogSummaryResponse | null;
   initialBacktest: BacktestMetricsResponse | null;
 }
 
@@ -35,6 +42,7 @@ export function HomeWorkbench({
   initialHealth,
   initialHealthMs,
   initialCatalog,
+  initialCatalogSummary = null,
   initialBacktest,
 }: HomeWorkbenchProps) {
   const [health, setHealth] = useState<HealthResponse | null>(initialHealth);
@@ -98,8 +106,12 @@ export function HomeWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const latestYear = catalog?.latest_race?.year ?? LATEST_RACE.year;
-  const latestGp = catalog?.latest_race?.grand_prix ?? LATEST_RACE.grandPrix;
+  const latestYear =
+    catalog?.latest_race?.year ?? initialCatalogSummary?.latest_race?.year ?? LATEST_RACE.year;
+  const latestGp =
+    catalog?.latest_race?.grand_prix ??
+    initialCatalogSummary?.latest_race?.grand_prix ??
+    LATEST_RACE.grandPrix;
   const latestRound = catalog?.latest_race?.round ?? LATEST_RACE.round;
 
   const races2026 = catalog?.seasons?.["2026"]?.races ?? [];
