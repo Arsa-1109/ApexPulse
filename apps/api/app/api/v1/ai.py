@@ -19,7 +19,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter
 
 from app.core.config import settings
-from app.core.data_store import get_session_catalog
+from app.core.data_store import get_catalog_race_driver_index, get_session_catalog
 from app.models.schemas import AiActionItem, AiDiagnoseRequest, AiDiagnoseResponse
 from app.services.jolpica_sync import _load_snapshot_for_year
 
@@ -55,21 +55,21 @@ def _load_season_grounding(year: int) -> Dict[str, Any]:
     catalog = get_session_catalog()
     latest_race = catalog.get("latest_race") or {}
     latest_results: List[Dict[str, Any]] = []
-    latest_year = str(latest_race.get("year") or year)
-    latest_gp = str(latest_race.get("grand_prix") or "")
-    for race in catalog.get("seasons", {}).get(latest_year, {}).get("races", []):
-        if race.get("grand_prix") == latest_gp:
-            latest_results = [
-                {
-                    "pos": drv.get("position"),
-                    "code": drv.get("code"),
-                    "name": drv.get("name"),
-                    "team": drv.get("team"),
-                    "points": drv.get("points"),
-                }
-                for drv in (race.get("drivers") or [])[:10]
-            ]
-            break
+    latest_year_int = int(latest_race.get("year") or year)
+    latest_gp = str(latest_race.get("grand_prix") or "").strip().lower()
+    race_idx, _ = get_catalog_race_driver_index()
+    race = race_idx.get((latest_year_int, latest_gp))
+    if race:
+        latest_results = [
+            {
+                "pos": drv.get("position"),
+                "code": drv.get("code"),
+                "name": drv.get("name"),
+                "team": drv.get("team"),
+                "points": drv.get("points"),
+            }
+            for drv in (race.get("drivers") or [])[:10]
+        ]
 
     return {
         "season_year": year,

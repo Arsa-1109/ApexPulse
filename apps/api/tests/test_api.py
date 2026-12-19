@@ -897,4 +897,35 @@ def test_vectorized_stints_ols_parity_and_latency():
             assert abs(item["deg_slope_sec_per_lap"] - expected_slope) <= 1e-4
 
 
+def test_ml_fast_booster_and_optimizer_latency():
+    """Commit 1.4: Verify fast booster_.predict, O(1) rival index, p10<=p50<=p90, and optimizer latency."""
+    payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "NOR",
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 26},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 27, "end_lap": 71},
+        ],
+    }
+    # Warm-up call
+    r_warm = client.post("/api/v1/strategy/simulate", json=payload)
+    assert r_warm.status_code == 200
+    r_sim = client.post("/api/v1/strategy/simulate", json=payload)
+    assert r_sim.status_code == 200
+    d_sim = r_sim.json()
+    for pt in d_sim["laps_trace"]:
+        assert pt["p10_lap_time"] <= pt["p50_lap_time"] <= pt["p90_lap_time"]
+
+    r_opt = client.post(
+        "/api/v1/strategy/optimize",
+        json={"year": 2026, "grand_prix": "Interlagos", "driver": "NOR", "max_stops": 2},
+    )
+    assert r_opt.status_code == 200
+    d_opt = r_opt.json()
+    assert d_opt["best_strategy"] is not None
+    assert d_opt["inference_latency_ms"] < 250.0, f"Optimizer too slow: {d_opt['inference_latency_ms']} ms"
+
+
+
 

@@ -29,7 +29,11 @@ from scripts.build_dataset import (
     DRIVER_PROFILES,
     GAMMA_FUEL_SEC_PER_LAP,
 )
-from app.core.data_store import get_laps_df, get_session_catalog
+from app.core.data_store import (
+    get_catalog_race_driver_index,
+    get_laps_df,
+    get_race_rival_index,
+)
 from app.ml.train_and_backtest import FEATURE_COLS, run_training_and_backtest
 
 API_ROOT = Path(__file__).resolve().parents[2]
@@ -67,21 +71,47 @@ def get_backtest_metrics() -> Dict[str, Any]:
 
 
 def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: int) -> List[Dict[str, Any]]:
-    catalog_data = get_session_catalog()
-    if catalog_data:
-        season = catalog_data.get("seasons", {}).get(str(year), {})
-        for race in season.get("races", []):
-            if str(race.get("grand_prix", "")).lower() == grand_prix.lower():
-                for d_meta in race.get("drivers", []):
-                    if str(d_meta.get("code", "")).upper() == driver.upper():
-                        stints = d_meta.get("actual_stints", [])
-                        if stints:
-                            return stints
+    _, drv_idx = get_catalog_race_driver_index()
+    d_meta = drv_idx.get((int(year), grand_prix.strip().lower(), driver.upper()))
+    if d_meta:
+        stints = d_meta.get("actual_stints", [])
+        if stints:
+            return stints
     pit_lap = max(2, int(total_laps * 0.34))
     return [
         {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": pit_lap},
         {"stint_number": 2, "compound": "HARD", "start_lap": pit_lap + 1, "end_lap": total_laps},
     ]
+
+
+def _predict_single_booster(model: Any, X_np: np.ndarray) -> np.ndarray:
+    """Fast direct LightGBM booster_.predict on contiguous float64 matrix."""
+    booster = getattr(model, "booster_", None)
+    if booster is not None:
+        return np.asarray(booster.predict(X_np, num_threads=1), dtype=np.float64)
+    return np.asarray(model.predict(X_np), dtype=np.float64)
+
+
+def _predict_quantiles_fast(
+    models: Dict[str, Any],
+    X_np: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Predict P10/P50/P90 quantiles directly on a float64 matrix with monotonicity guard."""
+    raw_p10 = _predict_single_booster(models["p10"], X_np)
+    raw_p50 = _predict_single_booster(models["p50"], X_np)
+    raw_p90 = _predict_single_booster(models["p90"], X_np)
+    raw_p10 = np.minimum(raw_p10, raw_p50)
+    raw_p90 = np.maximum(raw_p90, raw_p50)
+    return raw_p10, raw_p50, raw_p90
+
+
+def _build_feature_matrix(lap_rows: List[Dict[str, Any]]) -> np.ndarray:
+    """Build contiguous float64 ndarray strictly in FEATURE_COLS order."""
+    n = len(lap_rows)
+    X = np.empty((n, len(FEATURE_COLS)), dtype=np.float64)
+    for col_i, col_name in enumerate(FEATURE_COLS):
+        X[:, col_i] = [float(r[col_name]) for r in lap_rows]
+    return X
 
 
 DEFAULT_COMPOUND_SUPPORT: Dict[str, int] = {
@@ -298,25 +328,18 @@ def _rollout_stints(
                 f"Stint {stint_no} ({comp}: {stint_len} laps) exceeds historical support horizon ({max_hist_life} laps)."
             )
 
-    feat_df = pd.DataFrame(lap_rows)
     models = bundle["models"]
     resid_std = min(0.35, float(bundle.get("residual_std_s", 0.22)))
 
-    raw_p10 = models["p10"].predict(feat_df[FEATURE_COLS])
-    raw_p50 = models["p50"].predict(feat_df[FEATURE_COLS])
-    raw_p90 = models["p90"].predict(feat_df[FEATURE_COLS])
+    X_np = _build_feature_matrix(lap_rows)
+    raw_p10, raw_p50, raw_p90 = _predict_quantiles_fast(models, X_np)
 
-    session_key = f"{year}_{grand_prix}_R"
-    rival_df = laps_df[
-        (laps_df["session_key"] == session_key)
-        & (laps_df["driver"] != driver.upper())
-    ]
-    rival_rows_by_lap: Dict[int, List[Dict[str, Any]]] = {}
-    if not rival_df.empty:
-        for l_num, grp in rival_df.groupby("lap_number"):
-            rival_rows_by_lap[int(l_num)] = grp[
-                ["driver", "team", "compound", "tyre_life", "cumulative_race_time_s"]
-            ].to_dict(orient="records")
+    drv_upper = driver.upper()
+    rival_index = get_race_rival_index(year, grand_prix)
+    rival_rows_by_lap: Dict[int, List[Dict[str, Any]]] = {
+        l_num: [rv for rv in rvs if rv["driver"] != drv_upper]
+        for l_num, rvs in rival_index.items()
+    }
 
     cum_p50 = 0.0
     cum_p10 = 0.0
@@ -616,6 +639,7 @@ def simulate_counterfactual(
     counterfactual_stints: List[Dict[str, Any]],
     caution_windows: Optional[List[Dict[str, Any]]] = None,
     track_condition: str = "DRY",
+    _precomputed_actual_rollout: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     bundle, laps_df, metrics = _ensure_artifacts_loaded()
@@ -641,15 +665,19 @@ def simulate_counterfactual(
     cf_norm = _normalize_stints(counterfactual_stints, total_laps)
     is_baseline_parity = _is_exact_baseline_strategy(actual_norm, cf_norm, caution_windows)
 
-    actual_rollout = _rollout_stints(
-        bundle=bundle,
-        laps_df=laps_df,
-        year=year,
-        grand_prix=gp_clean,
-        driver=driver,
-        stints=effective_actual_stints,
-        check_traffic=False,
-        track_condition=track_cond,
+    actual_rollout = (
+        _precomputed_actual_rollout
+        if _precomputed_actual_rollout is not None
+        else _rollout_stints(
+            bundle=bundle,
+            laps_df=laps_df,
+            year=year,
+            grand_prix=gp_clean,
+            driver=driver,
+            stints=effective_actual_stints,
+            check_traffic=False,
+            track_condition=track_cond,
+        )
     )
     cf_rollout = _rollout_stints(
         bundle=bundle,
@@ -947,8 +975,8 @@ def optimize_strategy(
                 )
         cand_key_indices.append(plan_refs)
 
-    feat_df = pd.DataFrame(unique_rows)
-    raw_p50 = bundle["models"]["p50"].predict(feat_df[FEATURE_COLS])
+    X_unique = _build_feature_matrix(unique_rows)
+    raw_p50 = _predict_single_booster(bundle["models"]["p50"], X_unique)
 
     scored_indices: List[tuple[float, int]] = []
     for c_idx, refs in enumerate(cand_key_indices):
@@ -995,6 +1023,18 @@ def optimize_strategy(
         if len(finalists) >= 6:
             break
 
+    # Compute actual baseline rollout ONCE and reuse across all finalists
+    actual_rollout = _rollout_stints(
+        bundle=bundle,
+        laps_df=laps_df,
+        year=year,
+        grand_prix=gp_clean,
+        driver=driver,
+        stints=effective_actual,
+        check_traffic=False,
+        track_condition=track_cond,
+    )
+
     top_results: List[Dict[str, Any]] = []
     for plan in finalists:
         sim = simulate_counterfactual(
@@ -1005,6 +1045,7 @@ def optimize_strategy(
             counterfactual_stints=plan,
             caution_windows=caution_windows,
             track_condition=track_cond,
+            _precomputed_actual_rollout=actual_rollout,
         )
         pit_laps = [int(st["end_lap"]) for st in plan[:-1]]
         label = " -> ".join(st["compound"][0] for st in plan)
