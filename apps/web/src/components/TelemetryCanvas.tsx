@@ -29,6 +29,8 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
+import { CornerDeltaTable } from "@/components/telemetry/CornerDeltaTable";
+import { computeCornerDeltas, findNearestDistanceIndex } from "@/lib/telemetry-analysis";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { CircuitMapMode, F1CircuitMap, MicroSectorDominance } from "@/components/visual/F1CircuitMap";
 
@@ -336,6 +338,11 @@ export function TelemetryCanvas() {
   const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
   const activeD1 = d1Samples[clampedHover];
   const activeD2 = d2Samples[clampedHover];
+
+  const cornerDeltaRows = useMemo(
+    () => computeCornerDeltas(d1Samples, d2Samples, corners),
+    [d1Samples, d2Samples, corners]
+  );
 
   // Build CustomSelect options
   const seasonOptions: SelectOption[] = useMemo(() => {
@@ -1175,6 +1182,22 @@ export function TelemetryCanvas() {
       {/* Step 1 — Season, Grand Prix, Driver 1 & Driver 2 with CustomSelect */}
       <div data-tour-step="1" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                const prevD1 = driver1;
+                const prevL1 = driver1Lap;
+                setDriver1(driver2);
+                setDriver2(prevD1);
+                setDriver1Lap(driver2Lap);
+                setDriver2Lap(prevL1);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-hairline-strong bg-surface px-3 py-1 font-mono text-xs font-semibold text-ink hover:border-accent hover:text-accent"
+            >
+              Swap {driver1} ↔ {driver2}
+            </button>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <CustomSelect
               id="telemetry-year"
@@ -1663,6 +1686,21 @@ export function TelemetryCanvas() {
         </div>
       </div>
 
+      <CornerDeltaTable
+        rows={cornerDeltaRows}
+        driver1={driver1}
+        driver2={driver2}
+        selectedCornerIdx={selectedCornerIdx}
+        onSelectCorner={(idx, distM) => {
+          setSelectedCornerIdx(idx);
+          const distances = d1Samples.map((s) => s.Distance);
+          if (distances.length > 0) {
+            const lo = findNearestDistanceIndex(distances, Math.max(0, distM - 150));
+            const hi = findNearestDistanceIndex(distances, distM + 150);
+            if (hi > lo) setZoomDomain([lo, hi]);
+          }
+        }}
+      />
     </div>
   );
 }
