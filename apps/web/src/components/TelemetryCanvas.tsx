@@ -9,7 +9,13 @@ import {
   TelemetryCompareResponse,
   TelemetrySamplePoint,
 } from "@/lib/api";
-import { AUTHENTIC_CIRCUITS } from "@/lib/circuits";
+import {
+  CIRCUIT_META,
+  getFallbackCircuit,
+  loadCircuitGeometry,
+  type CircuitGeometry,
+  type CircuitMetadata,
+} from "@/lib/circuits";
 import {
   CIRCUIT_DEFAULTS,
   DRIVER_LIST,
@@ -246,7 +252,21 @@ export function TelemetryCanvas() {
     return () => window.clearTimeout(timer);
   }, [seasonYear, grandPrix, driver1, driver2, sessionType, driver1Lap, driver2Lap, retryTick]);
 
-  const circuit = AUTHENTIC_CIRCUITS[grandPrix] ?? AUTHENTIC_CIRCUITS["Mexico City"];
+  const [circuitGeom, setCircuitGeom] = useState<CircuitGeometry | null>(null);
+  const activeCircuitMeta = CIRCUIT_META[grandPrix] ?? CIRCUIT_META["Mexico City"] ?? CIRCUIT_META.Monza;
+  useEffect(() => {
+    let cancelled = false;
+    loadCircuitGeometry(activeCircuitMeta.name).then((geom) => {
+      if (!cancelled) setCircuitGeom(geom);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCircuitMeta.name]);
+  const circuit: CircuitMetadata = useMemo(
+    () => (circuitGeom ? { ...activeCircuitMeta, ...circuitGeom } : getFallbackCircuit(activeCircuitMeta.name)),
+    [activeCircuitMeta, circuitGeom]
+  );
   const corners = circuit.corners;
 
   const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
@@ -288,7 +308,7 @@ export function TelemetryCanvas() {
       return {
         value: gp,
         label: `${seasonYear} ${gp}`,
-        sublabel: `${cSpec.lengthM.toLocaleString("en-US")}m · ${AUTHENTIC_CIRCUITS[gp]?.corners.length ?? 14} corners`,
+        sublabel: `${cSpec.lengthM.toLocaleString("en-US")}m · ${CIRCUIT_META[gp]?.turns ?? 14} corners`,
         badge:
           seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
             ? "LATEST"
@@ -1115,7 +1135,7 @@ export function TelemetryCanvas() {
               onChange={(gp) => {
                 setGrandPrix(gp);
                 setSelectedCornerIdx(0);
-                setHoverIndex(AUTHENTIC_CIRCUITS[gp]?.corners[0]?.distM ?? 800);
+                setHoverIndex(800);
                 setDriver1Lap("fastest");
                 setDriver2Lap("fastest");
                 setZoomDomain(null);

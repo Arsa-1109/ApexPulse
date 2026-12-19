@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { CircuitMetadata } from "@/lib/circuits";
+import { CircuitMetadata } from "@/lib/circuit-meta";
 
 export type CircuitMapMode = "sectors" | "dominance" | "speed";
 

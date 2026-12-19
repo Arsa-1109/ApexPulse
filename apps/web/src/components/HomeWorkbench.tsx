@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -13,7 +13,14 @@ import {
 } from "lucide-react";
 import { apexApi, BacktestMetricsResponse, HealthResponse, SessionCatalogResponse } from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
-import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
+import {
+  CIRCUIT_META,
+  CIRCUIT_NAMES,
+  getFallbackCircuit,
+  loadCircuitGeometry,
+  type CircuitGeometry,
+  type CircuitMetadata,
+} from "@/lib/circuits";
 import { LATEST_RACE, SEASON_2026_STATUS } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
@@ -39,10 +46,25 @@ export function HomeWorkbench({
 
   const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
+  const [circuitGeom, setCircuitGeom] = useState<CircuitGeometry | null>(null);
 
-  const circuitKeys = Object.keys(AUTHENTIC_CIRCUITS);
-  const circuit: CircuitMetadata =
-    AUTHENTIC_CIRCUITS[selectedCircuitKey] || AUTHENTIC_CIRCUITS["Mexico City"] || AUTHENTIC_CIRCUITS.Monza;
+  const circuitKeys = CIRCUIT_NAMES;
+  const activeMeta =
+    CIRCUIT_META[selectedCircuitKey] || CIRCUIT_META["Mexico City"] || CIRCUIT_META.Monza;
+  useEffect(() => {
+    let cancelled = false;
+    loadCircuitGeometry(activeMeta.name).then((geom) => {
+      if (!cancelled) setCircuitGeom(geom);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMeta.name]);
+
+  const circuit: CircuitMetadata = useMemo(
+    () => (circuitGeom ? { ...activeMeta, ...circuitGeom } : getFallbackCircuit(activeMeta.name)),
+    [activeMeta, circuitGeom]
+  );
 
   const fetchHealth = async () => {
     setHealthLoading(true);
