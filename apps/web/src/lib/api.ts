@@ -916,6 +916,58 @@ export const apexApi = {
     );
   },
 
+  async streamAiDiagnose(
+    payload: AiDiagnoseRequest,
+    handlers: {
+      onToken?: (text: string) => void;
+      onToolStart?: (tool: string, args: Record<string, unknown>) => void;
+      onToolResult?: (tool: string, metrics: Record<string, unknown>) => void;
+      onDone?: (meta: Record<string, unknown>) => void;
+      onError?: (message: string) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<void> {
+    const res = await fetch(`${API_BASE_URL}/api/v1/ai/diagnose/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok || !res.body) {
+      handlers.onError?.(`HTTP ${res.status}: Unable to stream ApexAI response.`);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split("\n\n");
+      buffer = blocks.pop() ?? "";
+      for (const block of blocks) {
+        let ev = "message";
+        let dataLine = "";
+        for (const line of block.split(/\r?\n/)) {
+          if (line.startsWith("event: ")) ev = line.slice(7).trim();
+          else if (line.startsWith("data: ")) dataLine = line.slice(6).trim();
+        }
+        if (!dataLine) continue;
+        try {
+          const parsed = JSON.parse(dataLine) as Record<string, unknown>;
+          if (ev === "token" && typeof parsed.text === "string") handlers.onToken?.(parsed.text);
+          else if (ev === "tool_start") handlers.onToolStart?.(String(parsed.tool), (parsed.args as Record<string, unknown>) ?? {});
+          else if (ev === "tool_result") handlers.onToolResult?.(String(parsed.tool), (parsed.metrics as Record<string, unknown>) ?? {});
+          else if (ev === "done") handlers.onDone?.(parsed);
+          else if (ev === "error") handlers.onError?.(String(parsed.message ?? "Stream error"));
+        } catch {
+          // Ignore malformed SSE chunk
+        }
+      }
+    }
+  },
+
   async getStandings(year = 2026, opts?: ApiRequestOptions): Promise<ApiResult<StandingsResponse>> {
     return requestJson<StandingsResponse>(
       `/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`,

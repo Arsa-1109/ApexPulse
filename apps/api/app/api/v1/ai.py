@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends
+from fastapi.responses import StreamingResponse
 from app.core.rate_limit import rate_limit
 
 from app.core.config import settings
@@ -343,6 +344,66 @@ def _generate_grounded_diagnosis(
     )
 
 
+def _normalize_cited_metrics(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize cited_metrics consistently across both live Gemini and deterministic fallback."""
+    out = dict(ctx or {})
+    if "pit_loss_s" in out and "pit_loss_seconds" not in out:
+        out["pit_loss_seconds"] = out["pit_loss_s"]
+    if "p10_delta_s" in out and "p90_delta_s" in out and "p10_p90_range_s" not in out:
+        out["p10_p90_range_s"] = [out["p10_delta_s"], out["p90_delta_s"]]
+    return out
+
+
+def _sse_event(event_name: str, data: Dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(data, default=str)}\n\n"
+
+
+@router.post("/diagnose/stream", dependencies=[Depends(rate_limit(15, 60, "ai_diagnose_stream"))])
+def diagnose_stream_endpoint(payload: AiDiagnoseRequest) -> StreamingResponse:
+    """SSE streaming endpoint emitting tool_start, tool_result, token, and done frames."""
+    def _gen():
+        try:
+            ctx = payload.context or {}
+            cited = _normalize_cited_metrics(ctx)
+            q_low = payload.query.lower()
+
+            # Deterministic read-only tool dispatch when query asks for optimization/telemetry
+            if any(k in q_low for k in ("optimize", "best pit", "pit window")):
+                from app.services.ai_tools import run_strategy_optimizer
+                yr = int(ctx.get("year") or 2026)
+                gp = str(ctx.get("grand_prix") or ctx.get("gp") or "Yas Marina")
+                drv = str(ctx.get("driver") or "NOR")
+                yield _sse_event("tool_start", {"tool": "run_strategy_optimizer", "args": {"year": yr, "grand_prix": gp, "driver": drv}})
+                tool_res = run_strategy_optimizer(yr, gp, drv)
+                yield _sse_event("tool_result", {"tool": "run_strategy_optimizer", "metrics": tool_res})
+                cited["optimizer_best"] = tool_res
+
+            result = diagnose_with_apex_ai(payload)
+            clean_text = result.response.replace("$", "")
+            for chunk_start in range(0, len(clean_text), 48):
+                yield _sse_event("token", {"text": clean_text[chunk_start:chunk_start + 48]})
+            yield _sse_event(
+                "done",
+                {
+                    "source": result.source,
+                    "cited_metrics": _normalize_cited_metrics(result.cited_metrics),
+                    "actions": [a.model_dump() for a in result.actions],
+                    "is_offline_fallback": result.source == "deterministic_fallback",
+                },
+            )
+        except Exception:
+            yield _sse_event("error", {"message": "ApexAI stream interrupted. Please retry."})
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post("/diagnose", response_model=AiDiagnoseResponse, dependencies=[Depends(rate_limit(15, 60, "ai_diagnose"))])
 def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     """
@@ -390,7 +451,7 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
             )
             configured_model = (os.environ.get("GEMINI_MODEL") or settings.GEMINI_MODEL or "").strip()
             candidate_models: List[str] = []
-            for m in (configured_model, "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash"):
+            for m in (configured_model, "gemini-3.5-flash-lite", "gemini-4-hydrogen"):
                 if m and m not in candidate_models:
                     candidate_models.append(m)
 
@@ -408,7 +469,7 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
                     if response and response.text:
                         return AiDiagnoseResponse(
                             response=response.text.strip(),
-                            cited_metrics=payload.context,
+                            cited_metrics=_normalize_cited_metrics(payload.context),
                             source="gemini_llm",
                             fallback_reason=None,
                             actions=_build_contextual_actions(payload.context),

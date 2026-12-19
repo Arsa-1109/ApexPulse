@@ -267,9 +267,21 @@ class AiActionItem(BaseModel):
     kind: str = "navigate"
 
 
+class AiChatTurn(BaseModel):
+    role: str = PydanticField(pattern="^(user|assistant)$")
+    content: str = PydanticField(min_length=1, max_length=4000)
+
+
+class CitedMetric(BaseModel):
+    key: str
+    value: Any
+    source: str = "server_verified"
+
+
 class AiDiagnoseRequest(BaseModel):
     query: str = PydanticField(min_length=1, max_length=2000, description="User question or prompt chip")
     context: Dict[str, Any] = PydanticField(default_factory=dict, description="Active route grounding state")
+    history: List[AiChatTurn] = PydanticField(default_factory=list, max_length=10)
 
     @field_validator("context")
     @classmethod

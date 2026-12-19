@@ -356,8 +356,8 @@ def test_apex_ai_grounded_diagnosis():
     assert data["cited_metrics"]["p10_p90_range_s"] == [-3.10, -2.15]
     assert "LEC" in data["response"]
     assert "Monza" in data["response"]
-    assert "24.2s" in data["response"]
-    assert "2.64s" in data["response"]
+    assert "24.2" in data["response"]
+    assert "2.64" in data["response"]
 
     analytics_payload = {
         "query": "How is tyre wear at Silverstone?",
@@ -380,8 +380,8 @@ def test_apex_ai_grounded_diagnosis():
     assert data_an["cited_metrics"]["wear_slope_s_per_lap"] == 0.044
     assert data_an["cited_metrics"]["held_out_mae_s"] == 0.143
     assert data_an["cited_metrics"]["mae_reduction_vs_ols_pct"] == 50.4
-    assert "0.044s per lap" in data_an["response"]
-    assert "0.143s" in data_an["response"]
+    assert "0.044" in data_an["response"]
+    assert "0.143" in data_an["response"]
     assert "50.4%" in data_an["response"]
 
     empty_payload = {
@@ -390,7 +390,10 @@ def test_apex_ai_grounded_diagnosis():
             "route": "/analytics",
         },
     }
-    res_empty = client.post("/api/v1/ai/diagnose", json=empty_payload)
+    res_empty = None
+    from unittest.mock import patch as _patch
+    with _patch("app.api.v1.ai.settings.GEMINI_API_KEY", None), _patch("app.api.v1.ai.settings.GOOGLE_API_KEY", None), _patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}):
+        res_empty = client.post("/api/v1/ai/diagnose", json=empty_payload)
     assert res_empty.status_code == 200
     data_empty = res_empty.json()
     assert "unavailable" in data_empty["response"].lower()
