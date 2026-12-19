@@ -3,11 +3,12 @@ ApexPulse Counterfactual Strategy Simulation Router
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.core.data_store import get_latest_race
 from app.core.http_cache import CachePolicy, json_cached_response, serialize_json_compact
+from app.core.rate_limit import rate_limit
 from app.ml.predictor import get_backtest_metrics, optimize_strategy, simulate_counterfactual
 
 router = APIRouter(prefix="/strategy", tags=["Counterfactual Strategy Simulator"])
@@ -97,11 +98,11 @@ def simulate_strategy_endpoint(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
-            status_code=500, detail=f"Counterfactual simulation failed: {exc}"
+            status_code=500, detail="Counterfactual simulation failed"
         ) from exc
 
 
-@router.post("/optimize")
+@router.post("/optimize", dependencies=[Depends(rate_limit(20, 60, "strategy_optimize"))])
 def optimize_strategy_endpoint(
     payload: StrategyOptimizeRequest,
 ) -> Dict[str, Any]:
@@ -127,7 +128,7 @@ def optimize_strategy_endpoint(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
-            status_code=500, detail=f"Strategy optimization failed: {exc}"
+            status_code=500, detail="Strategy optimization failed"
         ) from exc
 
 

@@ -15,7 +15,8 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
+from app.core.rate_limit import rate_limit
 
 from app.core.data_store import (
     get_catalog_json_bytes,
@@ -391,7 +392,7 @@ def _compute_stints_cached(
     )
 
 
-@router.get("/stints", response_model=StintsResponse)
+@router.get("/stints", response_model=StintsResponse, dependencies=[Depends(rate_limit(30, 60, "analytics_stints"))])
 def get_filtered_stints(
     request: Request,
     year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),

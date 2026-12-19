@@ -3,7 +3,7 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID, uuid4
 from enum import Enum
 import json
-from pydantic import BaseModel, Field as PydanticField
+from pydantic import BaseModel, Field as PydanticField, field_validator
 from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, Relationship
 
@@ -256,8 +256,15 @@ class AiActionItem(BaseModel):
 
 
 class AiDiagnoseRequest(BaseModel):
-    query: str = PydanticField(description="User question or prompt chip")
+    query: str = PydanticField(min_length=1, max_length=2000, description="User question or prompt chip")
     context: Dict[str, Any] = PydanticField(default_factory=dict, description="Active route grounding state")
+
+    @field_validator("context")
+    @classmethod
+    def validate_context_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(json.dumps(v, default=str).encode("utf-8")) > 16 * 1024:
+            raise ValueError("context payload exceeds 16 KB limit")
+        return v
 
 
 class AiDiagnoseResponse(BaseModel):

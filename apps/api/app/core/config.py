@@ -17,8 +17,8 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
-    # Regex pattern to automatically permit all Vercel production and preview subdomains
-    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https:\/\/.*\.vercel\.app$"
+    # Project-scoped regex permitting ApexPulse Vercel production and preview deployments only
+    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https:\/\/apexpulse(-[a-z0-9-]+)?\.vercel\.app$"
     
     # FastF1 Cache Directory
     FASTF1_CACHE_DIR: str = "./.fastf1_cache"

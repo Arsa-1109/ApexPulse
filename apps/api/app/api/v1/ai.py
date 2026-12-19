@@ -17,7 +17,8 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from app.core.rate_limit import rate_limit
 
 from app.core.config import settings
 from app.core.data_store import get_catalog_race_driver_index, get_session_catalog
@@ -342,7 +343,7 @@ def _generate_grounded_diagnosis(
     )
 
 
-@router.post("/diagnose", response_model=AiDiagnoseResponse)
+@router.post("/diagnose", response_model=AiDiagnoseResponse, dependencies=[Depends(rate_limit(15, 60, "ai_diagnose"))])
 def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
     """
     Context-grounded strategic diagnosis engine.

@@ -1,6 +1,9 @@
+import logging
+from uuid import uuid4
 from contextlib import asynccontextmanager
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
@@ -42,17 +45,30 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS configuration for Next.js frontend (permits localhost, preview, and production domains)
+# CORS configuration for Next.js frontend (disable credentials if wildcard origin is ever set)
+_allow_credentials = "*" not in settings.BACKEND_CORS_ORIGINS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.BACKEND_CORS_ORIGINS,
     allow_origin_regex=settings.BACKEND_CORS_ORIGIN_REGEX,
-    allow_credentials=True,
+    allow_credentials=_allow_credentials,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 # Register GZipMiddleware after CORSMiddleware so CORS headers wrap compressed responses cleanly
 app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
+
+_logger = logging.getLogger("apexpulse.server")
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    request_id = uuid4().hex[:12]
+    _logger.exception("request_id=%s unhandled error on %s %s", request_id, request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error", "request_id": request_id},
+    )
 
 
 @app.get("/health", tags=["Health"])
