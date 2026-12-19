@@ -272,7 +272,7 @@ export function AnalyticsWorkbench() {
     const allTeam: SelectOption = {
       value: "All",
       label: "All Constructors",
-      sublabel: "All 11 F1 Teams",
+      sublabel: `All ${CONSTRUCTOR_LIST.length} F1 Teams`,
       badge: "ALL",
     };
     const constructors: SelectOption[] = CONSTRUCTOR_LIST.map((t) => ({

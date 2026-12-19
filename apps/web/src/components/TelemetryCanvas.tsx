@@ -159,23 +159,27 @@ export function TelemetryCanvas() {
 
   // Fetch available laps catalog for lap-picker dropdowns
   useEffect(() => {
-    let cancelled = false;
+    const ac = new AbortController();
     apexApi
-      .getTelemetryLaps({
-        year: seasonYear,
-        grand_prix: grandPrix,
-        driver1,
-        driver2,
-      })
+      .getTelemetryLaps(
+        {
+          year: seasonYear,
+          grand_prix: grandPrix,
+          session_type: sessionType,
+          driver1,
+          driver2,
+        },
+        { signal: ac.signal }
+      )
       .then((res) => {
-        if (!cancelled && res.ok && res.data) {
+        if (!ac.signal.aborted && res.ok && res.data) {
           setAvailableLaps(res.data.drivers || {});
         }
       });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
-  }, [seasonYear, grandPrix, driver1, driver2]);
+  }, [seasonYear, grandPrix, sessionType, driver1, driver2]);
 
   const seasonRaces = useMemo(() => {
     const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];

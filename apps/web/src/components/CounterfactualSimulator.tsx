@@ -591,9 +591,12 @@ export function CounterfactualSimulator() {
     setOptimizeLoading(false);
     if (res.ok && res.data) {
       setOptimizeResult(res.data);
+      setApiError(null);
       if (res.data.best_strategy) {
         applyOptimizedCandidate(res.data.best_strategy);
       }
+    } else {
+      setApiError(res.error || "Strategy optimizer failed — please retry.");
     }
   };
 

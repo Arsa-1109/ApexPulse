@@ -855,6 +855,7 @@ export const apexApi = {
     params: {
       year: number;
       grand_prix: string;
+      session_type?: string;
       driver1: string;
       driver2: string;
     },
@@ -865,8 +866,14 @@ export const apexApi = {
       grand_prix: params.grand_prix,
       driver1: params.driver1,
       driver2: params.driver2,
-    }).toString();
-    return requestJson<TelemetryLapsResponse>(`/api/v1/telemetry/laps?${query}`, {}, 30000, opts);
+    });
+    if (params.session_type) query.set("session_type", params.session_type);
+    return requestJson<TelemetryLapsResponse>(
+      `/api/v1/telemetry/laps?${query.toString()}`,
+      {},
+      30000,
+      opts
+    );
   },
 
   async getRaceTrace(
