@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
@@ -26,6 +27,25 @@ from app.services.jolpica_sync import _load_snapshot_for_year
 logger = logging.getLogger("apexpulse.ai")
 
 router = APIRouter(prefix="/ai", tags=["ApexAI Race Engineer"])
+
+_GENAI_LOCK = threading.RLock()
+_GENAI_CLIENT: Optional[Any] = None
+_GENAI_CLIENT_KEY: Optional[str] = None
+
+
+def _get_genai_client(api_key: str) -> Any:
+    """Thread-safe singleton genai.Client with explicit 15s HTTP timeout."""
+    global _GENAI_CLIENT, _GENAI_CLIENT_KEY
+    with _GENAI_LOCK:
+        if _GENAI_CLIENT is None or _GENAI_CLIENT_KEY != api_key:
+            from google import genai
+
+            _GENAI_CLIENT = genai.Client(
+                api_key=api_key,
+                http_options={"timeout": 15_000},
+            )
+            _GENAI_CLIENT_KEY = api_key
+        return _GENAI_CLIENT
 
 
 def _load_season_grounding(year: int) -> Dict[str, Any]:
@@ -341,10 +361,9 @@ def diagnose_with_apex_ai(payload: AiDiagnoseRequest) -> AiDiagnoseResponse:
 
     if api_key:
         try:
-            from google import genai
             from google.genai import types
 
-            client = genai.Client(api_key=api_key)
+            client = _get_genai_client(api_key)
 
             try:
                 grounding_year = int(payload.context.get("year") or 2026)

@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -6,6 +7,7 @@ from app.core.config import settings
 from app.core.data_store import preload_data_store
 from app.core.database import init_db
 from app.ml.predictor import load_model_bundle
+from app.services.jolpica_sync import set_shared_http_client
 from app.api.v1.strategies import router as strategies_router
 from app.api.v1.strategy import router as strategy_sim_router
 from app.api.v1.telemetry import router as telemetry_router
@@ -16,11 +18,21 @@ from app.api.v1.ai import router as ai_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Preload DB schema, categorical laps/catalog caches, and native LightGBM boosters at boot."""
+    """Preload DB schema, categorical laps/catalog caches, native LightGBM boosters, and pooled HTTP client."""
     init_db()
     preload_data_store()
     load_model_bundle()
-    yield
+    http_client = httpx.AsyncClient(
+        timeout=httpx.Timeout(3.5),
+        limits=httpx.Limits(max_connections=20),
+    )
+    app.state.http_client = http_client
+    set_shared_http_client(http_client)
+    try:
+        yield
+    finally:
+        set_shared_http_client(None)
+        await http_client.aclose()
 
 
 app = FastAPI(

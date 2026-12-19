@@ -68,7 +68,12 @@ def list_strategies(
     session: Session = Depends(get_session),
 ):
     """Retrieve all saved race strategies."""
-    statement = select(RaceStrategy).offset(skip).limit(limit)
+    statement = (
+        select(RaceStrategy)
+        .order_by(RaceStrategy.created_at.desc(), RaceStrategy.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     strategies = session.exec(statement).all()
     return [_serialize_strategy_read(s) for s in strategies]
 

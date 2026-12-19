@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from enum import Enum
 import json
 from pydantic import BaseModel, Field as PydanticField
+from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, Relationship
 
 
@@ -67,6 +68,10 @@ class RaceStrategyBase(SQLModel):
 
 
 class RaceStrategy(RaceStrategyBase, table=True):
+    __table_args__ = (
+        Index("ix_racestrategy_user_year_gp", "user_id", "year", "grand_prix"),
+        Index("ix_racestrategy_created_at", "created_at"),
+    )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=_utc_now)
@@ -125,6 +130,9 @@ class TelemetryBookmarkBase(SQLModel):
 
 
 class TelemetryBookmark(TelemetryBookmarkBase, table=True):
+    __table_args__ = (
+        Index("ix_telemetrybookmark_user_session", "user_id", "session_id"),
+    )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=_utc_now)

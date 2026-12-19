@@ -58,7 +58,11 @@ def list_bookmarks(
     statement = select(TelemetryBookmark)
     if session_id:
         statement = statement.where(TelemetryBookmark.session_id == session_id)
-    statement = statement.offset(skip).limit(limit)
+    statement = (
+        statement.order_by(TelemetryBookmark.created_at.desc(), TelemetryBookmark.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     return session.exec(statement).all()
 
 

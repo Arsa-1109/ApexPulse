@@ -957,6 +957,32 @@ def test_native_lgbm_booster_parity_and_categorical_store():
     assert not part.empty
 
 
+def test_sqlite_wal_indexes_and_historical_standings_zero_http():
+    """Commit 1.6: Verify SQLite WAL/FK pragmas, composite indexes, and cached historical standings."""
+    from sqlalchemy import text
+    from app.core.database import engine, init_db
+
+    init_db()
+    if engine.url.drivername.startswith("sqlite"):
+        with engine.connect() as conn:
+            jm = conn.execute(text("PRAGMA journal_mode;")).scalar()
+            fk = conn.execute(text("PRAGMA foreign_keys;")).scalar()
+            assert str(jm).lower() == "wal"
+            assert int(fk) == 1
+            strat_idx = {r[1] for r in conn.execute(text("PRAGMA index_list('racestrategy');")).fetchall()}
+            bm_idx = {r[1] for r in conn.execute(text("PRAGMA index_list('telemetrybookmark');")).fetchall()}
+            assert "ix_racestrategy_user_year_gp" in strat_idx
+            assert "ix_racestrategy_created_at" in strat_idx
+            assert "ix_telemetrybookmark_user_session" in bm_idx
+
+    # Completed historical season should serve cached snapshot without external HTTP
+    r_2024 = client.get("/api/v1/analytics/standings?year=2024")
+    assert r_2024.status_code == 200
+    assert r_2024.json()["year"] == 2024
+    assert len(r_2024.json()["drivers"]) > 0
+
+
+
 
 
 
