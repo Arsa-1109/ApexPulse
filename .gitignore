@@ -16,6 +16,8 @@ env/
 .cache/
 apps/api/.cache/
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
 *.sqlite3
 
