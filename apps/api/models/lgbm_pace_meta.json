@@ -4,7 +4,6 @@
     "circuit_idx",
     "compound_id",
     "team_idx",
-    "year",
     "tyre_life",
     "stint_number",
     "lap_fraction",
@@ -92,7 +91,7 @@
     "Madrid": 1.08,
     "Sepang": 1.25
   },
-  "residual_std_s": 0.8175459552737483,
+  "residual_std_s": 0.820090623766015,
   "support_horizon": {
     "Austin": {
       "HARD": 41,

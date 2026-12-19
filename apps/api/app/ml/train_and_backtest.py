@@ -27,7 +27,6 @@ FEATURE_COLS: List[str] = [
     "circuit_idx",
     "compound_id",
     "team_idx",
-    "year",
     "tyre_life",
     "stint_number",
     "lap_fraction",
@@ -41,8 +40,8 @@ FEATURE_COLS: List[str] = [
 
 CATEGORICAL_COLS: List[str] = ["compound_id", "team_idx"]
 
-# +1 monotone constraints on tyre_life (4), driver_pace_offset (8), traffic_flag (11)
-MONOTONE_CONSTRAINTS: List[int] = [0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0]
+# +1 monotone constraints on tyre_life (3), driver_pace_offset (7), traffic_flag (10)
+MONOTONE_CONSTRAINTS: List[int] = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0]
 
 HELD_OUT_SESSIONS: Dict[str, str] = {
     "monza": "2024_Monza_R",
@@ -395,7 +394,7 @@ def run_training_and_backtest() -> Dict[str, Any]:
         "model_version": "lgbm_pace_v2",
         "data_source": data_source_tag,
         "real_races_count": int(df["session_key"].nunique()),
-        "p50_objective": "regression_l1 (native C++ monotone_constraints + categorical_feature)",
+        "p50_objective": "huber (native C++ monotone_constraints + categorical_feature)",
         "quantile_bounds_objective": "quantile (alpha=0.10, 0.90) + monotonic non-crossing envelope",
         "monotone_constraints_models": ["p50 (native C++)", "p10/p90 (non-crossing anchored)"],
         "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
