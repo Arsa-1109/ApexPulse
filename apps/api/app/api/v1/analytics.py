@@ -23,6 +23,7 @@ from app.core.data_store import (
     get_laps_mtime,
     get_laps_partition,
     get_latest_catalog_year,
+    get_latest_race,
     get_session_catalog,
 )
 from app.core.http_cache import (
@@ -510,17 +511,19 @@ def _compute_race_trace_cached(
 @router.get("/race-trace")
 def get_race_trace_worm_chart(
     request: Request,
-    year: int = Query(default=2026, ge=2018, le=2026),
-    gp: str = Query(default="Mexico City", description="Grand Prix name"),
+    year: Optional[int] = Query(default=None, ge=2018, le=2026),
+    gp: Optional[str] = Query(default=None, description="Grand Prix name (defaults to latest completed race)"),
 ) -> Response:
     """
     Compute full-field Lap 1..N Race Trace ('Worm Chart') cumulative gap evolution
     relative to the race winner's average reference pace, including pit-stop markers.
     """
-    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    data = _compute_race_trace_cached(get_laps_mtime(), int(year), target_gp)
+    latest_year, latest_gp = get_latest_race()
+    target_year = int(year) if year is not None else latest_year
+    target_gp = gp.strip() if gp and gp.strip() and gp.strip().lower() != "all" else latest_gp
+    data = _compute_race_trace_cached(get_laps_mtime(), target_year, target_gp)
     payload_bytes = serialize_json_compact(data)
-    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    cache_control = CachePolicy.for_year(target_year, get_latest_catalog_year())
     return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
 
 
@@ -612,15 +615,17 @@ def _compute_sector_matrix_cached(
 @router.get("/sector-matrix")
 def get_ideal_lap_sector_matrix(
     request: Request,
-    year: int = Query(default=2026, ge=2018, le=2026),
-    gp: str = Query(default="Mexico City", description="Grand Prix name"),
+    year: Optional[int] = Query(default=None, ge=2018, le=2026),
+    gp: Optional[str] = Query(default=None, description="Grand Prix name (defaults to latest completed race)"),
 ) -> Response:
     """
     Compute Theoretical Ideal Lap (min S1 + min S2 + min S3) vs Actual Fastest Lap
     and Purple/Green sector execution matrix for all drivers in a Grand Prix.
     """
-    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    data = _compute_sector_matrix_cached(get_laps_mtime(), int(year), target_gp)
+    latest_year, latest_gp = get_latest_race()
+    target_year = int(year) if year is not None else latest_year
+    target_gp = gp.strip() if gp and gp.strip() and gp.strip().lower() != "all" else latest_gp
+    data = _compute_sector_matrix_cached(get_laps_mtime(), target_year, target_gp)
     payload_bytes = serialize_json_compact(data)
-    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    cache_control = CachePolicy.for_year(target_year, get_latest_catalog_year())
     return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)

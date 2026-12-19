@@ -305,6 +305,26 @@ def get_latest_catalog_year() -> int:
     return _LATEST_YEAR
 
 
+def get_latest_race() -> Tuple[int, str]:
+    """Return (year, grand_prix) for the latest completed race in session_catalog.json."""
+    catalog = get_session_catalog()
+    latest = catalog.get("latest_race") or {}
+    if latest.get("year") and latest.get("grand_prix"):
+        return int(latest["year"]), str(latest["grand_prix"])
+    seasons = catalog.get("seasons") or {}
+    best: Tuple[int, int, str] = (2026, 0, "Yas Marina")
+    for yr_k, s_obj in seasons.items():
+        if not str(yr_k).isdigit() or not isinstance(s_obj, dict):
+            continue
+        yr = int(yr_k)
+        for race in s_obj.get("races") or []:
+            if isinstance(race, dict) and race.get("completed") and race.get("grand_prix"):
+                rnd = int(race.get("round") or 0)
+                if (yr, rnd) > (best[0], best[1]):
+                    best = (yr, rnd, str(race["grand_prix"]))
+    return best[0], best[2]
+
+
 def get_catalog_json_bytes() -> Tuple[bytes, str]:
     """Return pre-serialized minified session catalog UTF-8 bytes and weak ETag."""
     _ensure_catalog_loaded()

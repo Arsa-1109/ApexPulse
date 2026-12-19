@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Query, HTTPException, Request, Response
 from typing import Any, Dict, Literal, Optional
-from app.core.data_store import get_latest_catalog_year
+from app.core.data_store import get_latest_catalog_year, get_latest_race
 from app.core.http_cache import CachePolicy, json_cached_response, serialize_json_compact
 from app.services.telemetry import get_dual_driver_comparison, get_driver_session_laps
 
@@ -52,17 +52,20 @@ def compare_driver_telemetry(
 @router.get("/laps")
 def list_driver_telemetry_laps(
     request: Request,
-    year: int = Query(default=2026, ge=2018, le=2026),
-    grand_prix: str = Query(default="Mexico City"),
+    year: Optional[int] = Query(default=None, ge=2018, le=2026),
+    grand_prix: Optional[str] = Query(default=None),
     driver1: str = Query(default="NOR", min_length=3, max_length=3),
     driver2: str = Query(default="VER", min_length=3, max_length=3),
 ) -> Response:
+    latest_year, latest_gp = get_latest_race()
+    target_year = int(year) if year is not None else latest_year
+    target_gp = grand_prix.strip() if grand_prix and grand_prix.strip() else latest_gp
     result = get_driver_session_laps(
-        year=year,
-        grand_prix=grand_prix,
+        year=target_year,
+        grand_prix=target_gp,
         driver1=driver1.upper(),
         driver2=driver2.upper(),
     )
     payload_bytes = serialize_json_compact(result)
-    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    cache_control = CachePolicy.for_year(target_year, get_latest_catalog_year())
     return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)

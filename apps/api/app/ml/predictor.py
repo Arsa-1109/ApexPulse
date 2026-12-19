@@ -700,7 +700,7 @@ def simulate_counterfactual(
                 gp_clean = k
                 break
         else:
-            gp_clean = "Mexico City"
+            raise ValueError(f"Unknown Grand Prix circuit: '{grand_prix}'.")
 
     total_laps = int(CIRCUIT_SPECS[gp_clean]["total_laps"])
     effective_actual_stints = (
@@ -938,7 +938,7 @@ def optimize_strategy(
                 gp_clean = k
                 break
         else:
-            gp_clean = "Mexico City"
+            raise ValueError(f"Unknown Grand Prix circuit: '{grand_prix}'.")
 
     spec = CIRCUIT_SPECS[gp_clean]
     total_laps = int(spec["total_laps"])

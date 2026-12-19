@@ -1016,6 +1016,30 @@ def test_telemetry_delta_sign_strict_gp_and_sector_provenance():
     assert "unavailable" in sm["provenance_note"].lower()
 
 
+def test_dynamic_latest_race_defaults_and_404_unknown_strategy_gp():
+    """Commit 3.2: Verify default GP equals latest catalog race and unknown GP returns 404."""
+    from app.core.data_store import get_latest_race
+
+    latest_yr, latest_gp = get_latest_race()
+    r_rt = client.get("/api/v1/analytics/race-trace")
+    assert r_rt.status_code == 200
+    assert r_rt.json()["year"] == latest_yr
+    assert r_rt.json()["grand_prix"] == latest_gp
+
+    r_sim_bad = client.post(
+        "/api/v1/strategy/simulate",
+        json={"year": 2026, "grand_prix": "Nonexistent Circuit", "driver": "VER"},
+    )
+    assert r_sim_bad.status_code == 404
+
+    r_opt_bad = client.post(
+        "/api/v1/strategy/optimize",
+        json={"year": 2026, "grand_prix": "Nonexistent Circuit", "driver": "VER"},
+    )
+    assert r_opt_bad.status_code == 404
+
+
+
 
 
 

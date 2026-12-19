@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.core.data_store import get_latest_race
 from app.core.http_cache import CachePolicy, json_cached_response, serialize_json_compact
 from app.ml.predictor import get_backtest_metrics, optimize_strategy, simulate_counterfactual
 
@@ -31,8 +32,8 @@ class CautionWindow(BaseModel):
 
 
 class CounterfactualSimulateRequest(BaseModel):
-    year: int = Field(default=2026, ge=2018, le=2026)
-    grand_prix: str = Field(default="Mexico City", description="Grand Prix circuit name")
+    year: Optional[int] = Field(default=None, ge=2018, le=2026)
+    grand_prix: Optional[str] = Field(default=None, description="Grand Prix circuit name (defaults to latest race)")
     driver: str = Field(default="NOR", min_length=3, max_length=3)
     actual_stints: List[StintSpec] = Field(default_factory=list)
     counterfactual_stints: List[StintSpec] = Field(
@@ -49,8 +50,8 @@ class CounterfactualSimulateRequest(BaseModel):
 
 
 class StrategyOptimizeRequest(BaseModel):
-    year: int = Field(default=2026, ge=2018, le=2026)
-    grand_prix: str = Field(default="Mexico City", description="Grand Prix circuit name")
+    year: Optional[int] = Field(default=None, ge=2018, le=2026)
+    grand_prix: Optional[str] = Field(default=None, description="Grand Prix circuit name (defaults to latest race)")
     driver: str = Field(default="NOR", min_length=3, max_length=3)
     actual_stints: List[StintSpec] = Field(default_factory=list)
     caution_windows: List[CautionWindow] = Field(default_factory=list)
@@ -73,19 +74,24 @@ def simulate_strategy_endpoint(
     and DRY/DAMP/WET track crossover physics.
     """
     try:
+        latest_year, latest_gp = get_latest_race()
+        target_year = int(payload.year) if payload.year is not None else latest_year
+        target_gp = payload.grand_prix.strip() if payload.grand_prix and payload.grand_prix.strip() else latest_gp
         actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]
         cf_dicts = [
             s.model_dump(exclude_none=True) for s in payload.counterfactual_stints
         ]
         return simulate_counterfactual(
-            year=payload.year,
-            grand_prix=payload.grand_prix,
+            year=target_year,
+            grand_prix=target_gp,
             driver=payload.driver,
             actual_stints=actual_dicts,
             counterfactual_stints=cf_dicts,
             caution_windows=[cw.model_dump() for cw in payload.caution_windows],
             track_condition=payload.track_condition,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"Counterfactual simulation failed: {exc}"
@@ -101,16 +107,21 @@ def optimize_strategy_endpoint(
     under current weather/caution conditions and return the top 3 ranked plans.
     """
     try:
+        latest_year, latest_gp = get_latest_race()
+        target_year = int(payload.year) if payload.year is not None else latest_year
+        target_gp = payload.grand_prix.strip() if payload.grand_prix and payload.grand_prix.strip() else latest_gp
         actual_dicts = [s.model_dump(exclude_none=True) for s in payload.actual_stints]
         return optimize_strategy(
-            year=payload.year,
-            grand_prix=payload.grand_prix,
+            year=target_year,
+            grand_prix=target_gp,
             driver=payload.driver,
             actual_stints=actual_dicts,
             caution_windows=[cw.model_dump() for cw in payload.caution_windows],
             track_condition=payload.track_condition,
             max_stops=payload.max_stops,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=500, detail=f"Strategy optimization failed: {exc}"
