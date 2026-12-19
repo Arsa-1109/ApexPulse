@@ -22,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from app.core.config import settings
-from app.core.data_store import get_laps_partition
+from app.core.data_store import get_catalog_race_driver_index, get_laps_partition
 from scripts.build_dataset import (
     CIRCUIT_SPECS,
     build_all,
@@ -160,11 +160,44 @@ def _load_telemetry_slice(year: int, canonical_gp: str, drivers: List[str]) -> p
     return frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
 
 
+CANONICAL_GP_ALIASES: Dict[str, str] = {
+    "saudi arabia": "Jeddah",
+    "brazil": "Interlagos",
+    "sao paulo": "Interlagos",
+    "abu dhabi": "Yas Marina",
+    "qatar": "Lusail",
+    "austria": "Spielberg",
+    "hungary": "Budapest",
+    "japan": "Suzuka",
+    "australia": "Melbourne",
+    "china": "Shanghai",
+    "spain": "Barcelona",
+    "great britain": "Silverstone",
+    "britain": "Silverstone",
+    "netherlands": "Zandvoort",
+    "azerbaijan": "Baku",
+    "belgium": "Spa",
+    "spa-francorchamps": "Spa",
+    "canada": "Montreal",
+    "italy": "Monza",
+    "mexico": "Mexico City",
+    "united states": "Austin",
+    "usa": "Austin",
+    "cota": "Austin",
+    "malaysia": "Sepang",
+}
+
+
 def _resolve_canonical_gp(grand_prix: str) -> Optional[str]:
     target = grand_prix.strip().lower()
+    if not target:
+        return None
     for key in CIRCUIT_SPECS.keys():
-        if key.lower() == target or target in key.lower():
+        if key.lower() == target:
             return key
+    alias = CANONICAL_GP_ALIASES.get(target)
+    if alias and alias in CIRCUIT_SPECS:
+        return alias
     return None
 
 
@@ -244,7 +277,13 @@ def get_dual_driver_comparison(
     t0 = time.perf_counter()
     d1_code = driver1.upper()
     d2_code = driver2.upper()
-    canonical_gp = _resolve_canonical_gp(grand_prix) or grand_prix
+    canonical_gp = _resolve_canonical_gp(grand_prix)
+    if canonical_gp is None:
+        return {
+            "error": f"Unknown Grand Prix circuit: '{grand_prix}'.",
+            "status_code": 404,
+            "valid_circuits": sorted(CIRCUIT_SPECS.keys()),
+        }
     stride = max(1, int(round(step_meters)))
     effective_step = float(stride)
 
@@ -336,14 +375,22 @@ def get_dual_driver_comparison(
                 telemetry_source = "openf1_real"
             else:
                 telemetry_source = "fia_geojson_physics_modelled"
-            is_projected = (canonical_gp in ("Madrid", "Sepang")) or (int(year) >= 2026)
+            race_idx, _ = get_catalog_race_driver_index()
+            race_meta = race_idx.get((int(year), canonical_gp.lower()))
+            if canonical_gp in ("Madrid", "Sepang"):
+                is_projected = True
+            elif race_meta is not None:
+                is_projected = not bool(race_meta.get("completed", False))
+            else:
+                is_projected = False
 
             d1_slice = _enrich_aero_and_soc_columns(d1_slice)
             d2_slice = _enrich_aero_and_soc_columns(d2_slice)
 
+            # Unified convention: driver1 - driver2 (negative means driver1 is faster/ahead)
             delta_trace = np.round(
-                d2_slice["ElapsedTime"].to_numpy(dtype=np.float64)
-                - d1_slice["ElapsedTime"].to_numpy(dtype=np.float64),
+                d1_slice["ElapsedTime"].to_numpy(dtype=np.float64)
+                - d2_slice["ElapsedTime"].to_numpy(dtype=np.float64),
                 3 if response_format == "columnar" else 4,
             )
             d1_lap_time = round(float(d1_slice["ElapsedTime"].iloc[-1]), 3)
@@ -403,6 +450,7 @@ def get_dual_driver_comparison(
                 "session": f"{year} {canonical_gp} - {session_type}",
                 "source": source_tag,
                 "format": response_format,
+                "delta_convention": "driver1_minus_driver2",
                 "telemetry_source": telemetry_source,
                 "estimated_channels": ["AeroMode", "BatterySoC"],
                 "is_projected_circuit": is_projected,

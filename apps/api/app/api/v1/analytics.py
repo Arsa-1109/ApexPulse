@@ -457,7 +457,7 @@ def _compute_race_trace_cached(
         ref_lap_s = float(sub["lap_time_s"].median())
 
     series: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], observed=True, sort=False):
         d_sorted = d_grp.sort_values("lap_number")
         if d_sorted.empty:
             continue
@@ -533,22 +533,46 @@ def _compute_sector_matrix_cached(
     if sub.empty:
         return {"year": year, "grand_prix": target_gp, "drivers": [], "data_source": "physics_modelled"}
 
-    data_source = _resolve_slice_data_source(sub)
+    has_real_sectors = (
+        all(c in sub.columns for c in ("s1_time_s", "s2_time_s", "s3_time_s"))
+        and float(sub["s1_time_s"].notna().mean()) >= 0.8
+        and float(sub["s2_time_s"].notna().mean()) >= 0.8
+        and float(sub["s3_time_s"].notna().mean()) >= 0.8
+    )
+    if has_real_sectors:
+        data_source = "openf1_real"
+        is_estimated = False
+        provenance_note = "Aggregated from official S1/S2/S3 sector splits."
+    else:
+        data_source = "modeled_from_lap_times"
+        is_estimated = True
+        provenance_note = (
+            "Estimated from official lap times; raw S1/S2/S3 sector timing unavailable for this session."
+        )
     rows: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], observed=True, sort=False):
+        if d_grp.empty:
+            continue
         actual_best = float(d_grp["lap_time_s"].min())
-        prof = DRIVER_PROFILES.get(str(drv).upper(), {})
-        s1_ratio = 0.285 - float(prof.get("top_speed_delta", 1.0)) * 0.0004
-        s2_ratio = 0.382 - float(prof.get("med_speed_balance", 1.0)) * 0.0005
+        if has_real_sectors:
+            s1_best = round(float(d_grp["s1_time_s"].dropna().min()), 3)
+            s2_best = round(float(d_grp["s2_time_s"].dropna().min()), 3)
+            s3_best = round(float(d_grp["s3_time_s"].dropna().min()), 3)
+            ideal_lap_s = round(s1_best + s2_best + s3_best, 3)
+            unclaimed_s = round(max(0.0, actual_best - ideal_lap_s), 3)
+        else:
+            prof = DRIVER_PROFILES.get(str(drv).upper(), {})
+            s1_ratio = 0.285 - float(prof.get("top_speed_delta", 1.0)) * 0.0004
+            s2_ratio = 0.382 - float(prof.get("med_speed_balance", 1.0)) * 0.0005
 
-        laps_arr = d_grp["lap_time_s"].to_numpy(dtype=float)
-        iqr_s = float(np.percentile(laps_arr, 75) - np.percentile(laps_arr, 25)) if len(laps_arr) >= 4 else 0.35
-        unclaimed_s = round(min(0.42, max(0.04, iqr_s * 0.28)), 3)
-        ideal_lap_s = round(actual_best - unclaimed_s, 3)
+            laps_arr = d_grp["lap_time_s"].to_numpy(dtype=float)
+            iqr_s = float(np.percentile(laps_arr, 75) - np.percentile(laps_arr, 25)) if len(laps_arr) >= 4 else 0.35
+            unclaimed_s = round(min(0.42, max(0.04, iqr_s * 0.28)), 3)
+            ideal_lap_s = round(actual_best - unclaimed_s, 3)
 
-        s1_best = round(ideal_lap_s * s1_ratio, 3)
-        s2_best = round(ideal_lap_s * s2_ratio, 3)
-        s3_best = round(ideal_lap_s - s1_best - s2_best, 3)
+            s1_best = round(ideal_lap_s * s1_ratio, 3)
+            s2_best = round(ideal_lap_s * s2_ratio, 3)
+            s3_best = round(ideal_lap_s - s1_best - s2_best, 3)
         dom_comp = str(d_grp.loc[d_grp["lap_time_s"].idxmin(), "compound"])
 
         rows.append(
@@ -575,7 +599,14 @@ def _compute_sector_matrix_cached(
             r["is_purple_s2"] = abs(r["best_s2_s"] - min_s2) < 1e-3
             r["is_purple_s3"] = abs(r["best_s3_s"] - min_s3) < 1e-3
 
-    return {"year": year, "grand_prix": target_gp, "drivers": rows, "data_source": data_source}
+    return {
+        "year": year,
+        "grand_prix": target_gp,
+        "drivers": rows,
+        "data_source": data_source,
+        "is_estimated": is_estimated,
+        "provenance_note": provenance_note,
+    }
 
 
 @router.get("/sector-matrix")

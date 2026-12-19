@@ -988,6 +988,35 @@ def test_sqlite_wal_indexes_and_historical_standings_zero_http():
     assert len(r_2024.json()["drivers"]) > 0
 
 
+def test_telemetry_delta_sign_strict_gp_and_sector_provenance():
+    """Commit 3.1: Verify DeltaTime = d1 - d2 sign parity, 404 unknown GP, completed 2026 race, and truthful sector matrix."""
+    r = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["delta_convention"] == "driver1_minus_driver2"
+    end_delta = d["channels"]["delta_time_s"][-1]
+    lap_delta = d["lap_time_delta_seconds"]
+    assert abs(end_delta - lap_delta) <= 0.01
+
+    # Unknown short GP string must return 404 (not fuzzy-match "Bahrain")
+    r_bad = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=a&session_type=R&driver1=VER&driver2=HAM")
+    assert r_bad.status_code == 404
+
+    # Completed 2026 race must NOT be marked projected
+    r_2026 = client.get("/api/v1/telemetry/compare?year=2026&grand_prix=Yas%20Marina&session_type=R&driver1=VER&driver2=NOR")
+    assert r_2026.status_code == 200
+    assert r_2026.json()["is_projected_circuit"] is False
+
+    # Sector matrix without raw S1/S2/S3 columns must report modeled_from_lap_times truthfully
+    r_sm = client.get("/api/v1/analytics/sector-matrix?year=2024&gp=Monza")
+    assert r_sm.status_code == 200
+    sm = r_sm.json()
+    assert sm["data_source"] == "modeled_from_lap_times"
+    assert sm["is_estimated"] is True
+    assert "unavailable" in sm["provenance_note"].lower()
+
+
+
 
 
 
