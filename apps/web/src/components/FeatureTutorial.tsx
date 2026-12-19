@@ -58,19 +58,10 @@ export function FeatureTutorial({ routeKey, heading, cards, tour, onLoadDemo }: 
     }
   }, [storageKey]);
 
-  // First visit per route.
+  // Non-blocking: do not auto-open modal dialog on first visit; users can launch tour via header trigger.
   useEffect(() => {
-    let seen = false;
-    try {
-      seen = localStorage.getItem(storageKey) === "1";
-    } catch {
-      seen = false;
-    }
-    if (!seen) {
-      setMode("welcome");
-      markSeen();
-    }
-  }, [storageKey, markSeen]);
+    markSeen();
+  }, [markSeen]);
 
   // Layer 1 uses the native dialog top layer.
   useEffect(() => {
