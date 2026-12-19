@@ -111,6 +111,7 @@ export function TelemetryCanvas() {
   const liveHudRef = useRef<HTMLSpanElement | null>(null);
   const cursorCaptionRef = useRef<HTMLParagraphElement | null>(null);
   const kpiValueRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const lastKpiFlushRef = useRef<number>(0);
   const playCursorRef = useRef<number>(850);
   const requestId = useRef(0);
 
@@ -860,38 +861,51 @@ export function TelemetryCanvas() {
       const distVal = Math.round(d1Pt?.Distance ?? idx1);
       const s1 = d1Pt?.Speed ?? 0;
       const s2 = d2Pt?.Speed ?? 0;
+      const t1 = d1Pt?.Throttle ?? 0;
+      const t2 = d2Pt?.Throttle ?? 0;
+      const b1 = d1Pt?.Brake ?? 0;
+      const b2 = d2Pt?.Brake ?? 0;
+      const soc1 = d1Pt?.BatterySoC ?? 90;
+      const soc2 = d2Pt?.BatterySoC ?? 90;
       const dt = d2Pt?.DeltaTime ?? 0;
-      if (liveHudRef.current) {
-        liveHudRef.current.textContent = `${distVal}m · ${driver1} ${Math.round(s1)} / ${driver2} ${Math.round(s2)} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
-      }
-      // Keep all 8 KPI cards and map cursor caption live at 60fps during Ghost Lap playback
-      const kpis = kpiValueRefs.current;
-      if (kpis[0]) kpis[0].textContent = `${d1Pt?.Distance ?? idx1} m`;
-      if (kpis[1]) kpis[1].textContent = `${s1} / ${s2}`;
-      if (kpis[2]) kpis[2].textContent = `${d1Pt?.Throttle ?? 0} / ${d2Pt?.Throttle ?? 0}`;
-      if (kpis[3]) kpis[3].textContent = `${d1Pt?.Brake ?? 0} / ${d2Pt?.Brake ?? 0}`;
-      if (kpis[4]) kpis[4].textContent = `${d1Pt?.nGear ?? "–"} / ${d2Pt?.nGear ?? "–"}`;
-      if (kpis[5]) kpis[5].textContent = `${dt >= 0 ? "+" : ""}${dt.toFixed(3)} s`;
-      if (kpis[6]) {
-        const d1Aero = d1Pt?.AeroMode ?? (d1Pt?.DRS ? "X" : "Z");
-        const d2Aero = d2Pt?.AeroMode ?? (d2Pt?.DRS ? "X" : "Z");
-        kpis[6].textContent = `${d1Aero} [${d1Pt?.DRS ? "DRS" : "OFF"}] / ${d2Aero}`;
-        kpis[6].className = `font-mono text-base font-bold tabular-nums ${
-          d1Pt?.AeroMode === "X" ? "text-gain" : "text-ink"
-        }`;
-      }
-      if (kpis[7]) kpis[7].textContent = `${d1Pt?.BatterySoC ?? 90}% / ${d2Pt?.BatterySoC ?? 90}%`;
-      if (cursorCaptionRef.current && corners.length > 0) {
-        let bestCorner = corners[0];
-        let bestDist = Math.abs(bestCorner.distM - distVal);
-        for (let ci = 1; ci < corners.length; ci++) {
-          const cd = Math.abs(corners[ci].distM - distVal);
-          if (cd < bestDist) {
-            bestDist = cd;
-            bestCorner = corners[ci];
-          }
+      const padFig = (val: number, width: number) =>
+        String(Math.round(val)).padStart(width, "\u2007");
+      const nowMs = performance.now();
+      const shouldFlushText = !playing || nowMs - lastKpiFlushRef.current >= 66;
+      if (shouldFlushText) {
+        lastKpiFlushRef.current = nowMs;
+        if (liveHudRef.current) {
+          liveHudRef.current.textContent = `${padFig(distVal, 4)}m · ${driver1} ${padFig(s1, 3)} / ${driver2} ${padFig(s2, 3)} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
         }
-        cursorCaptionRef.current.textContent = `Cursor at ${distVal}m · Nearest apex: ${bestCorner.name} (${bestCorner.distM}m)`;
+        // Keep all 8 KPI cards and map cursor caption live with fixed-width broadcast formatting (~15Hz during playback for readability)
+        const kpis = kpiValueRefs.current;
+        if (kpis[0]) kpis[0].textContent = `${padFig(distVal, 4)} m`;
+        if (kpis[1]) kpis[1].textContent = `${padFig(s1, 3)} / ${padFig(s2, 3)}`;
+        if (kpis[2]) kpis[2].textContent = `${padFig(t1, 3)} / ${padFig(t2, 3)}`;
+        if (kpis[3]) kpis[3].textContent = `${padFig(b1, 3)} / ${padFig(b2, 3)}`;
+        if (kpis[4]) kpis[4].textContent = `${d1Pt?.nGear ?? "–"} / ${d2Pt?.nGear ?? "–"}`;
+        if (kpis[5]) kpis[5].textContent = `${dt >= 0 ? "+" : ""}${dt.toFixed(3)} s`;
+        if (kpis[6]) {
+          const d1Aero = d1Pt?.AeroMode ?? (d1Pt?.DRS ? "X" : "Z");
+          const d2Aero = d2Pt?.AeroMode ?? (d2Pt?.DRS ? "X" : "Z");
+          kpis[6].textContent = `${d1Aero} ${d1Pt?.DRS ? "DRS" : "OFF"} / ${d2Aero}`;
+          kpis[6].className = `font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
+            d1Pt?.AeroMode === "X" ? "text-gain" : "text-ink"
+          }`;
+        }
+        if (kpis[7]) kpis[7].textContent = `${soc1.toFixed(1)} / ${soc2.toFixed(1)}%`;
+        if (cursorCaptionRef.current && corners.length > 0) {
+          let bestCorner = corners[0];
+          let bestDist = Math.abs(bestCorner.distM - distVal);
+          for (let ci = 1; ci < corners.length; ci++) {
+            const cd = Math.abs(corners[ci].distM - distVal);
+            if (cd < bestDist) {
+              bestDist = cd;
+              bestCorner = corners[ci];
+            }
+          }
+          cursorCaptionRef.current.textContent = `Cursor at ${padFig(distVal, 4)}m · Nearest apex: ${bestCorner.name} (${bestCorner.distM}m)`;
+        }
       }
 
       const ov = playheadCanvasRef.current;
@@ -1615,56 +1629,64 @@ export function TelemetryCanvas() {
             <span
               ref={liveHudRef}
               aria-live="off"
-              className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap"
+              className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap md:min-w-[305px] md:text-right"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
-            {[
-              { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
-              {
-                label: "Speed (km/h)",
-                value: `${activeD1?.Speed ?? 0} / ${activeD2?.Speed ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Throttle %",
-                value: `${activeD1?.Throttle ?? 0} / ${activeD2?.Throttle ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Brake",
-                value: `${activeD1?.Brake ?? 0} / ${activeD2?.Brake ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Gear",
-                value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`,
-                tone: "pair",
-              },
-              {
-                label: `Cum. Gap (${driver2} vs ${driver1})`,
-                value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
-                tone: "gain",
-              },
-              {
-                label: "Aero (X/Z) & DRS",
-                value: `${activeD1?.AeroMode ?? (activeD1?.DRS ? "X" : "Z")} [${activeD1?.DRS ? "DRS" : "OFF"}] / ${activeD2?.AeroMode ?? (activeD2?.DRS ? "X" : "Z")}`,
-                tone: activeD1?.AeroMode === "X" ? "gain" : "",
-              },
-              {
-                label: "350kW Battery SoC",
-                value: `${activeD1?.BatterySoC ?? 90}% / ${activeD2?.BatterySoC ?? 90}%`,
-                tone: "",
-              },
-            ].map((s, idx) => (
-              <div key={s.label} className="flex flex-col rounded-xl bg-well px-3 py-2">
-                <span className="text-[11px] font-semibold text-muted">{s.label}</span>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+            {(() => {
+              const padFig = (val: number, width: number) =>
+                String(Math.round(val)).padStart(width, "\u2007");
+              return [
+                {
+                  label: "Distance",
+                  value: `${padFig(activeD1?.Distance ?? clampedHover, 4)} m`,
+                  tone: "",
+                },
+                {
+                  label: "Speed (km/h)",
+                  value: `${padFig(activeD1?.Speed ?? 0, 3)} / ${padFig(activeD2?.Speed ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Throttle %",
+                  value: `${padFig(activeD1?.Throttle ?? 0, 3)} / ${padFig(activeD2?.Throttle ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Brake %",
+                  value: `${padFig(activeD1?.Brake ?? 0, 3)} / ${padFig(activeD2?.Brake ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Gear",
+                  value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`,
+                  tone: "pair",
+                },
+                {
+                  label: `Gap (${driver2} vs ${driver1})`,
+                  value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
+                  tone: "gain",
+                },
+                {
+                  label: "Aero & DRS",
+                  value: `${activeD1?.AeroMode ?? (activeD1?.DRS ? "X" : "Z")} ${activeD1?.DRS ? "DRS" : "OFF"} / ${activeD2?.AeroMode ?? (activeD2?.DRS ? "X" : "Z")}`,
+                  tone: activeD1?.AeroMode === "X" ? "gain" : "",
+                },
+                {
+                  label: "Battery SoC",
+                  value: `${(activeD1?.BatterySoC ?? 90).toFixed(1)} / ${(activeD2?.BatterySoC ?? 90).toFixed(1)}%`,
+                  tone: "",
+                },
+              ];
+            })().map((s, idx) => (
+              <div key={s.label} className="flex min-w-0 flex-col justify-between gap-0.5 rounded-xl bg-well px-3 py-2">
+                <span className="truncate whitespace-nowrap text-[11px] font-semibold text-muted">{s.label}</span>
                 <span
                   ref={(el) => {
                     kpiValueRefs.current[idx] = el;
                   }}
-                  className={`font-mono text-base font-bold tabular-nums ${
+                  className={`font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
                     s.tone === "gain" ? "text-gain" : "text-ink"
                   }`}
                 >
