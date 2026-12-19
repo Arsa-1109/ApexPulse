@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { Search, Shield, Trophy, Users, X } from "lucide-react";
+import Link from "next/link";
+import { ArrowUpRight, Search, Shield, Trophy, Users, X } from "lucide-react";
 import { apexApi, StandingsResponse } from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
 import { getTeamColor, SEASON_YEARS, SeasonYear } from "@/lib/racing";
@@ -26,26 +27,32 @@ export function StandingsBoard({
   const [searchQuery, setSearchQuery] = useState("");
   const [standings, setStandings] = useState<StandingsResponse | null>(initialData ?? null);
   const [loading, setLoading] = useState<boolean>(!initialData);
+  const [error, setError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
 
   useEffect(() => {
-    if (initialData && initialData.year === activeYear) {
+    if (initialData && initialData.year === activeYear && retryTick === 0) {
       setStandings(initialData);
       setLoading(false);
+      setError(null);
       return;
     }
     const ac = new AbortController();
     setLoading(true);
+    setError(null);
     apexApi.getStandings(activeYear, { signal: ac.signal }).then((res) => {
       if (ac.signal.aborted) return;
       setLoading(false);
       if (res.ok && res.data) {
         setStandings(res.data);
+      } else {
+        setError(res.error || "Unable to load standings.");
       }
     });
     return () => {
       ac.abort();
     };
-  }, [activeYear, initialData]);
+  }, [activeYear, initialData, retryTick]);
 
   const handleSelectYear = (yr: SeasonYear) => {
     if (onYearChange) {
@@ -219,71 +226,112 @@ export function StandingsBoard({
         {/* Tab Panel 1: All Drivers (Zero Horizontal Scrollbars) */}
         {tab === "drivers" && (
           <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-            {filteredDrivers.length === 0 ? (
+            {loading && !standings ? (
+              Array.from({ length: 10 }, (_, idx) => (
+                <div
+                  key={`skel-${idx}`}
+                  className="h-14 rounded-xl border border-hairline bg-well/60 motion-safe:animate-pulse"
+                />
+              ))
+            ) : error && !standings ? (
+              <div className="col-span-full flex flex-wrap items-center justify-between gap-3 rounded-xl border border-warn/40 bg-warn/10 p-4 text-xs text-warn">
+                <span>{error}</span>
+                <button
+                  type="button"
+                  onClick={() => setRetryTick((t) => t + 1)}
+                  className="rounded-full border border-warn/50 bg-surface px-3 py-1 font-mono text-[11px] font-bold text-ink"
+                >
+                  Retry
+                </button>
+              </div>
+            ) : filteredDrivers.length === 0 ? (
               <p className="col-span-full rounded-xl border border-dashed border-hairline-strong p-4 text-center text-xs text-muted">
                 No drivers matched &ldquo;{searchQuery}&rdquo;.
               </p>
             ) : filteredDrivers.map((d) => {
               const teamColor = getTeamColor(d.team);
               const pct = Math.max(2, Math.round((d.points / maxDriverPts) * 100));
+              const gap = Math.max(0, maxDriverPts - d.points);
               return (
                 <div
                   key={d.code}
-                  className="group relative flex items-center justify-between gap-3 overflow-hidden rounded-xl border border-hairline bg-well/75 px-3.5 py-2.5 transition-colors hover:border-hairline-strong hover:bg-well"
+                  className="group relative flex flex-col gap-1.5 overflow-hidden rounded-xl border border-hairline bg-well/75 px-3.5 py-2.5 transition-colors hover:border-hairline-strong hover:bg-well"
                 >
-                  {/* Left Team Color Accent Bar */}
-                  <span
-                    className="h-8 w-1 shrink-0 rounded-full"
-                    style={{ backgroundColor: teamColor }}
-                    aria-hidden="true"
-                  />
-
-                  {/* Position + Driver Name + Code + Team */}
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="flex items-center justify-between gap-3">
                     <span
-                      className={`w-7 shrink-0 font-mono text-xs font-extrabold tabular-nums ${
-                        d.position === 1
-                          ? "text-accent"
-                          : d.position <= 3
-                            ? "text-ink"
-                            : "text-muted"
-                      }`}
-                    >
-                      P{d.position}
-                    </span>
+                      className="h-8 w-1 shrink-0 rounded-full"
+                      style={{ backgroundColor: teamColor }}
+                      aria-hidden="true"
+                    />
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <span
+                        className={`w-7 shrink-0 font-mono text-xs font-extrabold tabular-nums ${
+                          d.position === 1
+                            ? "text-accent"
+                            : d.position <= 3
+                              ? "text-ink"
+                              : "text-muted"
+                        }`}
+                      >
+                        P{d.position}
+                      </span>
 
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-ink">
-                          {d.name}
-                        </span>
-                        <span className="shrink-0 rounded border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-2">
-                          {d.code}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2 text-[11px] text-muted">
-                        <span className="truncate">{d.team}</span>
-                        {d.wins > 0 && (
-                          <span className="shrink-0 font-mono text-[10px] font-semibold text-gain">
-                            · {d.wins} {d.wins === 1 ? "win" : "wins"}
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-semibold text-ink">
+                            {d.name}
                           </span>
-                        )}
+                          <span className="shrink-0 rounded border border-hairline bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink-2">
+                            {d.code}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2 text-[11px] text-muted">
+                          <span className="truncate">{d.team}</span>
+                          {d.wins > 0 && (
+                            <span className="shrink-0 font-mono text-[10px] font-semibold text-gain">
+                              · {d.wins} {d.wins === 1 ? "win" : "wins"}
+                            </span>
+                          )}
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums text-muted">
+                            · {d.position === 1 ? "LEAD" : `−${gap}`}
+                          </span>
+                        </div>
                       </div>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-3">
+                      <div className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-surface sm:block">
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{ width: `${pct}%`, backgroundColor: teamColor }}
+                        />
+                      </div>
+                      <span className="w-16 text-right font-mono text-xs font-bold tabular-nums text-ink">
+                        {d.points}{" "}
+                        <span className="font-normal text-muted">{d.points === 1 ? "pt" : "pts"}</span>
+                      </span>
                     </div>
                   </div>
 
-                  {/* Proportional Points Bar & Points Value */}
-                  <div className="flex shrink-0 items-center gap-3">
-                    <div className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-surface sm:block">
-                      <div
-                        className="h-full rounded-full transition-all duration-300"
-                        style={{ width: `${pct}%`, backgroundColor: teamColor }}
-                      />
-                    </div>
-                    <span className="w-16 text-right font-mono text-xs font-bold tabular-nums text-ink">
-                      {d.points}{" "}
-                      <span className="font-normal text-muted">{d.points === 1 ? "pt" : "pts"}</span>
-                    </span>
+                  <div className="flex items-center gap-1.5 pl-11 text-[10px] font-mono">
+                    <Link
+                      href={`/simulator?year=${activeYear}&driver=${encodeURIComponent(d.code)}`}
+                      className="rounded border border-hairline bg-surface/80 px-1.5 py-0.5 text-ink-2 hover:border-accent hover:text-accent"
+                    >
+                      Sim
+                    </Link>
+                    <Link
+                      href={`/telemetry?year=${activeYear}&driver1=${encodeURIComponent(d.code)}`}
+                      className="rounded border border-hairline bg-surface/80 px-1.5 py-0.5 text-ink-2 hover:border-accent hover:text-accent"
+                    >
+                      Telemetry
+                    </Link>
+                    <Link
+                      href={`/analytics?year=${activeYear}&driver=${encodeURIComponent(d.code)}`}
+                      className="rounded border border-hairline bg-surface/80 px-1.5 py-0.5 text-ink-2 hover:border-accent hover:text-accent"
+                    >
+                      Analytics
+                    </Link>
                   </div>
                 </div>
               );
