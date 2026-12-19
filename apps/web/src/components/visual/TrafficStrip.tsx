@@ -2,6 +2,7 @@
 
 import React, { useState } from "react";
 import { PitRejoinStop } from "@/lib/api";
+import { getContrastTextColor } from "@/lib/color-contrast";
 import { DRIVER_LIST, getTeamColor } from "@/lib/racing";
 import { TyreRing } from "@/components/visual/TyreRing";
 
@@ -226,8 +227,11 @@ export const TrafficStrip = React.memo(function TrafficStrip({
             {/* YOU (Center 50% on primary axis) */}
             <div className="absolute top-1/2 left-1/2 z-20 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center">
               <span
-                className="rounded-lg border-2 border-white/90 px-2.5 py-0.5 font-mono text-[11px] font-extrabold text-white shadow-md whitespace-nowrap"
-                style={{ backgroundColor: driverColor }}
+                className="rounded-lg border-2 border-white/90 px-2.5 py-0.5 font-mono text-[11px] font-extrabold shadow-md whitespace-nowrap"
+                style={{
+                  backgroundColor: driverColor,
+                  color: getContrastTextColor(driverColor),
+                }}
               >
                 YOU · {driver}
               </span>
