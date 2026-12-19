@@ -9,7 +9,13 @@ import {
   TelemetryCompareResponse,
   TelemetrySamplePoint,
 } from "@/lib/api";
-import { AUTHENTIC_CIRCUITS } from "@/lib/circuits";
+import {
+  CIRCUIT_META,
+  getFallbackCircuit,
+  loadCircuitGeometry,
+  type CircuitGeometry,
+  type CircuitMetadata,
+} from "@/lib/circuits";
 import {
   CIRCUIT_DEFAULTS,
   DRIVER_LIST,
@@ -23,6 +29,8 @@ import {
 } from "@/lib/racing";
 import { useAppUi, useRegisterPageContext, useTheme } from "@/components/AppProviders";
 import { FeatureTutorial } from "@/components/FeatureTutorial";
+import { CornerDeltaTable } from "@/components/telemetry/CornerDeltaTable";
+import { computeCornerDeltas, findNearestDistanceIndex } from "@/lib/telemetry-analysis";
 import { CustomSelect, SelectOption } from "@/components/ui/CustomSelect";
 import { CircuitMapMode, F1CircuitMap, MicroSectorDominance } from "@/components/visual/F1CircuitMap";
 
@@ -101,6 +109,9 @@ export function TelemetryCanvas() {
   const ghost2Ref = useRef<SVGGElement | null>(null);
   const scrubberRef = useRef<HTMLInputElement | null>(null);
   const liveHudRef = useRef<HTMLSpanElement | null>(null);
+  const cursorCaptionRef = useRef<HTMLParagraphElement | null>(null);
+  const kpiValueRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const lastKpiFlushRef = useRef<number>(0);
   const playCursorRef = useRef<number>(850);
   const requestId = useRef(0);
 
@@ -153,23 +164,27 @@ export function TelemetryCanvas() {
 
   // Fetch available laps catalog for lap-picker dropdowns
   useEffect(() => {
-    let cancelled = false;
+    const ac = new AbortController();
     apexApi
-      .getTelemetryLaps({
-        year: seasonYear,
-        grand_prix: grandPrix,
-        driver1,
-        driver2,
-      })
+      .getTelemetryLaps(
+        {
+          year: seasonYear,
+          grand_prix: grandPrix,
+          session_type: sessionType,
+          driver1,
+          driver2,
+        },
+        { signal: ac.signal }
+      )
       .then((res) => {
-        if (!cancelled && res.ok && res.data) {
+        if (!ac.signal.aborted && res.ok && res.data) {
           setAvailableLaps(res.data.drivers || {});
         }
       });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
-  }, [seasonYear, grandPrix, driver1, driver2]);
+  }, [seasonYear, grandPrix, sessionType, driver1, driver2]);
 
   const seasonRaces = useMemo(() => {
     const list = catalog?.seasons?.[String(seasonYear)]?.races ?? [];
@@ -218,24 +233,34 @@ export function TelemetryCanvas() {
     }
   }, [catalog, seasonRaces, seasonYear, grandPrix, driver1, driver2]);
 
-  // Fetch telemetry comparison from backend
+  // Fetch telemetry comparison from backend (columnar payload + AbortController)
   useEffect(() => {
     setZoomDomain(null);
     const id = ++requestId.current;
+    const ac = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      const res = await apexApi.compareTelemetry({
-        year: seasonYear,
-        grand_prix: grandPrix,
-        session_type: sessionType,
-        driver1,
-        driver2,
-        driver1_lap: driver1Lap === "fastest" ? null : driver1Lap,
-        driver2_lap: driver2Lap === "fastest" ? null : driver2Lap,
-      });
-      if (id !== requestId.current) return;
+      const res = await apexApi.compareTelemetry(
+        {
+          year: seasonYear,
+          grand_prix: grandPrix,
+          session_type: sessionType,
+          driver1,
+          driver2,
+          driver1_lap: driver1Lap === "fastest" ? null : driver1Lap,
+          driver2_lap: driver2Lap === "fastest" ? null : driver2Lap,
+          format: "columnar",
+        },
+        { signal: ac.signal }
+      );
+      if (ac.signal.aborted || id !== requestId.current) return;
       setLoading(false);
-      if (res.ok && res.data && res.data.driver1?.telemetry?.length) {
+      const hasData =
+        res.ok &&
+        res.data &&
+        (Boolean(res.data.channels?.distance_m?.length) ||
+          Boolean(res.data.driver1?.telemetry?.length));
+      if (hasData && res.data) {
         setTelemetryData(res.data);
         setApiError(null);
       } else {
@@ -243,18 +268,84 @@ export function TelemetryCanvas() {
         setTelemetryData(null);
       }
     }, 150);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      ac.abort();
+    };
   }, [seasonYear, grandPrix, driver1, driver2, sessionType, driver1Lap, driver2Lap, retryTick]);
 
-  const circuit = AUTHENTIC_CIRCUITS[grandPrix] ?? AUTHENTIC_CIRCUITS["Mexico City"];
+  const [circuitGeom, setCircuitGeom] = useState<CircuitGeometry | null>(null);
+  const activeCircuitMeta = CIRCUIT_META[grandPrix] ?? CIRCUIT_META["Mexico City"] ?? CIRCUIT_META.Monza;
+  useEffect(() => {
+    let cancelled = false;
+    loadCircuitGeometry(activeCircuitMeta.name).then((geom) => {
+      if (!cancelled) setCircuitGeom(geom);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeCircuitMeta.name]);
+  const circuit: CircuitMetadata = useMemo(
+    () => (circuitGeom ? { ...activeCircuitMeta, ...circuitGeom } : getFallbackCircuit(activeCircuitMeta.name)),
+    [activeCircuitMeta, circuitGeom]
+  );
   const corners = circuit.corners;
 
-  const d1Samples = useMemo(() => telemetryData?.driver1.telemetry ?? [], [telemetryData]);
-  const d2Samples = useMemo(() => telemetryData?.driver2.telemetry ?? [], [telemetryData]);
+  const { d1Samples, d2Samples } = useMemo(() => {
+    if (!telemetryData) return { d1Samples: [], d2Samples: [] };
+    if (telemetryData.driver1?.telemetry?.length && telemetryData.driver2?.telemetry?.length) {
+      return {
+        d1Samples: telemetryData.driver1.telemetry,
+        d2Samples: telemetryData.driver2.telemetry,
+      };
+    }
+    const ch = telemetryData.channels;
+    if (!ch || !ch.distance_m?.length) return { d1Samples: [], d2Samples: [] };
+    const n = ch.distance_m.length;
+    const s1 = new Array(n);
+    const s2 = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const dist = ch.distance_m[i];
+      const tx = ch.track_x?.[i];
+      const ty = ch.track_y?.[i];
+      s1[i] = {
+        Distance: dist,
+        Speed: ch.driver1_speed[i],
+        Throttle: ch.driver1_throttle[i],
+        Brake: ch.driver1_brake[i],
+        nGear: ch.driver1_gear[i],
+        DRS: ch.driver1_drs?.[i],
+        AeroMode: ch.driver1_aero?.[i],
+        BatterySoC: ch.driver1_soc?.[i],
+        DeltaTime: 0,
+        X: tx,
+        Y: ty,
+      };
+      s2[i] = {
+        Distance: dist,
+        Speed: ch.driver2_speed[i],
+        Throttle: ch.driver2_throttle[i],
+        Brake: ch.driver2_brake[i],
+        nGear: ch.driver2_gear[i],
+        DRS: ch.driver2_drs?.[i],
+        AeroMode: ch.driver2_aero?.[i],
+        BatterySoC: ch.driver2_soc?.[i],
+        DeltaTime: ch.delta_time_s[i],
+        X: tx,
+        Y: ty,
+      };
+    }
+    return { d1Samples: s1, d2Samples: s2 };
+  }, [telemetryData]);
   const totalSamples = d1Samples.length;
   const clampedHover = Math.min(Math.max(0, hoverIndex), Math.max(0, totalSamples - 1));
   const activeD1 = d1Samples[clampedHover];
   const activeD2 = d2Samples[clampedHover];
+
+  const cornerDeltaRows = useMemo(
+    () => computeCornerDeltas(d1Samples, d2Samples, corners),
+    [d1Samples, d2Samples, corners]
+  );
 
   // Build CustomSelect options
   const seasonOptions: SelectOption[] = useMemo(() => {
@@ -288,7 +379,7 @@ export function TelemetryCanvas() {
       return {
         value: gp,
         label: `${seasonYear} ${gp}`,
-        sublabel: `${cSpec.lengthM.toLocaleString("en-US")}m · ${AUTHENTIC_CIRCUITS[gp]?.corners.length ?? 14} corners`,
+        sublabel: `${cSpec.lengthM.toLocaleString("en-US")}m · ${CIRCUIT_META[gp]?.turns ?? 14} corners`,
         badge:
           seasonYear === LATEST_RACE.year && gp === LATEST_RACE.grandPrix
             ? "LATEST"
@@ -609,8 +700,8 @@ export function TelemetryCanvas() {
       ctx.strokeRect(startX, 8, endX - startX, canvasHeight - 30);
     }
 
-    // Crosshair cursor (only when within zoom bounds)
-    if (clampedHover >= zoomStart && clampedHover <= zoomEnd) {
+    // Crosshair cursor (only when paused and within zoom bounds; moving playhead draws on overlay during playback)
+    if (!isPlaying && clampedHover >= zoomStart && clampedHover <= zoomEnd) {
       const hoverX = padL + ((clampedHover - zoomStart) / viewSpan) * plotW;
       ctx.save();
       ctx.strokeStyle = pal.crosshair;
@@ -626,6 +717,7 @@ export function TelemetryCanvas() {
     d1Samples,
     d2Samples,
     clampedHover,
+    isPlaying,
     resolvedTheme,
     canvasWidth,
     showAeroChannel,
@@ -766,12 +858,54 @@ export function TelemetryCanvas() {
       if (scrubberRef.current) {
         scrubberRef.current.value = String(idx1);
       }
-      if (liveHudRef.current) {
-        const distVal = Math.round(d1Pt?.Distance ?? idx1);
-        const s1 = Math.round(d1Pt?.Speed ?? 0);
-        const s2 = Math.round(d2Pt?.Speed ?? 0);
-        const dt = d2Pt?.DeltaTime ?? 0;
-        liveHudRef.current.textContent = `${distVal}m · ${driver1} ${s1} / ${driver2} ${s2} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
+      const distVal = Math.round(d1Pt?.Distance ?? idx1);
+      const s1 = d1Pt?.Speed ?? 0;
+      const s2 = d2Pt?.Speed ?? 0;
+      const t1 = d1Pt?.Throttle ?? 0;
+      const t2 = d2Pt?.Throttle ?? 0;
+      const b1 = d1Pt?.Brake ?? 0;
+      const b2 = d2Pt?.Brake ?? 0;
+      const soc1 = d1Pt?.BatterySoC ?? 90;
+      const soc2 = d2Pt?.BatterySoC ?? 90;
+      const dt = d2Pt?.DeltaTime ?? 0;
+      const padFig = (val: number, width: number) =>
+        String(Math.round(val)).padStart(width, "\u2007");
+      const nowMs = performance.now();
+      const shouldFlushText = !playing || nowMs - lastKpiFlushRef.current >= 66;
+      if (shouldFlushText) {
+        lastKpiFlushRef.current = nowMs;
+        if (liveHudRef.current) {
+          liveHudRef.current.textContent = `${padFig(distVal, 4)}m · ${driver1} ${padFig(s1, 3)} / ${driver2} ${padFig(s2, 3)} km/h · Δt ${dt >= 0 ? "+" : ""}${dt.toFixed(3)}s`;
+        }
+        // Keep all 8 KPI cards and map cursor caption live with fixed-width broadcast formatting (~15Hz during playback for readability)
+        const kpis = kpiValueRefs.current;
+        if (kpis[0]) kpis[0].textContent = `${padFig(distVal, 4)} m`;
+        if (kpis[1]) kpis[1].textContent = `${padFig(s1, 3)} / ${padFig(s2, 3)}`;
+        if (kpis[2]) kpis[2].textContent = `${padFig(t1, 3)} / ${padFig(t2, 3)}`;
+        if (kpis[3]) kpis[3].textContent = `${padFig(b1, 3)} / ${padFig(b2, 3)}`;
+        if (kpis[4]) kpis[4].textContent = `${d1Pt?.nGear ?? "–"} / ${d2Pt?.nGear ?? "–"}`;
+        if (kpis[5]) kpis[5].textContent = `${dt >= 0 ? "+" : ""}${dt.toFixed(3)} s`;
+        if (kpis[6]) {
+          const d1Aero = d1Pt?.AeroMode ?? (d1Pt?.DRS ? "X" : "Z");
+          const d2Aero = d2Pt?.AeroMode ?? (d2Pt?.DRS ? "X" : "Z");
+          kpis[6].textContent = `${d1Aero} ${d1Pt?.DRS ? "DRS" : "OFF"} / ${d2Aero}`;
+          kpis[6].className = `font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
+            d1Pt?.AeroMode === "X" ? "text-gain" : "text-ink"
+          }`;
+        }
+        if (kpis[7]) kpis[7].textContent = `${soc1.toFixed(1)} / ${soc2.toFixed(1)}%`;
+        if (cursorCaptionRef.current && corners.length > 0) {
+          let bestCorner = corners[0];
+          let bestDist = Math.abs(bestCorner.distM - distVal);
+          for (let ci = 1; ci < corners.length; ci++) {
+            const cd = Math.abs(corners[ci].distM - distVal);
+            if (cd < bestDist) {
+              bestDist = cd;
+              bestCorner = corners[ci];
+            }
+          }
+          cursorCaptionRef.current.textContent = `Cursor at ${padFig(distVal, 4)}m · Nearest apex: ${bestCorner.name} (${bestCorner.distM}m)`;
+        }
       }
 
       const ov = playheadCanvasRef.current;
@@ -805,7 +939,7 @@ export function TelemetryCanvas() {
         octx.restore();
       }
     },
-    [d1Samples, d2Samples, pathPoints, driver1, driver2, canvasWidth, canvasHeight, padL, zoomDomain]
+    [d1Samples, d2Samples, pathPoints, corners, driver1, driver2, canvasWidth, canvasHeight, padL, zoomDomain]
   );
 
   useEffect(() => {
@@ -825,7 +959,7 @@ export function TelemetryCanvas() {
     let lastTs = performance.now();
     const zStart = zoomDomain ? zoomDomain[0] : 0;
     const zEnd = zoomDomain ? zoomDomain[1] : d1Samples.length - 1;
-    if (playCursorRef.current < zStart || playCursorRef.current > zEnd) {
+    if (playCursorRef.current < zStart || playCursorRef.current >= zEnd - 2) {
       playCursorRef.current = zStart;
     }
 
@@ -1094,6 +1228,22 @@ export function TelemetryCanvas() {
       {/* Step 1 — Season, Grand Prix, Driver 1 & Driver 2 with CustomSelect */}
       <div data-tour-step="1" className="double-bezel-shell">
         <div className="double-bezel-core flex flex-col gap-4 p-4 sm:p-5">
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => {
+                const prevD1 = driver1;
+                const prevL1 = driver1Lap;
+                setDriver1(driver2);
+                setDriver2(prevD1);
+                setDriver1Lap(driver2Lap);
+                setDriver2Lap(prevL1);
+              }}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-hairline-strong bg-surface px-3 py-1 font-mono text-xs font-semibold text-ink hover:border-accent hover:text-accent"
+            >
+              Swap {driver1} ↔ {driver2}
+            </button>
+          </div>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <CustomSelect
               id="telemetry-year"
@@ -1115,7 +1265,7 @@ export function TelemetryCanvas() {
               onChange={(gp) => {
                 setGrandPrix(gp);
                 setSelectedCornerIdx(0);
-                setHoverIndex(AUTHENTIC_CIRCUITS[gp]?.corners[0]?.distM ?? 800);
+                setHoverIndex(800);
                 setDriver1Lap("fastest");
                 setDriver2Lap("fastest");
                 setZoomDomain(null);
@@ -1278,7 +1428,7 @@ export function TelemetryCanvas() {
                 <h2 className="text-sm font-semibold text-ink">
                   {circuit.officialName} · 3-Sector Broadcast Map
                 </h2>
-                <p className="font-mono text-[11px] text-ink-2">
+                <p ref={cursorCaptionRef} className="font-mono text-[11px] text-ink-2">
                   Cursor at {clampedHover}m · Nearest apex: {nearestCorner.name} ({nearestCorner.distM}m)
                 </p>
               </div>
@@ -1479,53 +1629,64 @@ export function TelemetryCanvas() {
             <span
               ref={liveHudRef}
               aria-live="off"
-              className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap"
+              className="font-mono text-xs font-semibold tabular-nums text-ink-2 whitespace-nowrap md:min-w-[305px] md:text-right"
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-8">
-            {[
-              { label: "Distance", value: `${activeD1?.Distance ?? clampedHover} m`, tone: "" },
-              {
-                label: "Speed (km/h)",
-                value: `${activeD1?.Speed ?? 0} / ${activeD2?.Speed ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Throttle %",
-                value: `${activeD1?.Throttle ?? 0} / ${activeD2?.Throttle ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Brake",
-                value: `${activeD1?.Brake ?? 0} / ${activeD2?.Brake ?? 0}`,
-                tone: "pair",
-              },
-              {
-                label: "Gear",
-                value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`,
-                tone: "pair",
-              },
-              {
-                label: `Cum. Gap (${driver2} vs ${driver1})`,
-                value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
-                tone: "gain",
-              },
-              {
-                label: "Aero (X/Z) & DRS",
-                value: `${activeD1?.AeroMode ?? (activeD1?.DRS ? "X" : "Z")} [${activeD1?.DRS ? "DRS" : "OFF"}] / ${activeD2?.AeroMode ?? (activeD2?.DRS ? "X" : "Z")}`,
-                tone: activeD1?.AeroMode === "X" ? "gain" : "",
-              },
-              {
-                label: "350kW Battery SoC",
-                value: `${activeD1?.BatterySoC ?? 90}% / ${activeD2?.BatterySoC ?? 90}%`,
-                tone: "",
-              },
-            ].map((s) => (
-              <div key={s.label} className="flex flex-col rounded-xl bg-well px-3 py-2">
-                <span className="text-[11px] font-semibold text-muted">{s.label}</span>
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-4 xl:grid-cols-8">
+            {(() => {
+              const padFig = (val: number, width: number) =>
+                String(Math.round(val)).padStart(width, "\u2007");
+              return [
+                {
+                  label: "Distance",
+                  value: `${padFig(activeD1?.Distance ?? clampedHover, 4)} m`,
+                  tone: "",
+                },
+                {
+                  label: "Speed (km/h)",
+                  value: `${padFig(activeD1?.Speed ?? 0, 3)} / ${padFig(activeD2?.Speed ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Throttle %",
+                  value: `${padFig(activeD1?.Throttle ?? 0, 3)} / ${padFig(activeD2?.Throttle ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Brake %",
+                  value: `${padFig(activeD1?.Brake ?? 0, 3)} / ${padFig(activeD2?.Brake ?? 0, 3)}`,
+                  tone: "pair",
+                },
+                {
+                  label: "Gear",
+                  value: `${activeD1?.nGear ?? "–"} / ${activeD2?.nGear ?? "–"}`,
+                  tone: "pair",
+                },
+                {
+                  label: `Gap (${driver2} vs ${driver1})`,
+                  value: `${(activeD2?.DeltaTime ?? 0) >= 0 ? "+" : ""}${(activeD2?.DeltaTime ?? 0).toFixed(3)} s`,
+                  tone: "gain",
+                },
+                {
+                  label: "Aero & DRS",
+                  value: `${activeD1?.AeroMode ?? (activeD1?.DRS ? "X" : "Z")} ${activeD1?.DRS ? "DRS" : "OFF"} / ${activeD2?.AeroMode ?? (activeD2?.DRS ? "X" : "Z")}`,
+                  tone: activeD1?.AeroMode === "X" ? "gain" : "",
+                },
+                {
+                  label: "Battery SoC",
+                  value: `${(activeD1?.BatterySoC ?? 90).toFixed(1)} / ${(activeD2?.BatterySoC ?? 90).toFixed(1)}%`,
+                  tone: "",
+                },
+              ];
+            })().map((s, idx) => (
+              <div key={s.label} className="flex min-w-0 flex-col justify-between gap-0.5 rounded-xl bg-well px-3 py-2">
+                <span className="truncate whitespace-nowrap text-[11px] font-semibold text-muted">{s.label}</span>
                 <span
-                  className={`font-mono text-base font-bold tabular-nums ${
+                  ref={(el) => {
+                    kpiValueRefs.current[idx] = el;
+                  }}
+                  className={`font-mono text-sm font-bold tabular-nums whitespace-nowrap ${
                     s.tone === "gain" ? "text-gain" : "text-ink"
                   }`}
                 >
@@ -1567,8 +1728,6 @@ export function TelemetryCanvas() {
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
-              onTouchStart={onTouchScrub}
-              onTouchMove={onTouchScrub}
               onKeyDown={onKeyDown}
               style={{ height: canvasHeight }}
               className="block w-full cursor-crosshair touch-pan-y"
@@ -1584,6 +1743,21 @@ export function TelemetryCanvas() {
         </div>
       </div>
 
+      <CornerDeltaTable
+        rows={cornerDeltaRows}
+        driver1={driver1}
+        driver2={driver2}
+        selectedCornerIdx={selectedCornerIdx}
+        onSelectCorner={(idx, distM) => {
+          setSelectedCornerIdx(idx);
+          const distances = d1Samples.map((s) => s.Distance);
+          if (distances.length > 0) {
+            const lo = findNearestDistanceIndex(distances, Math.max(0, distM - 150));
+            const hi = findNearestDistanceIndex(distances, distM + 150);
+            if (hi > lo) setZoomDomain([lo, hi]);
+          }
+        }}
+      />
     </div>
   );
 }

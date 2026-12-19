@@ -20,7 +20,7 @@ function getCompoundMeta(compound: string) {
 }
 
 /** Pirelli-style stint bar: Lap 1 ─── [PIT] ─── Lap N with optional caution overlay. */
-export function TyreTimeline({
+export const TyreTimeline = React.memo(function TyreTimeline({
   label,
   stints,
   totalLaps,
@@ -64,6 +64,9 @@ export function TyreTimeline({
                 }}
               >
                 <TyreRing compound={s.compound} size={24} />
+                <span className="truncate font-mono text-[10px] font-bold tabular-nums text-ink sm:hidden">
+                  {meta.label[0]}·{laps}L
+                </span>
                 <div className="hidden min-w-0 items-center gap-1.5 sm:flex">
                   <span className="truncate font-mono text-[11px] font-semibold tabular-nums text-ink">
                     {meta.label} · {laps}L
@@ -94,7 +97,7 @@ export function TyreTimeline({
 
         {cautionWindow && (
           <span
-            className="pointer-events-none absolute bottom-0 z-20 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-xs whitespace-nowrap"
+            className="pointer-events-none absolute bottom-0 z-20 -translate-x-1/2 rounded-full bg-amber-400 px-2 py-0.5 font-mono text-[9px] font-extrabold tracking-wider text-black uppercase shadow-sm whitespace-nowrap"
             style={{
               left: `${Math.min(92, Math.max(8, ((cautionWindow.start_lap + cautionWindow.end_lap) / 2 / safeTotalLaps) * 100))}%`,
             }}
@@ -117,7 +120,7 @@ export function TyreTimeline({
             return (
               <span
                 key={`pit-${idx}-${s.end}`}
-                className={`absolute z-20 -translate-x-1/2 rounded-full border border-hairline-strong bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas shadow-xs whitespace-nowrap ${
+                className={`absolute z-20 -translate-x-1/2 rounded-full border border-hairline-strong bg-ink px-2 py-0.5 font-mono text-[10px] font-bold tabular-nums text-canvas shadow-sm whitespace-nowrap ${
                   stagger ? "top-3" : "top-0"
                 }`}
                 style={{ left: `${pct}%` }}
@@ -130,4 +133,4 @@ export function TyreTimeline({
       </div>
     </figure>
   );
-}
+});

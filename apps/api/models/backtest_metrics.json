@@ -1,9 +1,9 @@
 {
   "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
-  "model_version": "lgbm_pace_v1",
+  "model_version": "lgbm_pace_v2",
   "data_source": "openf1_real_2023_2026",
   "real_races_count": 72,
-  "p50_objective": "huber (L1-robust, native C++ monotone_constraints)",
+  "p50_objective": "huber (native C++ monotone_constraints + categorical_feature)",
   "quantile_bounds_objective": "quantile (alpha=0.10, 0.90) + monotonic non-crossing envelope",
   "monotone_constraints_models": [
     "p50 (native C++)",
@@ -15,29 +15,41 @@
   "feature_columns": [
     "circuit_idx",
     "compound_id",
+    "team_idx",
     "tyre_life",
     "stint_number",
     "lap_fraction",
     "track_temp",
     "driver_pace_offset",
-    "traffic_flag"
+    "circuit_deg_multiplier",
+    "gap_ahead_s",
+    "traffic_flag",
+    "fuel_correction_s"
+  ],
+  "categorical_columns": [
+    "compound_id",
+    "team_idx"
   ],
   "monotone_constraints": {
     "circuit_idx": 0,
     "compound_id": 0,
+    "team_idx": 0,
     "tyre_life": 1,
     "stint_number": 0,
     "lap_fraction": 0,
     "track_temp": 0,
     "driver_pace_offset": 1,
-    "traffic_flag": 1
+    "circuit_deg_multiplier": 0,
+    "gap_ahead_s": 0,
+    "traffic_flag": 1,
+    "fuel_correction_s": 0
   },
   "aggregate_held_out_metrics": {
-    "single_lap_mae_s": 0.4958,
+    "single_lap_mae_s": 0.4765,
     "baseline_ols_mae_s": 0.7857,
     "baseline_naive_mae_s": 0.5235,
-    "mae_reduction_vs_ols_pct": 36.89,
-    "p10_p90_empirical_coverage_pct": 85.14,
+    "mae_reduction_vs_ols_pct": 39.35,
+    "p10_p90_empirical_coverage_pct": 84.71,
     "beats_ols_baseline": true,
     "meets_mae_gate_lt_050s": true,
     "meets_coverage_gate_70_to_90pct": true
@@ -57,11 +69,11 @@
         "cumulative_stint_error_s": 16.96
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.535,
-        "single_lap_rmse_s": 0.7375,
-        "cumulative_stint_error_s": 7.189,
-        "p10_p90_coverage_pct": 80.89,
-        "mae_reduction_vs_ols_pct": 45.62
+        "single_lap_mae_s": 0.6642,
+        "single_lap_rmse_s": 0.8747,
+        "cumulative_stint_error_s": 10.893,
+        "p10_p90_coverage_pct": 69.87,
+        "mae_reduction_vs_ols_pct": 32.5
       }
     },
     "bahrain": {
@@ -78,11 +90,11 @@
         "cumulative_stint_error_s": 11.651
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.4089,
-        "single_lap_rmse_s": 0.5757,
-        "cumulative_stint_error_s": 4.631,
-        "p10_p90_coverage_pct": 90.82,
-        "mae_reduction_vs_ols_pct": 46.26
+        "single_lap_mae_s": 0.3824,
+        "single_lap_rmse_s": 0.545,
+        "cumulative_stint_error_s": 4.066,
+        "p10_p90_coverage_pct": 93.07,
+        "mae_reduction_vs_ols_pct": 49.74
       }
     },
     "silverstone": {
@@ -99,11 +111,11 @@
         "cumulative_stint_error_s": 9.195
       },
       "apexpulse_lightgbm_quantile": {
-        "single_lap_mae_s": 0.5436,
-        "single_lap_rmse_s": 0.6898,
-        "cumulative_stint_error_s": 7.765,
-        "p10_p90_coverage_pct": 83.73,
-        "mae_reduction_vs_ols_pct": 11.23
+        "single_lap_mae_s": 0.3831,
+        "single_lap_rmse_s": 0.5499,
+        "cumulative_stint_error_s": 4.487,
+        "p10_p90_coverage_pct": 91.18,
+        "mae_reduction_vs_ols_pct": 37.44
       }
     }
   },

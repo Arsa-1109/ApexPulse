@@ -1,50 +1,24 @@
 """
-ApexPulse Telemetry Bookmark CRUD Router
-
-Provides full relational CRUD for corner telemetry pins and bookmarks in SQLite / PostgreSQL.
+ApexPulse Telemetry Bookmark CRUD Router (workspace-isolated).
 """
 
-from uuid import UUID, NAMESPACE_DNS, uuid5
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select
 
 from app.core.database import get_session
+from app.core.workspace import get_current_workspace_user
 from app.models.schemas import (
     TelemetryBookmark,
     TelemetryBookmarkCreate,
     TelemetryBookmarkRead,
     TelemetryBookmarkUpdate,
     User,
-    UserRole,
 )
 
 router = APIRouter(prefix="/bookmarks", tags=["Telemetry Bookmarks"])
-
-
-def _resolve_user(session: Session, user_id_raw: str) -> User:
-    try:
-        parsed_uuid = UUID(user_id_raw)
-        user = session.get(User, parsed_uuid)
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-        return user
-    except ValueError:
-        # Deterministic UUID for symbolic strategist IDs like "pitwall_strategist"
-        derived_uuid = uuid5(NAMESPACE_DNS, f"apexpulse.{user_id_raw}")
-        user = session.get(User, derived_uuid)
-        if not user:
-            user = User(
-                id=derived_uuid,
-                email=f"{user_id_raw}@apexpulse.local",
-                full_name=f"Strategist ({user_id_raw})",
-                hashed_password="seeded_demo_strategist",
-                role=UserRole.STRATEGIST,
-            )
-            session.add(user)
-            session.commit()
-            session.refresh(user)
-        return user
 
 
 @router.get("/", response_model=List[TelemetryBookmarkRead])
@@ -53,26 +27,31 @@ def list_bookmarks(
     skip: int = 0,
     limit: int = 50,
     session: Session = Depends(get_session),
+    workspace_user: User = Depends(get_current_workspace_user),
 ):
-    """Retrieve all saved corner telemetry bookmarks."""
-    statement = select(TelemetryBookmark)
+    """Retrieve saved corner telemetry bookmarks scoped strictly to the active workspace."""
+    statement = select(TelemetryBookmark).where(TelemetryBookmark.user_id == workspace_user.id)
     if session_id:
         statement = statement.where(TelemetryBookmark.session_id == session_id)
-    statement = statement.offset(skip).limit(limit)
+    statement = (
+        statement.order_by(TelemetryBookmark.created_at.desc(), TelemetryBookmark.id.desc())
+        .offset(skip)
+        .limit(limit)
+    )
     return session.exec(statement).all()
 
 
 @router.post("/", response_model=TelemetryBookmarkRead, status_code=status.HTTP_201_CREATED)
 def create_bookmark(
     bookmark_in: TelemetryBookmarkCreate,
-    user_id: str = Query(default="pitwall_strategist", description="User UUID or strategist identifier"),
+    user_id: Optional[str] = Query(default=None, description="Deprecated; ignored in favor of workspace header"),
     session: Session = Depends(get_session),
+    workspace_user: User = Depends(get_current_workspace_user),
 ):
-    """Save a corner telemetry bookmark pinning a critical delta or braking zone."""
-    user = _resolve_user(session, user_id)
-
+    """Save a corner telemetry bookmark inside the active workspace."""
+    _ = user_id
     db_bookmark = TelemetryBookmark(
-        user_id=user.id,
+        user_id=workspace_user.id,
         session_id=bookmark_in.session_id,
         driver1=bookmark_in.driver1.upper(),
         driver2=bookmark_in.driver2.upper(),
@@ -89,10 +68,11 @@ def create_bookmark(
 def get_bookmark(
     bookmark_id: UUID,
     session: Session = Depends(get_session),
+    workspace_user: User = Depends(get_current_workspace_user),
 ):
-    """Retrieve a single telemetry bookmark by UUID."""
+    """Retrieve a single telemetry bookmark belonging to the active workspace."""
     bookmark = session.get(TelemetryBookmark, bookmark_id)
-    if not bookmark:
+    if not bookmark or bookmark.user_id != workspace_user.id:
         raise HTTPException(status_code=404, detail="Telemetry bookmark not found")
     return bookmark
 
@@ -102,10 +82,11 @@ def update_bookmark(
     bookmark_id: UUID,
     bookmark_update: TelemetryBookmarkUpdate,
     session: Session = Depends(get_session),
+    workspace_user: User = Depends(get_current_workspace_user),
 ):
-    """Update an existing telemetry bookmark by UUID."""
+    """Update an existing telemetry bookmark belonging to the active workspace."""
     db_bookmark = session.get(TelemetryBookmark, bookmark_id)
-    if not db_bookmark:
+    if not db_bookmark or db_bookmark.user_id != workspace_user.id:
         raise HTTPException(status_code=404, detail="Telemetry bookmark not found")
 
     update_data = bookmark_update.model_dump(exclude_unset=True)
@@ -124,10 +105,11 @@ def update_bookmark(
 def delete_bookmark(
     bookmark_id: UUID,
     session: Session = Depends(get_session),
+    workspace_user: User = Depends(get_current_workspace_user),
 ):
-    """Delete a telemetry bookmark by UUID."""
+    """Delete a telemetry bookmark belonging to the active workspace."""
     bookmark = session.get(TelemetryBookmark, bookmark_id)
-    if not bookmark:
+    if not bookmark or bookmark.user_id != workspace_user.id:
         raise HTTPException(status_code=404, detail="Telemetry bookmark not found")
     session.delete(bookmark)
     session.commit()

@@ -78,13 +78,31 @@ export function FluidIslandNav() {
 
   useEffect(() => {
     probeBackend();
-    const interval = setInterval(probeBackend, 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) void probeBackend();
+    }, 30000);
+    const onVisibility = () => {
+      if (!document.hidden) void probeBackend();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [probeBackend]);
 
   useEffect(() => {
     setMobileMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [mobileMenuOpen]);
 
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
 
@@ -167,7 +185,7 @@ export function FluidIslandNav() {
 
         <nav
           aria-label="Primary"
-          className="hidden items-center gap-0.5 whitespace-nowrap text-xs font-semibold xl:flex"
+          className="hidden items-center gap-0.5 whitespace-nowrap text-xs font-semibold lg:flex"
         >
           {NAV_LINKS.map((link) => (
             <Link
@@ -185,14 +203,14 @@ export function FluidIslandNav() {
           ))}
         </nav>
 
-        <div className="hidden items-center gap-2 xl:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           <ThemeSwitcher />
           {aiButton}
           {crudButton}
           {healthPill}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 xl:hidden sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 lg:hidden sm:gap-2">
           {healthPill}
           <button
             type="button"
@@ -210,7 +228,7 @@ export function FluidIslandNav() {
       {mobileMenuOpen && (
         <div
           id="mobile-menu"
-          className="animate-reveal mx-auto mt-2 flex max-w-7xl flex-col gap-4 rounded-3xl border border-hairline-strong bg-surface/95 p-4 backdrop-blur-xl xl:hidden"
+          className="animate-reveal mx-auto mt-2 flex max-w-7xl flex-col gap-4 rounded-3xl border border-hairline-strong bg-surface/95 p-4 backdrop-blur-xl lg:hidden"
         >
           <nav aria-label="Primary mobile" className="flex flex-col gap-1">
             {NAV_LINKS.map((link) => (

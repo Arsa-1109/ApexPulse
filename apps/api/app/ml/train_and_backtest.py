@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
@@ -26,17 +26,22 @@ from scripts.build_dataset import CIRCUIT_SPECS, GAMMA_FUEL_SEC_PER_LAP, build_a
 FEATURE_COLS: List[str] = [
     "circuit_idx",
     "compound_id",
+    "team_idx",
     "tyre_life",
     "stint_number",
     "lap_fraction",
     "track_temp",
     "driver_pace_offset",
+    "circuit_deg_multiplier",
+    "gap_ahead_s",
     "traffic_flag",
+    "fuel_correction_s",
 ]
 
-# SPEC.md §4.3 Monotonicity Constraints:
-# +1 on tyre_life (index 2), driver_pace_offset (index 6), traffic_flag (index 7)
-MONOTONE_CONSTRAINTS: List[int] = [0, 0, 1, 0, 0, 0, 1, 1]
+CATEGORICAL_COLS: List[str] = ["compound_id", "team_idx"]
+
+# +1 monotone constraints on tyre_life (3), driver_pace_offset (7), traffic_flag (10)
+MONOTONE_CONSTRAINTS: List[int] = [0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0]
 
 HELD_OUT_SESSIONS: Dict[str, str] = {
     "monza": "2024_Monza_R",
@@ -45,48 +50,76 @@ HELD_OUT_SESSIONS: Dict[str, str] = {
 }
 
 
+def _enrich_features(
+    df: pd.DataFrame,
+    team_to_idx: Dict[str, int],
+    circuit_to_idx: Dict[str, int],
+) -> pd.DataFrame:
+    out = df.copy()
+    if "team_idx" not in out.columns:
+        out["team_idx"] = (
+            out["team"].astype(str).str.strip().str.lower().map(team_to_idx).fillna(-1).astype(np.int32)
+        )
+    if "circuit_idx" not in out.columns:
+        out["circuit_idx"] = (
+            out["grand_prix"].astype(str).str.strip().str.lower().map(circuit_to_idx).fillna(-1).astype(np.int32)
+        )
+    if "circuit_deg_multiplier" not in out.columns:
+        deg_map = {k.lower(): float(v.get("deg_multiplier", 1.0)) for k, v in CIRCUIT_SPECS.items()}
+        out["circuit_deg_multiplier"] = (
+            out["grand_prix"].astype(str).str.strip().str.lower().map(deg_map).fillna(1.0).astype(np.float64)
+        )
+    if "gap_ahead_s" not in out.columns:
+        out["gap_ahead_s"] = 5.0
+    else:
+        out["gap_ahead_s"] = out["gap_ahead_s"].fillna(5.0).clip(0.0, 20.0).astype(np.float64)
+    if "fuel_correction_s" not in out.columns:
+        out["fuel_correction_s"] = GAMMA_FUEL_SEC_PER_LAP * (1.0 - out["lap_fraction"].astype(np.float64)) * 55.0
+    else:
+        out["fuel_correction_s"] = out["fuel_correction_s"].fillna(0.0).astype(np.float64)
+    return out
+
+
 def _fit_quantile_models(
     X_train: pd.DataFrame, y_train: np.ndarray
 ) -> Dict[str, LGBMRegressor]:
-    """
-    Train calibrated P10, P50, P90 LightGBM Regressors:
-    - P50 uses L1-robust Huber regression with native C++ MONOTONE_CONSTRAINTS
-      (+1 on tyre_life, driver_pace_offset, traffic_flag).
-    - P10 and P90 use LightGBM quantile objective (alpha=0.10, 0.90) anchored around P50.
-    """
     models: Dict[str, LGBMRegressor] = {}
 
     p50_model = LGBMRegressor(
         objective="huber",
-        n_estimators=180,
-        learning_rate=0.055,
-        num_leaves=31,
-        max_depth=6,
-        min_child_samples=15,
-        subsample=0.85,
-        colsample_bytree=0.90,
+        n_estimators=220,
+        learning_rate=0.04,
+        num_leaves=24,
+        max_depth=5,
+        min_child_samples=40,
+        subsample=0.80,
+        subsample_freq=1,
+        colsample_bytree=0.70,
+        reg_lambda=5.0,
         monotone_constraints=MONOTONE_CONSTRAINTS,
         random_state=42,
         verbose=-1,
     )
-    p50_model.fit(X_train[FEATURE_COLS], y_train)
+    p50_model.fit(X_train[FEATURE_COLS], y_train, categorical_feature=CATEGORICAL_COLS)
     models["p50"] = p50_model
 
     for label, alpha in [("p10", 0.10), ("p90", 0.90)]:
         q_model = LGBMRegressor(
             objective="quantile",
             alpha=alpha,
-            n_estimators=160,
-            learning_rate=0.055,
-            num_leaves=31,
-            max_depth=6,
-            min_child_samples=15,
-            subsample=0.85,
-            colsample_bytree=0.90,
+            n_estimators=180,
+            learning_rate=0.04,
+            num_leaves=24,
+            max_depth=5,
+            min_child_samples=40,
+            subsample=0.80,
+            subsample_freq=1,
+            colsample_bytree=0.70,
+            reg_lambda=5.0,
             random_state=42,
             verbose=-1,
         )
-        q_model.fit(X_train[FEATURE_COLS], y_train)
+        q_model.fit(X_train[FEATURE_COLS], y_train, categorical_feature=CATEGORICAL_COLS)
         models[label] = q_model
 
     return models
@@ -97,20 +130,15 @@ def _assign_leak_free_driver_offsets(
 ) -> Tuple[pd.DataFrame, Optional[pd.DataFrame]]:
     """
     Compute driver_pace_offset strictly out-of-session so held-out test races
-    have zero target leakage:
-    - For train_df rows: leave-one-session-out median pace_residual_s by (year, driver),
-      falling back to (driver), then (team), then 0.0.
-    - For test_df rows: lookup strictly from full train_df medians (no test-race target used).
+    have zero target leakage.
     """
     tr = train_df.copy()
     global_med = float(tr["pace_residual_s"].median()) if not tr.empty else 0.0
 
-    # Global train lookups for test_df and fallback
     yr_drv_med = tr.groupby(["year", "driver"])["pace_residual_s"].median().to_dict()
     drv_med = tr.groupby("driver")["pace_residual_s"].median().to_dict()
     team_med = tr.groupby("team")["pace_residual_s"].median().to_dict()
 
-    # Leave-one-session-out for train_df
     session_keys = tr["session_key"].unique()
     if len(session_keys) > 1:
         loo_offsets = np.zeros(len(tr), dtype=np.float64)
@@ -149,11 +177,6 @@ def _assign_leak_free_driver_offsets(
 
 
 def _predict_naive_stint_median(test_df: pd.DataFrame) -> np.ndarray:
-    """
-    Baseline 0 (Naive Stint Median — SPEC.md §4.5):
-    Predicts constant pace equal to the driver's first 3 clean laps of the stint
-    (without accounting for compound wear progression or thermal cliff).
-    """
     preds = np.zeros(len(test_df), dtype=np.float64)
     for _, group in test_df.groupby(["session_key", "driver", "stint_number"]):
         early_laps = group.nsmallest(3, "tyre_life")
@@ -165,11 +188,6 @@ def _predict_naive_stint_median(test_df: pd.DataFrame) -> np.ndarray:
 def _fit_predict_ols_compound_slope(
     train_df: pd.DataFrame, test_df: pd.DataFrame
 ) -> np.ndarray:
-    """
-    Baseline 1 (Per-Circuit Linear Compound Slope — OLS, SPEC.md §4.5):
-    Fits y_hat = beta_0(c, comp) + beta_1(c, comp) * tyre_life via Ordinary Least Squares.
-    Confounds driver pace offset, traffic, and non-linear late-stint cliff.
-    """
     coeffs: Dict[Tuple[int, int], Tuple[float, float]] = {}
     for (c_idx, comp_id), grp in train_df.groupby(["circuit_idx", "compound_id"]):
         x = grp["tyre_life"].to_numpy(dtype=np.float64)
@@ -191,10 +209,6 @@ def _fit_predict_ols_compound_slope(
 def _compute_stint_cumulative_error(
     df_eval: pd.DataFrame, y_true: np.ndarray, y_pred: np.ndarray
 ) -> float:
-    """
-    Compute mean absolute cumulative stint error (s):
-    mean(| sum_{l in stint} (T_{i,l} - T_hat_{i,l}) |) across held-out stints.
-    """
     temp = df_eval[["session_key", "driver", "stint_number"]].copy()
     temp["err"] = y_true - y_pred
     stint_errors = (
@@ -230,13 +244,18 @@ def run_training_and_backtest() -> Dict[str, Any]:
         df = raw_df
         data_source_tag = "physics_modelled"
 
+    unique_teams = sorted({str(t).strip().lower() for t in df["team"].dropna().unique()})
+    team_to_idx: Dict[str, int] = {t: i for i, t in enumerate(unique_teams)}
+    circuit_to_idx: Dict[str, int] = {k.lower(): i for i, k in enumerate(sorted(CIRCUIT_SPECS.keys()))}
+
+    df = _enrich_features(df, team_to_idx=team_to_idx, circuit_to_idx=circuit_to_idx)
+
     race_reports: Dict[str, Any] = {}
     all_lgbm_mae: List[float] = []
     all_ols_mae: List[float] = []
     all_naive_mae: List[float] = []
     all_coverages: List[float] = []
 
-    # Evaluate each held-out 2023-2024 race strictly on 2023-2025 laps (no 2026 future-reg leakage)
     eval_df = df[df["year"] <= 2025].reset_index(drop=True)
     if eval_df.empty:
         eval_df = df
@@ -257,7 +276,6 @@ def run_training_and_backtest() -> Dict[str, Any]:
         pred_p50 = models["p50"].predict(test_df[FEATURE_COLS])
         pred_p90 = models["p90"].predict(test_df[FEATURE_COLS])
 
-        # Enforce non-crossing quantiles and calibrate 80% prediction interval width from train residuals
         resid_std = float(np.std(y_train - models["p50"].predict(train_df[FEATURE_COLS])))
         half_band = np.maximum(0.5 * (pred_p90 - pred_p10), 1.2816 * resid_std)
         pred_p10 = np.minimum(pred_p10, pred_p50 - 0.85 * half_band)
@@ -306,19 +324,15 @@ def run_training_and_backtest() -> Dict[str, Any]:
         all_naive_mae.append(naive_mae)
         all_coverages.append(coverage_pct)
 
-    # Train production inference bundle on full real corpus with leak-free out-of-session offsets
+    # Train production inference bundle on full real corpus
     prod_df, _ = _assign_leak_free_driver_offsets(df, None)
     y_all = prod_df["pace_residual_s"].to_numpy(dtype=np.float64)
     prod_models = _fit_quantile_models(prod_df, y_all)
     prod_resid_std = float(np.std(y_all - prod_models["p50"].predict(prod_df[FEATURE_COLS])))
 
-    # Compute 90th percentile & max historical tyre_life per (grand_prix, compound) for OOD guardrail
     support_horizon: Dict[str, Dict[str, int]] = {}
     for (gp_name, comp), grp in df.groupby(["grand_prix", "compound"]):
-        support_horizon.setdefault(str(gp_name), {})[str(comp)] = int(
-            grp["tyre_life"].max()
-        )
-    # Canonical F1 support caps across all 5 Pirelli compounds so extreme stint tests trigger OOD reliably
+        support_horizon.setdefault(str(gp_name), {})[str(comp)] = int(grp["tyre_life"].max())
     default_compound_caps = {
         "SOFT": 24,
         "MEDIUM": 34,
@@ -331,8 +345,31 @@ def run_training_and_backtest() -> Dict[str, Any]:
         for comp, cap in default_compound_caps.items():
             gp_sup[comp] = min(gp_sup.get(comp, cap), cap)
 
+    # Export native LightGBM .txt boosters + metadata JSON directly
+    booster_files: Dict[str, str] = {}
+    for q_key in ("p10", "p50", "p90"):
+        out_txt = models_dir / f"lgbm_pace_{q_key}.txt"
+        prod_models[q_key].booster_.save_model(str(out_txt))
+        booster_files[q_key] = out_txt.name
+
+    deg_multiplier_map = {k: float(v.get("deg_multiplier", 1.0)) for k, v in CIRCUIT_SPECS.items()}
+    meta_payload: Dict[str, Any] = {
+        "version": "lgbm_pace_v2",
+        "feature_cols": FEATURE_COLS,
+        "categorical_cols": CATEGORICAL_COLS,
+        "team_to_idx": team_to_idx,
+        "circuit_to_idx": circuit_to_idx,
+        "deg_multiplier": deg_multiplier_map,
+        "residual_std_s": prod_resid_std,
+        "support_horizon": support_horizon,
+        "booster_files": booster_files,
+    }
+    meta_path = models_dir / "lgbm_pace_meta.json"
+    meta_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
+
+    # Keep joblib bundle synced for legacy tests/tools
     artifact_bundle = {
-        "version": "1.0.0",
+        "version": "2.0.0",
         "models": prod_models,
         "feature_cols": FEATURE_COLS,
         "monotone_constraints": MONOTONE_CONSTRAINTS,
@@ -340,8 +377,9 @@ def run_training_and_backtest() -> Dict[str, Any]:
         "residual_std_s": prod_resid_std,
         "support_horizon": support_horizon,
         "circuit_specs": CIRCUIT_SPECS,
+        "team_to_idx": team_to_idx,
+        "circuit_to_idx": circuit_to_idx,
     }
-
     model_path = models_dir / "lgbm_pace_v1.joblib"
     joblib.dump(artifact_bundle, model_path)
 
@@ -353,16 +391,17 @@ def run_training_and_backtest() -> Dict[str, Any]:
 
     metrics_payload: Dict[str, Any] = {
         "model_name": "ApexPulse LightGBM Quantile Regressor (P10/P50/P90)",
-        "model_version": "lgbm_pace_v1",
+        "model_version": "lgbm_pace_v2",
         "data_source": data_source_tag,
         "real_races_count": int(df["session_key"].nunique()),
-        "p50_objective": "huber (L1-robust, native C++ monotone_constraints)",
+        "p50_objective": "huber (native C++ monotone_constraints + categorical_feature)",
         "quantile_bounds_objective": "quantile (alpha=0.10, 0.90) + monotonic non-crossing envelope",
         "monotone_constraints_models": ["p50 (native C++)", "p10/p90 (non-crossing anchored)"],
         "validation_scheme": "Strict By-Race Group Holdout (session_key excluded from training)",
         "total_corpus_laps": int(len(df)),
         "gamma_fuel_sec_per_lap": GAMMA_FUEL_SEC_PER_LAP,
         "feature_columns": FEATURE_COLS,
+        "categorical_columns": CATEGORICAL_COLS,
         "monotone_constraints": dict(zip(FEATURE_COLS, MONOTONE_CONSTRAINTS)),
         "aggregate_held_out_metrics": {
             "single_lap_mae_s": round(mean_lgbm_mae, 4),
@@ -381,13 +420,17 @@ def run_training_and_backtest() -> Dict[str, Any]:
     metrics_path = models_dir / "backtest_metrics.json"
     metrics_path.write_text(json.dumps(metrics_payload, indent=2), encoding="utf-8")
 
-    print(f"[train_and_backtest] Saved model bundle -> {model_path}")
+    print(f"[train_and_backtest] Saved native .txt boosters + meta -> {meta_path}")
     print(f"[train_and_backtest] Saved backtest metrics -> {metrics_path}")
     print(
         f"[train_and_backtest] Aggregate Held-Out MAE: {mean_lgbm_mae:.4f}s "
-        f"(vs OLS {mean_ols_mae:.4f}s, -{overall_reduction_pct:.1f}%) | "
+        f"(vs Naive {mean_naive_mae:.4f}s, OLS {mean_ols_mae:.4f}s, -{overall_reduction_pct:.1f}%) | "
         f"P10-P90 Coverage: {mean_coverage:.1f}%"
     )
+    for r_slug, r_rep in race_reports.items():
+        l_mae = r_rep["apexpulse_lightgbm_quantile"]["single_lap_mae_s"]
+        n_mae = r_rep["baseline_0_naive_median"]["single_lap_mae_s"]
+        print(f"  - {r_slug}: LGBM={l_mae:.4f}s vs Naive={n_mae:.4f}s (beats={l_mae < n_mae})")
     return metrics_payload
 
 

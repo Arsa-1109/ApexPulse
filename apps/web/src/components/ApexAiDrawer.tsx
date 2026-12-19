@@ -265,8 +265,8 @@ export function ApexAiDrawer() {
               </p>
               {t.status === "pending" && (
                 <div className="flex flex-col gap-1.5" aria-label="ApexAI is thinking">
-                  <span className="h-3 w-3/4 rounded bg-well" />
-                  <span className="h-3 w-1/2 rounded bg-well" />
+                  <span className="h-3 w-3/4 rounded bg-well motion-safe:animate-pulse" />
+                  <span className="h-3 w-1/2 rounded bg-well motion-safe:animate-pulse" />
                 </div>
               )}
               {t.status === "ok" && (

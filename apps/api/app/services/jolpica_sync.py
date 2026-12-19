@@ -15,16 +15,26 @@ import json
 import logging
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import httpx
+
+from app.core.data_store import get_latest_catalog_year
 
 logger = logging.getLogger("apexpulse.jolpica")
 
 STANDINGS_TTL_SECONDS = 300.0
 _STANDINGS_CACHE: Dict[int, Tuple[float, Dict[str, Any]]] = {}
+_SNAPSHOT_DATA: Optional[Dict[str, Any]] = None
+_SHARED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 API_ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT_PATH = API_ROOT / "data" / "jolpica_standings_snapshot.json"
+
+
+def set_shared_http_client(client: Optional[httpx.AsyncClient]) -> None:
+    """Register or clear a process-wide shared httpx.AsyncClient (managed by FastAPI lifespan)."""
+    global _SHARED_HTTP_CLIENT
+    _SHARED_HTTP_CLIENT = client
 
 FALLBACK_STANDINGS_2024: Dict[str, Any] = {
     "year": 2024,
@@ -58,17 +68,28 @@ FALLBACK_STANDINGS_2024: Dict[str, Any] = {
 }
 
 
-def _load_snapshot_for_year(year: int) -> Dict[str, Any]:
+def _load_snapshot_cache() -> Dict[str, Any]:
+    global _SNAPSHOT_DATA
+    if _SNAPSHOT_DATA is not None:
+        return _SNAPSHOT_DATA
     if SNAPSHOT_PATH.exists():
         try:
-            snap = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
-            entry = snap.get(str(year)) or snap.get("2026") or snap.get("2025")
-            if entry:
-                out = copy.deepcopy(entry)
-                out["year"] = year
-                return out
+            loaded = json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+            _SNAPSHOT_DATA = loaded if isinstance(loaded, dict) else {}
+            return _SNAPSHOT_DATA
         except Exception:
             pass
+    _SNAPSHOT_DATA = {}
+    return _SNAPSHOT_DATA
+
+
+def _load_snapshot_for_year(year: int) -> Dict[str, Any]:
+    snap = _load_snapshot_cache()
+    entry = snap.get(str(year)) or snap.get("2026") or snap.get("2025")
+    if entry:
+        out = copy.deepcopy(entry)
+        out["year"] = year
+        return out
     fallback = copy.deepcopy(FALLBACK_STANDINGS_2024)
     fallback["year"] = year
     fallback["source"] = "offline_cache"
@@ -87,6 +108,7 @@ async def fetch_jolpica_standings(
     """
     Asynchronously fetch live driver and constructor standings concurrently from
     Jolpica-F1 REST API (https://api.jolpi.ca/ergast/f1/) with in-memory TTL caching.
+    Completed historical seasons return the cached snapshot immediately (zero HTTP).
     """
     now = time.monotonic()
     cached_entry = _STANDINGS_CACHE.get(year)
@@ -95,15 +117,29 @@ async def fetch_jolpica_standings(
         if now < expires_at:
             return copy.deepcopy(cached_payload)
 
+    if int(year) < get_latest_catalog_year():
+        snap_payload = _load_snapshot_for_year(year)
+        _STANDINGS_CACHE[year] = (now + ttl_seconds * 24, copy.deepcopy(snap_payload))
+        return snap_payload
+
     driver_url = f"https://api.jolpi.ca/ergast/f1/{year}/driverStandings.json"
     constructor_url = f"https://api.jolpi.ca/ergast/f1/{year}/constructorStandings.json"
 
     try:
-        async with httpx.AsyncClient(timeout=3.5) as client:
+        if _SHARED_HTTP_CLIENT is not None:
             d_resp, c_resp = await asyncio.gather(
-                client.get(driver_url),
-                client.get(constructor_url),
+                _SHARED_HTTP_CLIENT.get(driver_url),
+                _SHARED_HTTP_CLIENT.get(constructor_url),
             )
+        else:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(3.5),
+                limits=httpx.Limits(max_connections=20),
+            ) as client:
+                d_resp, c_resp = await asyncio.gather(
+                    client.get(driver_url),
+                    client.get(constructor_url),
+                )
 
             if d_resp.status_code == 200 and c_resp.status_code == 200:
                 d_data = d_resp.json()

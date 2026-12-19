@@ -591,9 +591,12 @@ export function CounterfactualSimulator() {
     setOptimizeLoading(false);
     if (res.ok && res.data) {
       setOptimizeResult(res.data);
+      setApiError(null);
       if (res.data.best_strategy) {
         applyOptimizedCandidate(res.data.best_strategy);
       }
+    } else {
+      setApiError(res.error || "Strategy optimizer failed — please retry.");
     }
   };
 
@@ -1057,7 +1060,7 @@ export function CounterfactualSimulator() {
                     onClick={() => handleStopCountChange(cnt)}
                     className={`rounded-lg px-3 py-1.5 font-mono text-xs font-bold transition-colors whitespace-nowrap ${
                       stopCount === cnt
-                        ? "bg-accent text-white shadow-xs"
+                        ? "bg-accent text-white shadow-sm"
                         : "text-ink-2 hover:text-ink"
                     }`}
                   >
@@ -1432,7 +1435,7 @@ export function CounterfactualSimulator() {
                           onClick={() => setCompoundAt(stintIdx, c)}
                           className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-1.5 text-xs font-semibold transition-colors ${
                             active
-                              ? "border-ink bg-well text-ink shadow-xs"
+                              ? "border-ink bg-well text-ink shadow-sm"
                               : "border-hairline text-ink-2 hover:border-hairline-strong"
                           }`}
                         >
@@ -1462,7 +1465,7 @@ export function CounterfactualSimulator() {
                       }}
                       className={`flex-1 rounded-lg py-1 text-center font-mono text-[10px] font-bold transition-colors ${
                         stintInitialAges[stintIdx] === 0
-                          ? "bg-ink text-canvas shadow-xs"
+                          ? "bg-ink text-canvas shadow-sm"
                           : "border border-hairline text-muted hover:text-ink"
                       }`}
                     >
@@ -1479,7 +1482,7 @@ export function CounterfactualSimulator() {
                       }}
                       className={`flex-1 rounded-lg py-1 text-center font-mono text-[10px] font-bold transition-colors ${
                         stintInitialAges[stintIdx] === 3
-                          ? "bg-amber-500 text-black shadow-xs"
+                          ? "bg-amber-500 text-black shadow-sm"
                           : "border border-hairline text-muted hover:text-ink"
                       }`}
                     >
@@ -1918,7 +1921,7 @@ export function CounterfactualSimulator() {
                     </li>
                   )}
                   <li className="flex items-center gap-1.5">
-                    <span className="size-3 rounded-xs bg-accent/25" /> P10–P90 Band
+                    <span className="size-3 rounded-sm bg-accent/25" /> P10–P90 Band
                   </li>
                   <li className="flex items-center gap-1.5">
                     <span className="size-2 rounded-full bg-warn" /> Dirty Air Lap

@@ -6,12 +6,25 @@ import React, {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
+import dynamic from "next/dynamic";
 import { FluidIslandNav } from "@/components/FluidIslandNav";
-import { ApexAiDrawer } from "@/components/ApexAiDrawer";
-import { StrategyCrudDrawer } from "@/components/StrategyCrudDrawer";
 import type { RaceStrategyCreatePayload } from "@/lib/api";
+
+const ApexAiDrawer = dynamic(
+  () => import("@/components/ApexAiDrawer").then((mod) => mod.ApexAiDrawer),
+  { ssr: false }
+);
+const StrategyCrudDrawer = dynamic(
+  () => import("@/components/StrategyCrudDrawer").then((mod) => mod.StrategyCrudDrawer),
+  { ssr: false }
+);
+const CommandPalette = dynamic(
+  () => import("@/components/CommandPalette").then((mod) => mod.CommandPalette),
+  { ssr: false }
+);
 
 /* ------------------------------------------------------------------ */
 /* Theme (System / Dark / Light) — persisted under `apexpulse-theme`    */
@@ -39,14 +52,12 @@ function readStoredTheme(): ThemeChoice {
 }
 
 /* ------------------------------------------------------------------ */
-/* Drawers + active page context (grounds ApexAI on the current page)   */
+/* Drawers + active page context (ref-backed, zero render stringify)   */
 /* ------------------------------------------------------------------ */
 export interface PageContextPayload {
   route: string;
   label: string;
-  /** Plain-JSON summary of the active view; sent to ApexAI as grounding. */
   summary: Record<string, unknown>;
-  /** One-click prompt chips relevant to this page. */
   chips: string[];
 }
 
@@ -72,10 +83,10 @@ interface AppUiValue {
 }
 
 const AppUiContext = createContext<AppUiValue | null>(null);
-const PageContextStateContext = createContext<PageContextPayload | null>(null);
-const PageContextSetterContext = createContext<((ctx: PageContextPayload | null) => void) | null>(
+const PageContextRefContext = createContext<React.MutableRefObject<PageContextPayload | null> | null>(
   null
 );
+const PageContextStateContext = createContext<PageContextPayload | null>(null);
 
 export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
@@ -93,24 +104,21 @@ export function usePageContext(): PageContextPayload | null {
   return useContext(PageContextStateContext);
 }
 
-/** Registers the active page's grounding context for the ApexAI drawer (debounced). */
+/** Zero-cost ref-based page context registration (no render-time JSON.stringify). */
 export function useRegisterPageContext(payload: PageContextPayload): void {
-  const setPageContext = useContext(PageContextSetterContext);
-  const serialized = JSON.stringify(payload);
-
+  const ref = useContext(PageContextRefContext);
+  if (ref) {
+    ref.current = payload;
+  }
   useEffect(() => {
-    if (!setPageContext) return;
-    const timer = window.setTimeout(() => {
-      setPageContext(JSON.parse(serialized) as PageContextPayload);
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [serialized, setPageContext]);
-
-  useEffect(() => {
+    if (!ref) return;
+    ref.current = payload;
     return () => {
-      setPageContext?.(null);
+      if (ref.current === payload) {
+        ref.current = null;
+      }
     };
-  }, [setPageContext]);
+  }, [ref, payload]);
 }
 
 export function AppProviders({ children }: { children: React.ReactNode }) {
@@ -119,11 +127,27 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   const [aiOpen, setAiOpen] = useState(false);
   const [crudOpen, setCrudOpen] = useState(false);
+  const [hasOpenedAi, setHasOpenedAi] = useState(false);
+  const [hasOpenedCrud, setHasOpenedCrud] = useState(false);
+  const [cmdOpen, setCmdOpen] = useState(false);
+  const [hasOpenedCmd, setHasOpenedCmd] = useState(false);
   const [aiPrompt, setAiPrompt] = useState<{ text: string; nonce: number } | null>(null);
   const [crudDraft, setCrudDraft] = useState<StrategyDraft | null>(null);
-  const [pageContext, setPageContext] = useState<PageContextPayload | null>(null);
+  const pageContextRef = useRef<PageContextPayload | null>(null);
+  const [aiPageContext, setAiPageContext] = useState<PageContextPayload | null>(null);
 
-  // Hydrate the stored theme and follow OS changes / other tabs.
+  useEffect(() => {
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setHasOpenedCmd(true);
+        setCmdOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onGlobalKey);
+    return () => window.removeEventListener("keydown", onGlobalKey);
+  }, []);
+
   useEffect(() => {
     setThemeState(readStoredTheme());
 
@@ -165,12 +189,15 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   );
 
   const openAi = useCallback((prompt?: string) => {
+    setAiPageContext(pageContextRef.current);
+    setHasOpenedAi(true);
     if (prompt) setAiPrompt({ text: prompt, nonce: Date.now() });
     setCrudOpen(false);
     setAiOpen(true);
   }, []);
   const closeAi = useCallback(() => setAiOpen(false), []);
   const openCrud = useCallback((draft?: StrategyDraft) => {
+    setHasOpenedCrud(true);
     setCrudDraft(draft ? { ...draft, nonce: Date.now() } : null);
     setAiOpen(false);
     setCrudOpen(true);
@@ -196,7 +223,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
 
   return (
     <ThemeContext.Provider value={themeValue}>
-      <PageContextSetterContext.Provider value={setPageContext}>
+      <PageContextRefContext.Provider value={pageContextRef}>
         <AppUiContext.Provider value={uiValue}>
           <a
             href="#main-content"
@@ -208,12 +235,17 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
           <main id="main-content" className="relative min-h-[100dvh] pt-24">
             {children}
           </main>
-          <PageContextStateContext.Provider value={pageContext}>
-            <ApexAiDrawer />
-          </PageContextStateContext.Provider>
-          <StrategyCrudDrawer />
+          {hasOpenedAi && (
+            <PageContextStateContext.Provider value={aiPageContext}>
+              <ApexAiDrawer />
+            </PageContextStateContext.Provider>
+          )}
+          {hasOpenedCrud && <StrategyCrudDrawer />}
+          {hasOpenedCmd && (
+            <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} />
+          )}
         </AppUiContext.Provider>
-      </PageContextSetterContext.Provider>
+      </PageContextRefContext.Provider>
     </ThemeContext.Provider>
   );
 }

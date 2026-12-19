@@ -169,34 +169,41 @@ export function AnalyticsWorkbench() {
     };
   }, [seasonYear, gp, team, driver, compound, stintNum]);
 
-  // 2. Query full-field Race Trace & Sector Matrix only when (seasonYear, gp) changes
+  // 2. Lazy-query full-field Race Trace only when "racetrace" tab is active
   useEffect(() => {
-    let cancelled = false;
+    if (activeTab !== "racetrace") return;
+    const ac = new AbortController();
     const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
     setRaceTraceLoading(true);
-    setSectorLoading(true);
-    Promise.all([
-      apexApi.getRaceTrace({ year: seasonYear, grand_prix: targetGp }),
-      apexApi.getSectorMatrix({ year: seasonYear, grand_prix: targetGp }),
-    ]).then(([rt, sm]) => {
-      if (cancelled) return;
-      setRaceTraceLoading(false);
-      setSectorLoading(false);
-      if (rt.ok && rt.data) {
-        setRaceTraceData(rt.data);
-      } else {
-        setRaceTraceData(null);
-      }
-      if (sm.ok && sm.data) {
-        setSectorMatrixData(sm.data);
-      } else {
-        setSectorMatrixData(null);
-      }
-    });
+    apexApi
+      .getRaceTrace({ year: seasonYear, grand_prix: targetGp }, { signal: ac.signal })
+      .then((rt) => {
+        if (ac.signal.aborted) return;
+        setRaceTraceLoading(false);
+        setRaceTraceData(rt.ok && rt.data ? rt.data : null);
+      });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
-  }, [seasonYear, gp]);
+  }, [activeTab, seasonYear, gp]);
+
+  // 3. Lazy-query Sector Matrix only when "sectors" tab is active
+  useEffect(() => {
+    if (activeTab !== "sectors") return;
+    const ac = new AbortController();
+    const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+    setSectorLoading(true);
+    apexApi
+      .getSectorMatrix({ year: seasonYear, grand_prix: targetGp }, { signal: ac.signal })
+      .then((sm) => {
+        if (ac.signal.aborted) return;
+        setSectorLoading(false);
+        setSectorMatrixData(sm.ok && sm.data ? sm.data : null);
+      });
+    return () => {
+      ac.abort();
+    };
+  }, [activeTab, seasonYear, gp]);
 
   // Build CustomSelect options for Season, Grand Prix, Constructor (Team), and Driver
   const seasonOptions: SelectOption[] = useMemo(() => {
@@ -265,7 +272,7 @@ export function AnalyticsWorkbench() {
     const allTeam: SelectOption = {
       value: "All",
       label: "All Constructors",
-      sublabel: "All 11 F1 Teams",
+      sublabel: `All ${CONSTRUCTOR_LIST.length} F1 Teams`,
       badge: "ALL",
     };
     const constructors: SelectOption[] = CONSTRUCTOR_LIST.map((t) => ({
@@ -916,7 +923,7 @@ export function AnalyticsWorkbench() {
             onClick={() => setActiveTab("degradation")}
             className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
               activeTab === "degradation"
-                ? "bg-accent text-white shadow-xs"
+                ? "bg-accent text-white shadow-sm"
                 : "text-muted hover:text-ink"
             }`}
           >
@@ -929,7 +936,7 @@ export function AnalyticsWorkbench() {
             onClick={() => setActiveTab("racetrace")}
             className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
               activeTab === "racetrace"
-                ? "bg-accent text-white shadow-xs"
+                ? "bg-accent text-white shadow-sm"
                 : "text-muted hover:text-ink"
             }`}
           >
@@ -942,7 +949,7 @@ export function AnalyticsWorkbench() {
             onClick={() => setActiveTab("sectors")}
             className={`rounded-xl px-4 py-2 font-mono text-xs font-bold transition-colors ${
               activeTab === "sectors"
-                ? "bg-accent text-white shadow-xs"
+                ? "bg-accent text-white shadow-sm"
                 : "text-muted hover:text-ink"
             }`}
           >
@@ -1376,7 +1383,7 @@ export function AnalyticsWorkbench() {
                     className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-[11px] font-bold transition-all ${
                       hidden
                         ? "border-hairline bg-well/30 text-muted opacity-50"
-                        : "border-hairline-strong bg-well text-ink shadow-xs"
+                        : "border-hairline-strong bg-well text-ink shadow-sm"
                     }`}
                   >
                     <span
@@ -1806,10 +1813,10 @@ export function AnalyticsWorkbench() {
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline pt-2 font-mono text-[11px] text-ink-2">
               <div className="flex items-center gap-3">
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-3 rounded-xs bg-purple-600" /> Session Purple Best
+                  <span className="h-2 w-3 rounded-sm bg-purple-600" /> Session Purple Best
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2 w-3 rounded-xs bg-emerald-500" /> Personal Green Best
+                  <span className="h-2 w-3 rounded-sm bg-emerald-500" /> Personal Green Best
                 </span>
               </div>
               <span className="text-muted">Unclaimed delta shows execution gap between ideal and actual lap</span>

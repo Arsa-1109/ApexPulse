@@ -121,7 +121,28 @@ export function CustomSelect({
       return;
     }
 
-    if (e.key === "ArrowDown") {
+    if (e.key === "Escape" || e.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+
+    if (filteredOptions.length === 0) {
+      return;
+    }
+
+    if (e.key === "Home") {
+      e.preventDefault();
+      const first = filteredOptions.findIndex((o) => !o.disabled);
+      if (first >= 0) setActiveIndex(first);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      for (let i = filteredOptions.length - 1; i >= 0; i--) {
+        if (!filteredOptions[i].disabled) {
+          setActiveIndex(i);
+          break;
+        }
+      }
+    } else if (e.key === "ArrowDown") {
       e.preventDefault();
       let nextIdx = activeIndex;
       for (let i = 1; i <= filteredOptions.length; i++) {
@@ -180,7 +201,7 @@ export function CustomSelect({
         <span className="flex min-w-0 flex-1 items-center gap-2.5 truncate">
           {selectedOption?.colorDot && (
             <span
-              className="size-2.5 shrink-0 rounded-full shadow-xs"
+              className="size-2.5 shrink-0 rounded-full shadow-sm"
               style={{ backgroundColor: selectedOption.colorDot }}
               aria-hidden="true"
             />

@@ -10,8 +10,10 @@ Upgrades:
 
 from __future__ import annotations
 
+from functools import lru_cache
 import logging
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,7 +22,7 @@ import numpy as np
 import pandas as pd
 
 from app.core.config import settings
-from app.core.data_store import get_laps_df
+from app.core.data_store import get_catalog_race_driver_index, get_laps_partition
 from scripts.build_dataset import (
     CIRCUIT_SPECS,
     build_all,
@@ -33,6 +35,7 @@ API_ROOT = Path(__file__).resolve().parents[2]
 TELEMETRY_CACHE_PATH = API_ROOT / "data" / "telemetry_cache.parquet"
 
 _FASTF1_MODULE: Optional[Any] = None
+_CACHE_LOCK = threading.RLock()
 
 
 def _get_fastf1() -> Any:
@@ -85,62 +88,116 @@ def get_driver_session_laps(
 ) -> Dict[str, Any]:
     """Return available race laps for driver1 and driver2 from laps.parquet for lap-picker dropdowns."""
     canonical_gp = _resolve_canonical_gp(grand_prix) or grand_prix
-    laps_df = _get_laps_df()
-    result: Dict[str, List[Dict[str, Any]]] = {driver1.upper(): [], driver2.upper(): []}
-    if laps_df.empty:
+    d1_code = driver1.upper()
+    d2_code = driver2.upper()
+    result: Dict[str, List[Dict[str, Any]]] = {d1_code: [], d2_code: []}
+    part_df = get_laps_partition(year=int(year), grand_prix=canonical_gp)
+    if part_df.empty:
         return {"year": year, "grand_prix": canonical_gp, "drivers": result}
 
-    sub = laps_df[
-        (laps_df["year"] == int(year))
-        & (laps_df["grand_prix"].str.lower() == canonical_gp.lower())
-        & (laps_df["driver"].isin([driver1.upper(), driver2.upper()]))
-    ].sort_values(["driver", "lap_number"])
+    driver_col = part_df["_driver_upper"] if "_driver_upper" in part_df.columns else part_df["driver"].astype(str).str.upper()
+    sub = part_df[driver_col.isin([d1_code, d2_code])]
+    if sub.empty:
+        return {"year": year, "grand_prix": canonical_gp, "drivers": result}
 
-    for drv_code in [driver1.upper(), driver2.upper()]:
-        d_sub = sub[sub["driver"] == drv_code]
+    for drv_code in (d1_code, d2_code):
+        d_sub = sub[(sub["_driver_upper"] if "_driver_upper" in sub.columns else sub["driver"].astype(str).str.upper()) == drv_code]
         if d_sub.empty:
             continue
-        best_lap_s = float(d_sub["lap_time_s"].min())
-        rows: List[Dict[str, Any]] = []
-        for _, r in d_sub.iterrows():
-            lt = round(float(r["lap_time_s"]), 3)
-            rows.append(
-                {
-                    "lap_number": int(r["lap_number"]),
-                    "lap_time_s": lt,
-                    "compound": str(r["compound"]),
-                    "tyre_life": int(r["tyre_life"]),
-                    "stint_number": int(r["stint_number"]),
-                    "is_personal_best": abs(lt - best_lap_s) < 1e-3,
-                }
-            )
-        result[drv_code] = rows
+        d_sub = d_sub.sort_values("lap_number")
+        lap_nums = d_sub["lap_number"].to_numpy(dtype=np.int64)
+        lap_times = np.round(d_sub["lap_time_s"].to_numpy(dtype=np.float64), 3)
+        compounds = d_sub["compound"].astype(str).tolist()
+        tyre_lives = d_sub["tyre_life"].to_numpy(dtype=np.int64)
+        stint_nums = d_sub["stint_number"].to_numpy(dtype=np.int64)
+        best_lap_s = float(np.min(lap_times))
+        result[drv_code] = [
+            {
+                "lap_number": int(ln),
+                "lap_time_s": float(lt),
+                "compound": comp,
+                "tyre_life": int(tl),
+                "stint_number": int(sn),
+                "is_personal_best": abs(float(lt) - best_lap_s) < 1e-3,
+            }
+            for ln, lt, comp, tl, sn in zip(lap_nums, lap_times, compounds, tyre_lives, stint_nums)
+        ]
 
     return {"year": year, "grand_prix": canonical_gp, "drivers": result}
 
 
-def _load_telemetry_slice(year: int, canonical_gp: str, drivers: List[str]) -> pd.DataFrame:
-    """Read only the requested (year, grand_prix, drivers) rows via Parquet predicate pushdown."""
-    if not TELEMETRY_CACHE_PATH.exists():
-        build_all(API_ROOT / "data")
+@lru_cache(maxsize=64)
+def _load_telemetry_slice_cached(year: int, canonical_gp: str, driver: str) -> pd.DataFrame:
+    """Read and cache a single (year, grand_prix, driver) slice via Parquet predicate pushdown."""
+    with _CACHE_LOCK:
+        if not TELEMETRY_CACHE_PATH.exists():
+            build_all(API_ROOT / "data")
     try:
-        return pd.read_parquet(
+        df = pd.read_parquet(
             TELEMETRY_CACHE_PATH,
             filters=[
                 ("year", "==", int(year)),
                 ("grand_prix", "==", canonical_gp),
-                ("driver", "in", drivers),
+                ("driver", "==", driver),
             ],
         )
+        if not df.empty and "Distance" in df.columns:
+            df = df.sort_values("Distance", kind="mergesort").reset_index(drop=True)
+        return df
     except Exception:
         return pd.DataFrame()
 
 
+def _load_telemetry_slice(year: int, canonical_gp: str, drivers: List[str]) -> pd.DataFrame:
+    """Return combined telemetry rows for requested drivers using the per-driver LRU cache."""
+    frames = []
+    for drv in drivers:
+        df = _load_telemetry_slice_cached(int(year), canonical_gp, str(drv).upper())
+        if not df.empty:
+            frames.append(df)
+    if not frames:
+        return pd.DataFrame()
+    return frames[0] if len(frames) == 1 else pd.concat(frames, ignore_index=True)
+
+
+CANONICAL_GP_ALIASES: Dict[str, str] = {
+    "saudi arabia": "Jeddah",
+    "brazil": "Interlagos",
+    "sao paulo": "Interlagos",
+    "abu dhabi": "Yas Marina",
+    "qatar": "Lusail",
+    "austria": "Spielberg",
+    "hungary": "Budapest",
+    "japan": "Suzuka",
+    "australia": "Melbourne",
+    "china": "Shanghai",
+    "spain": "Barcelona",
+    "great britain": "Silverstone",
+    "britain": "Silverstone",
+    "netherlands": "Zandvoort",
+    "azerbaijan": "Baku",
+    "belgium": "Spa",
+    "spa-francorchamps": "Spa",
+    "canada": "Montreal",
+    "italy": "Monza",
+    "mexico": "Mexico City",
+    "united states": "Austin",
+    "usa": "Austin",
+    "cota": "Austin",
+    "malaysia": "Sepang",
+}
+
+
 def _resolve_canonical_gp(grand_prix: str) -> Optional[str]:
     target = grand_prix.strip().lower()
+    if not target:
+        return None
     for key in CIRCUIT_SPECS.keys():
-        if key.lower() == target or target in key.lower():
+        if key.lower() == target:
             return key
+    alias = CANONICAL_GP_ALIASES.get(target)
+    if alias and alias in CIRCUIT_SPECS:
+        return alias
     return None
 
 
@@ -210,6 +267,7 @@ def get_dual_driver_comparison(
     step_meters: float = 1.0,
     driver1_lap: Optional[int] = None,
     driver2_lap: Optional[int] = None,
+    response_format: str = "legacy",
 ) -> Dict[str, Any]:
     """
     Serve 1.0m distance-resampled dual-driver telemetry comparison with DeltaTime(d)
@@ -219,7 +277,15 @@ def get_dual_driver_comparison(
     t0 = time.perf_counter()
     d1_code = driver1.upper()
     d2_code = driver2.upper()
-    canonical_gp = _resolve_canonical_gp(grand_prix) or grand_prix
+    canonical_gp = _resolve_canonical_gp(grand_prix)
+    if canonical_gp is None:
+        return {
+            "error": f"Unknown Grand Prix circuit: '{grand_prix}'.",
+            "status_code": 404,
+            "valid_circuits": sorted(CIRCUIT_SPECS.keys()),
+        }
+    stride = max(1, int(round(step_meters)))
+    effective_step = float(stride)
 
     try:
         d1_df = pd.DataFrame()
@@ -227,26 +293,21 @@ def get_dual_driver_comparison(
         source_tag = "parquet_hero_cache"
 
         if session_type.upper() == "R" and (driver1_lap is None or driver2_lap is None) and canonical_gp is not None:
-            gp_matches = _load_telemetry_slice(int(year), canonical_gp, [d1_code, d2_code])
-            if not gp_matches.empty:
-                if driver1_lap is None:
-                    d1_df = gp_matches[gp_matches["driver"] == d1_code].reset_index(drop=True)
-                if driver2_lap is None:
-                    d2_df = gp_matches[gp_matches["driver"] == d2_code].reset_index(drop=True)
+            if driver1_lap is None:
+                d1_df = _load_telemetry_slice_cached(int(year), canonical_gp, d1_code)
+            if driver2_lap is None:
+                d2_df = _load_telemetry_slice_cached(int(year), canonical_gp, d2_code)
 
-        laps_df = _get_laps_df()
+        gp_laps_df = get_laps_partition(year=int(year), grand_prix=canonical_gp) if canonical_gp is not None else pd.DataFrame()
 
         if d1_df.empty and canonical_gp is not None:
             source_tag = "fia_geojson_1m_engine"
             target_lap_s = None
             comp_override = None
             tyre_life = 4
-            if not laps_df.empty:
-                sub_laps = laps_df[
-                    (laps_df["year"] == int(year))
-                    & (laps_df["grand_prix"].str.lower() == canonical_gp.lower())
-                    & (laps_df["driver"] == d1_code)
-                ]
+            if not gp_laps_df.empty:
+                drv_col = gp_laps_df["_driver_upper"] if "_driver_upper" in gp_laps_df.columns else gp_laps_df["driver"].astype(str).str.upper()
+                sub_laps = gp_laps_df[drv_col == d1_code]
                 if driver1_lap is not None:
                     match_row = sub_laps[sub_laps["lap_number"] == int(driver1_lap)]
                     if not match_row.empty:
@@ -276,12 +337,9 @@ def get_dual_driver_comparison(
             target_lap_s = None
             comp_override = None
             tyre_life = 4
-            if not laps_df.empty:
-                sub_laps = laps_df[
-                    (laps_df["year"] == int(year))
-                    & (laps_df["grand_prix"].str.lower() == canonical_gp.lower())
-                    & (laps_df["driver"] == d2_code)
-                ]
+            if not gp_laps_df.empty:
+                drv_col = gp_laps_df["_driver_upper"] if "_driver_upper" in gp_laps_df.columns else gp_laps_df["driver"].astype(str).str.upper()
+                sub_laps = gp_laps_df[drv_col == d2_code]
                 if driver2_lap is not None:
                     match_row = sub_laps[sub_laps["lap_number"] == int(driver2_lap)]
                     if not match_row.empty:
@@ -308,8 +366,8 @@ def get_dual_driver_comparison(
 
         if not d1_df.empty and not d2_df.empty:
             min_len = min(len(d1_df), len(d2_df))
-            d1_slice = d1_df.iloc[:min_len].copy()
-            d2_slice = d2_df.iloc[:min_len].copy()
+            d1_slice = d1_df.iloc[:min_len]
+            d2_slice = d2_df.iloc[:min_len]
 
             d1_src = str(d1_slice["telemetry_source"].iloc[0]) if "telemetry_source" in d1_slice.columns else source_tag
             d2_src = str(d2_slice["telemetry_source"].iloc[0]) if "telemetry_source" in d2_slice.columns else source_tag
@@ -317,22 +375,43 @@ def get_dual_driver_comparison(
                 telemetry_source = "openf1_real"
             else:
                 telemetry_source = "fia_geojson_physics_modelled"
-            is_projected = (canonical_gp in ("Madrid", "Sepang")) or (int(year) >= 2026)
+            race_idx, _ = get_catalog_race_driver_index()
+            race_meta = race_idx.get((int(year), canonical_gp.lower()))
+            if canonical_gp in ("Madrid", "Sepang"):
+                is_projected = True
+            elif race_meta is not None:
+                is_projected = not bool(race_meta.get("completed", False))
+            else:
+                is_projected = False
 
             d1_slice = _enrich_aero_and_soc_columns(d1_slice)
             d2_slice = _enrich_aero_and_soc_columns(d2_slice)
 
+            # Unified convention: driver1 - driver2 (negative means driver1 is faster/ahead)
             delta_trace = np.round(
-                d2_slice["ElapsedTime"].to_numpy(dtype=np.float64)
-                - d1_slice["ElapsedTime"].to_numpy(dtype=np.float64),
-                4,
+                d1_slice["ElapsedTime"].to_numpy(dtype=np.float64)
+                - d2_slice["ElapsedTime"].to_numpy(dtype=np.float64),
+                3 if response_format == "columnar" else 4,
             )
-            d1_slice["DeltaTime"] = 0.0
-            d2_slice["DeltaTime"] = delta_trace
-
             d1_lap_time = round(float(d1_slice["ElapsedTime"].iloc[-1]), 3)
             d2_lap_time = round(float(d2_slice["ElapsedTime"].iloc[-1]), 3)
             lap_delta = round(d1_lap_time - d2_lap_time, 3)
+
+            if stride > 1 and min_len > 2:
+                idx = np.arange(0, min_len, stride, dtype=np.int64)
+                if idx[-1] != min_len - 1:
+                    idx = np.append(idx, min_len - 1)
+                d1_out = d1_slice.iloc[idx].reset_index(drop=True)
+                d2_out = d2_slice.iloc[idx].reset_index(drop=True)
+                delta_out = delta_trace[idx]
+            else:
+                d1_out = d1_slice
+                d2_out = d2_slice
+                delta_out = delta_trace
+
+            d1_out["DeltaTime"] = 0.0
+            d2_out["DeltaTime"] = delta_out
+            out_len = len(d1_out)
 
             cols = [
                 "Distance",
@@ -348,11 +427,30 @@ def get_dual_driver_comparison(
                 "X",
                 "Y",
             ]
-            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            driver1_payload: Dict[str, Any] = {
+                "code": d1_code,
+                "lap_time": d1_lap_time,
+                "compound": str(d1_out["compound"].iloc[0]),
+                "samples": out_len,
+                "lap_number": driver1_lap,
+            }
+            driver2_payload: Dict[str, Any] = {
+                "code": d2_code,
+                "lap_time": d2_lap_time,
+                "compound": str(d2_out["compound"].iloc[0]),
+                "samples": out_len,
+                "lap_number": driver2_lap,
+            }
+            if response_format != "columnar":
+                driver1_payload["telemetry"] = d1_out[cols].to_dict(orient="records")
+                driver2_payload["telemetry"] = d2_out[cols].to_dict(orient="records")
 
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             return {
                 "session": f"{year} {canonical_gp} - {session_type}",
                 "source": source_tag,
+                "format": response_format,
+                "delta_convention": "driver1_minus_driver2",
                 "telemetry_source": telemetry_source,
                 "estimated_channels": ["AeroMode", "BatterySoC"],
                 "is_projected_circuit": is_projected,
@@ -365,44 +463,30 @@ def get_dual_driver_comparison(
                     "AeroMode": "physics_estimated",
                     "BatterySoC": "physics_estimated",
                 },
-                "step_meters": 1.0,
+                "step_meters": effective_step,
                 "latency_ms": elapsed_ms,
-                "samples_count": min_len,
-                "driver1": {
-                    "code": d1_code,
-                    "lap_time": d1_lap_time,
-                    "compound": str(d1_slice["compound"].iloc[0]),
-                    "samples": min_len,
-                    "lap_number": driver1_lap,
-                    "telemetry": d1_slice[cols].to_dict(orient="records"),
-                },
-                "driver2": {
-                    "code": d2_code,
-                    "lap_time": d2_lap_time,
-                    "compound": str(d2_slice["compound"].iloc[0]),
-                    "samples": min_len,
-                    "lap_number": driver2_lap,
-                    "telemetry": d2_slice[cols].to_dict(orient="records"),
-                },
+                "samples_count": out_len,
+                "driver1": driver1_payload,
+                "driver2": driver2_payload,
                 "channels": {
-                    "distance_m": d1_slice["Distance"].tolist(),
-                    "driver1_speed": d1_slice["Speed"].tolist(),
-                    "driver2_speed": d2_slice["Speed"].tolist(),
-                    "driver1_throttle": d1_slice["Throttle"].tolist(),
-                    "driver2_throttle": d2_slice["Throttle"].tolist(),
-                    "driver1_brake": d1_slice["Brake"].tolist(),
-                    "driver2_brake": d2_slice["Brake"].tolist(),
-                    "driver1_gear": d1_slice["nGear"].tolist(),
-                    "driver2_gear": d2_slice["nGear"].tolist(),
-                    "driver1_drs": d1_slice["DRS"].tolist(),
-                    "driver2_drs": d2_slice["DRS"].tolist(),
-                    "driver1_aero": d1_slice["AeroMode"].tolist(),
-                    "driver2_aero": d2_slice["AeroMode"].tolist(),
-                    "driver1_soc": d1_slice["BatterySoC"].tolist(),
-                    "driver2_soc": d2_slice["BatterySoC"].tolist(),
-                    "delta_time_s": delta_trace.tolist(),
-                    "track_x": d1_slice["X"].tolist(),
-                    "track_y": d1_slice["Y"].tolist(),
+                    "distance_m": np.round(d1_out["Distance"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver1_speed": np.round(d1_out["Speed"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver2_speed": np.round(d2_out["Speed"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver1_throttle": np.round(d1_out["Throttle"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver2_throttle": np.round(d2_out["Throttle"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver1_brake": np.round(d1_out["Brake"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver2_brake": np.round(d2_out["Brake"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver1_gear": d1_out["nGear"].astype(int).tolist(),
+                    "driver2_gear": d2_out["nGear"].astype(int).tolist(),
+                    "driver1_drs": d1_out["DRS"].astype(int).tolist(),
+                    "driver2_drs": d2_out["DRS"].astype(int).tolist(),
+                    "driver1_aero": d1_out["AeroMode"].tolist(),
+                    "driver2_aero": d2_out["AeroMode"].tolist(),
+                    "driver1_soc": np.round(d1_out["BatterySoC"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "driver2_soc": np.round(d2_out["BatterySoC"].to_numpy(dtype=np.float64), 1).tolist(),
+                    "delta_time_s": delta_out.tolist(),
+                    "track_x": np.round(d1_out["X"].to_numpy(dtype=np.float64), 2).tolist(),
+                    "track_y": np.round(d1_out["Y"].to_numpy(dtype=np.float64), 2).tolist(),
                 },
                 "lap_time_delta_seconds": lap_delta,
             }

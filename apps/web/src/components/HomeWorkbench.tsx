@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowUpRight,
@@ -11,9 +11,22 @@ import {
   Sliders,
   Trophy,
 } from "lucide-react";
-import { apexApi, BacktestMetricsResponse, HealthResponse, SessionCatalogResponse } from "@/lib/api";
+import {
+  apexApi,
+  BacktestMetricsResponse,
+  CatalogSummaryResponse,
+  HealthResponse,
+  SessionCatalogResponse,
+} from "@/lib/api";
 import { useRegisterPageContext } from "@/components/AppProviders";
-import { AUTHENTIC_CIRCUITS, CircuitMetadata } from "@/lib/circuits";
+import {
+  CIRCUIT_META,
+  CIRCUIT_NAMES,
+  getFallbackCircuit,
+  loadCircuitGeometry,
+  type CircuitGeometry,
+  type CircuitMetadata,
+} from "@/lib/circuits";
 import { LATEST_RACE, SEASON_2026_STATUS } from "@/lib/racing";
 import { F1CircuitMap } from "@/components/visual/F1CircuitMap";
 
@@ -21,6 +34,7 @@ export interface HomeWorkbenchProps {
   initialHealth: HealthResponse | null;
   initialHealthMs: number;
   initialCatalog: SessionCatalogResponse | null;
+  initialCatalogSummary?: CatalogSummaryResponse | null;
   initialBacktest: BacktestMetricsResponse | null;
 }
 
@@ -28,6 +42,7 @@ export function HomeWorkbench({
   initialHealth,
   initialHealthMs,
   initialCatalog,
+  initialCatalogSummary = null,
   initialBacktest,
 }: HomeWorkbenchProps) {
   const [health, setHealth] = useState<HealthResponse | null>(initialHealth);
@@ -39,10 +54,25 @@ export function HomeWorkbench({
 
   const [selectedCircuitKey, setSelectedCircuitKey] = useState<string>(LATEST_RACE.grandPrix);
   const [activeCornerIdx, setActiveCornerIdx] = useState<number>(0);
+  const [circuitGeom, setCircuitGeom] = useState<CircuitGeometry | null>(null);
 
-  const circuitKeys = Object.keys(AUTHENTIC_CIRCUITS);
-  const circuit: CircuitMetadata =
-    AUTHENTIC_CIRCUITS[selectedCircuitKey] || AUTHENTIC_CIRCUITS["Mexico City"] || AUTHENTIC_CIRCUITS.Monza;
+  const circuitKeys = CIRCUIT_NAMES;
+  const activeMeta =
+    CIRCUIT_META[selectedCircuitKey] || CIRCUIT_META["Mexico City"] || CIRCUIT_META.Monza;
+  useEffect(() => {
+    let cancelled = false;
+    loadCircuitGeometry(activeMeta.name).then((geom) => {
+      if (!cancelled) setCircuitGeom(geom);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeMeta.name]);
+
+  const circuit: CircuitMetadata = useMemo(
+    () => (circuitGeom ? { ...activeMeta, ...circuitGeom } : getFallbackCircuit(activeMeta.name)),
+    [activeMeta, circuitGeom]
+  );
 
   const fetchHealth = async () => {
     setHealthLoading(true);
@@ -76,8 +106,12 @@ export function HomeWorkbench({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const latestYear = catalog?.latest_race?.year ?? LATEST_RACE.year;
-  const latestGp = catalog?.latest_race?.grand_prix ?? LATEST_RACE.grandPrix;
+  const latestYear =
+    catalog?.latest_race?.year ?? initialCatalogSummary?.latest_race?.year ?? LATEST_RACE.year;
+  const latestGp =
+    catalog?.latest_race?.grand_prix ??
+    initialCatalogSummary?.latest_race?.grand_prix ??
+    LATEST_RACE.grandPrix;
   const latestRound = catalog?.latest_race?.round ?? LATEST_RACE.round;
 
   const races2026 = catalog?.seasons?.["2026"]?.races ?? [];
@@ -352,7 +386,7 @@ export function HomeWorkbench({
 
             {/* Circuit Selector Pills */}
             <div
-              className="flex flex-wrap gap-1.5 pt-1"
+              className="flex flex-nowrap gap-1.5 overflow-x-auto pb-1 pt-1 snap-x sm:flex-wrap sm:overflow-visible"
               role="tablist"
               aria-label="Formula 1 World Championship Circuits"
             >
@@ -365,7 +399,7 @@ export function HomeWorkbench({
                     role="tab"
                     aria-selected={isActive}
                     onClick={() => handleSelectCircuit(gpKey)}
-                    className={`min-h-[44px] rounded-full px-3.5 py-2 font-mono text-xs font-semibold transition-all ${
+                    className={`min-h-[44px] shrink-0 snap-start whitespace-nowrap rounded-full px-3.5 py-2 font-mono text-xs font-semibold transition-all ${
                       isActive
                         ? "bg-accent text-white shadow-sm"
                         : "border border-hairline-strong bg-well text-ink-2 hover:border-hairline hover:text-ink"
@@ -452,14 +486,14 @@ export function HomeWorkbench({
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
                 <Link
-                  href="/telemetry"
+                  href={`/telemetry?year=${latestYear}&gp=${encodeURIComponent(circuit.name)}`}
                   className="flex min-h-[44px] items-center gap-2 rounded-full bg-ink px-4 py-2 font-mono text-xs font-semibold text-canvas transition-transform hover:-translate-y-0.5"
                 >
                   Inspect {circuit.name} Telemetry
                   <ArrowUpRight className="size-3.5" />
                 </Link>
                 <Link
-                  href="/simulator"
+                  href={`/simulator?year=${latestYear}&gp=${encodeURIComponent(circuit.name)}`}
                   className="flex min-h-[44px] items-center gap-2 rounded-full border border-hairline-strong bg-well px-4 py-2 font-mono text-xs font-semibold text-ink transition-colors hover:border-hairline"
                 >
                   Simulate Pit Window

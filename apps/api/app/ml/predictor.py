@@ -15,11 +15,12 @@ Implements:
 from __future__ import annotations
 
 import json
+import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-import joblib
 import numpy as np
 import pandas as pd
 
@@ -29,36 +30,90 @@ from scripts.build_dataset import (
     DRIVER_PROFILES,
     GAMMA_FUEL_SEC_PER_LAP,
 )
-from app.core.data_store import get_laps_df, get_session_catalog
+from app.core.data_store import (
+    get_catalog_race_driver_index,
+    get_laps_df,
+    get_race_rival_index,
+)
 from app.ml.train_and_backtest import FEATURE_COLS, run_training_and_backtest
 
 API_ROOT = Path(__file__).resolve().parents[2]
-MODEL_PATH = API_ROOT / "models" / "lgbm_pace_v1.joblib"
-METRICS_PATH = API_ROOT / "models" / "backtest_metrics.json"
+MODEL_DIR = API_ROOT / "models"
+MODEL_PATH = MODEL_DIR / "lgbm_pace_v1.joblib"
+BOOSTER_META_PATH = MODEL_DIR / "lgbm_pace_meta.json"
+METRICS_PATH = MODEL_DIR / "backtest_metrics.json"
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
 
+_MODEL_LOCK = threading.RLock()
+_DEV_HOT_RELOAD = os.getenv("DEV_HOT_RELOAD") == "1"
 _MODEL_BUNDLE: Optional[Dict[str, Any]] = None
 _MODEL_MTIME: Optional[float] = None
 _BACKTEST_METRICS: Optional[Dict[str, Any]] = None
 _METRICS_MTIME: Optional[float] = None
 
 
+def _load_native_booster_bundle() -> Optional[Dict[str, Any]]:
+    if not BOOSTER_META_PATH.exists():
+        return None
+    meta = json.loads(BOOSTER_META_PATH.read_text(encoding="utf-8"))
+    booster_files = meta.get("booster_files") or {}
+    if not all((MODEL_DIR / booster_files.get(k, "")).exists() for k in ("p10", "p50", "p90")):
+        return None
+    import lightgbm as lgb
+
+    models = {
+        q: lgb.Booster(model_file=str(MODEL_DIR / booster_files[q]))
+        for q in ("p10", "p50", "p90")
+    }
+    return {
+        "models": models,
+        "feature_columns": meta.get("feature_cols") or list(FEATURE_COLS),
+        "team_to_idx": meta.get("team_to_idx") or {},
+        "circuit_to_idx": meta.get("circuit_to_idx") or {},
+        "deg_multiplier": meta.get("deg_multiplier") or {},
+        "residual_std_s": float(meta.get("residual_std_s", 0.22)),
+        "support_horizon": meta.get("support_horizon") or {},
+        "calibration": meta.get("calibration") or {},
+        "model_version": meta.get("version") or "lgbm_pace_v2",
+        "loader": "native_txt",
+    }
+
+
+def load_model_bundle() -> Dict[str, Any]:
+    """Thread-safe loader preferring native LightGBM .txt boosters with joblib fallback."""
+    global _MODEL_BUNDLE, _MODEL_MTIME
+    if _MODEL_BUNDLE is not None and not _DEV_HOT_RELOAD:
+        return _MODEL_BUNDLE
+    with _MODEL_LOCK:
+        target_mtime_path = BOOSTER_META_PATH if BOOSTER_META_PATH.exists() else MODEL_PATH
+        if not target_mtime_path.exists():
+            run_training_and_backtest()
+            target_mtime_path = BOOSTER_META_PATH if BOOSTER_META_PATH.exists() else MODEL_PATH
+
+        current_mtime = target_mtime_path.stat().st_mtime
+        if _MODEL_BUNDLE is None or (_DEV_HOT_RELOAD and _MODEL_MTIME != current_mtime):
+            native_bundle = _load_native_booster_bundle()
+            if native_bundle is not None:
+                _MODEL_BUNDLE = native_bundle
+            else:
+                import joblib
+
+                _MODEL_BUNDLE = joblib.load(MODEL_PATH)
+            _MODEL_MTIME = current_mtime
+        return _MODEL_BUNDLE
+
+
 def _ensure_artifacts_loaded() -> Tuple[Dict[str, Any], pd.DataFrame, Dict[str, Any]]:
-    global _MODEL_BUNDLE, _MODEL_MTIME, _BACKTEST_METRICS, _METRICS_MTIME
-    if not MODEL_PATH.exists() or not METRICS_PATH.exists() or not LAPS_PATH.exists():
-        run_training_and_backtest()
-
-    model_mtime = MODEL_PATH.stat().st_mtime
-    if _MODEL_BUNDLE is None or _MODEL_MTIME != model_mtime:
-        _MODEL_BUNDLE = joblib.load(MODEL_PATH)
-        _MODEL_MTIME = model_mtime
-
-    metrics_mtime = METRICS_PATH.stat().st_mtime
-    if _BACKTEST_METRICS is None or _METRICS_MTIME != metrics_mtime:
-        _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
-        _METRICS_MTIME = metrics_mtime
-
-    return _MODEL_BUNDLE, get_laps_df(), _BACKTEST_METRICS
+    global _BACKTEST_METRICS, _METRICS_MTIME
+    bundle = load_model_bundle()
+    with _MODEL_LOCK:
+        if not METRICS_PATH.exists() or not LAPS_PATH.exists():
+            run_training_and_backtest()
+        metrics_mtime = METRICS_PATH.stat().st_mtime
+        if _BACKTEST_METRICS is None or (_DEV_HOT_RELOAD and _METRICS_MTIME != metrics_mtime):
+            _BACKTEST_METRICS = json.loads(METRICS_PATH.read_text(encoding="utf-8"))
+            _METRICS_MTIME = metrics_mtime
+        return bundle, get_laps_df(), _BACKTEST_METRICS
 
 
 def get_backtest_metrics() -> Dict[str, Any]:
@@ -67,21 +122,47 @@ def get_backtest_metrics() -> Dict[str, Any]:
 
 
 def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: int) -> List[Dict[str, Any]]:
-    catalog_data = get_session_catalog()
-    if catalog_data:
-        season = catalog_data.get("seasons", {}).get(str(year), {})
-        for race in season.get("races", []):
-            if str(race.get("grand_prix", "")).lower() == grand_prix.lower():
-                for d_meta in race.get("drivers", []):
-                    if str(d_meta.get("code", "")).upper() == driver.upper():
-                        stints = d_meta.get("actual_stints", [])
-                        if stints:
-                            return stints
+    _, drv_idx = get_catalog_race_driver_index()
+    d_meta = drv_idx.get((int(year), grand_prix.strip().lower(), driver.upper()))
+    if d_meta:
+        stints = d_meta.get("actual_stints", [])
+        if stints:
+            return stints
     pit_lap = max(2, int(total_laps * 0.34))
     return [
         {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": pit_lap},
         {"stint_number": 2, "compound": "HARD", "start_lap": pit_lap + 1, "end_lap": total_laps},
     ]
+
+
+def _predict_single_booster(model: Any, X_np: np.ndarray) -> np.ndarray:
+    """Fast direct LightGBM booster_.predict on contiguous float64 matrix."""
+    booster = getattr(model, "booster_", None)
+    if booster is not None:
+        return np.asarray(booster.predict(X_np, num_threads=1), dtype=np.float64)
+    return np.asarray(model.predict(X_np), dtype=np.float64)
+
+
+def _predict_quantiles_fast(
+    models: Dict[str, Any],
+    X_np: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Predict P10/P50/P90 quantiles directly on a float64 matrix with monotonicity guard."""
+    raw_p10 = _predict_single_booster(models["p10"], X_np)
+    raw_p50 = _predict_single_booster(models["p50"], X_np)
+    raw_p90 = _predict_single_booster(models["p90"], X_np)
+    raw_p10 = np.minimum(raw_p10, raw_p50)
+    raw_p90 = np.maximum(raw_p90, raw_p50)
+    return raw_p10, raw_p50, raw_p90
+
+
+def _build_feature_matrix(lap_rows: List[Dict[str, Any]]) -> np.ndarray:
+    """Build contiguous float64 ndarray strictly in FEATURE_COLS order."""
+    n = len(lap_rows)
+    X = np.empty((n, len(FEATURE_COLS)), dtype=np.float64)
+    for col_i, col_name in enumerate(FEATURE_COLS):
+        X[:, col_i] = [float(r[col_name]) for r in lap_rows]
+    return X
 
 
 DEFAULT_COMPOUND_SUPPORT: Dict[str, int] = {
@@ -274,6 +355,10 @@ def _rollout_stints(
             if is_lap_ood:
                 ood_triggered = True
 
+            lap_frac = round(lap / total_laps, 4)
+            drv_team = str(DRIVER_PROFILES.get(driver.upper(), {}).get("team", "")).strip().lower()
+            team_idx = int((bundle.get("team_to_idx") or {}).get(drv_team, -1))
+            deg_mult = float((bundle.get("deg_multiplier") or {}).get(grand_prix, 1.0))
             lap_rows.append(
                 {
                     "lap": lap,
@@ -284,10 +369,15 @@ def _rollout_stints(
                     "max_hist_life": max_hist_life,
                     "is_ood": is_lap_ood,
                     "circuit_idx": circuit_idx,
-                    "lap_fraction": round(lap / total_laps, 4),
+                    "team_idx": team_idx,
+                    "year": int(year),
+                    "lap_fraction": lap_frac,
                     "track_temp": track_temp,
                     "driver_pace_offset": driver_offset,
+                    "circuit_deg_multiplier": deg_mult,
+                    "gap_ahead_s": 5.0,
                     "traffic_flag": 0,
+                    "fuel_correction_s": GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap),
                     "is_pit_in": lap in pit_in_laps,
                     "is_pit_out": lap in pit_out_laps,
                 }
@@ -298,25 +388,18 @@ def _rollout_stints(
                 f"Stint {stint_no} ({comp}: {stint_len} laps) exceeds historical support horizon ({max_hist_life} laps)."
             )
 
-    feat_df = pd.DataFrame(lap_rows)
     models = bundle["models"]
     resid_std = min(0.35, float(bundle.get("residual_std_s", 0.22)))
 
-    raw_p10 = models["p10"].predict(feat_df[FEATURE_COLS])
-    raw_p50 = models["p50"].predict(feat_df[FEATURE_COLS])
-    raw_p90 = models["p90"].predict(feat_df[FEATURE_COLS])
+    X_np = _build_feature_matrix(lap_rows)
+    raw_p10, raw_p50, raw_p90 = _predict_quantiles_fast(models, X_np)
 
-    session_key = f"{year}_{grand_prix}_R"
-    rival_df = laps_df[
-        (laps_df["session_key"] == session_key)
-        & (laps_df["driver"] != driver.upper())
-    ]
-    rival_rows_by_lap: Dict[int, List[Dict[str, Any]]] = {}
-    if not rival_df.empty:
-        for l_num, grp in rival_df.groupby("lap_number"):
-            rival_rows_by_lap[int(l_num)] = grp[
-                ["driver", "team", "compound", "tyre_life", "cumulative_race_time_s"]
-            ].to_dict(orient="records")
+    drv_upper = driver.upper()
+    rival_index = get_race_rival_index(year, grand_prix)
+    rival_rows_by_lap: Dict[int, List[Dict[str, Any]]] = {
+        l_num: [rv for rv in rvs if rv["driver"] != drv_upper]
+        for l_num, rvs in rival_index.items()
+    }
 
     cum_p50 = 0.0
     cum_p10 = 0.0
@@ -608,6 +691,76 @@ def _rollout_stints(
     }
 
 
+def _validate_fia_compounds(
+    stints: List[Dict[str, Any]],
+    track_condition: str,
+) -> Tuple[bool, List[str]]:
+    """Enforce FIA Sporting Regulations mandatory 2 distinct dry compounds in dry races."""
+    if track_condition.upper() in ("DAMP", "WET"):
+        return True, []
+    comps = {str(s.get("compound", "")).upper().strip() for s in stints if s.get("compound")}
+    if comps & {"INTERMEDIATE", "WET"}:
+        return True, []
+    dry_comps = comps & {"SOFT", "MEDIUM", "HARD"}
+    if len(dry_comps) < 2:
+        return (
+            False,
+            ["FIA Sporting Regs require at least 2 distinct dry tyre compounds in a dry race."],
+        )
+    return True, []
+
+
+def _run_monte_carlo_variance(
+    p50_total_s: float,
+    p10_total_s: float,
+    p90_total_s: float,
+    rival_final_times: np.ndarray,
+    num_stops: int,
+    runs: int,
+) -> Dict[str, Any]:
+    """Pure NumPy vectorized Monte Carlo finishing-position & probability estimate."""
+    rng = np.random.default_rng(42)
+    sigma_pace = max(0.35, abs(p90_total_s - p10_total_s) / 2.5631)
+    pace_noise = rng.normal(0.0, sigma_pace, size=runs)
+    pit_noise = rng.normal(0.0, 0.55 * max(1, num_stops), size=runs) if num_stops > 0 else 0.0
+    sim_totals = p50_total_s + pace_noise + pit_noise
+
+    if rival_final_times.size == 0:
+        positions = np.clip(np.round(1.0 + (sim_totals - p50_total_s) / 4.0), 1, 20)
+    else:
+        rival_noise = rng.normal(0.0, 1.8, size=(runs, rival_final_times.size))
+        rivals_sim = rival_final_times[None, :] + rival_noise
+        positions = 1 + np.sum(rivals_sim < sim_totals[:, None], axis=1)
+
+    return {
+        "runs": int(runs),
+        "win_probability": round(float(np.mean(positions == 1)), 4),
+        "podium_probability": round(float(np.mean(positions <= 3)), 4),
+        "points_probability": round(float(np.mean(positions <= 10)), 4),
+        "expected_finish_position": round(float(np.mean(positions)), 2),
+    }
+
+
+def _resolve_driver_baseline_source(
+    laps_df: pd.DataFrame,
+    year: int,
+    grand_prix: str,
+    driver: str,
+) -> str:
+    if laps_df.empty:
+        return "circuit_median"
+    gp_l = grand_prix.strip().lower()
+    drv_u = driver.strip().upper()
+    if "_gp_lower" in laps_df.columns and "_driver_upper" in laps_df.columns:
+        m_race = (laps_df["year"] == int(year)) & (laps_df["_gp_lower"] == gp_l) & (laps_df["_driver_upper"] == drv_u)
+        if bool(m_race.any()):
+            return "race_empirical"
+        m_yr = (laps_df["year"] == int(year)) & (laps_df["_driver_upper"] == drv_u)
+        if bool(m_yr.any()):
+            return "season_median"
+    return "circuit_median"
+
+
 def simulate_counterfactual(
     year: int,
     grand_prix: str,
@@ -616,6 +769,8 @@ def simulate_counterfactual(
     counterfactual_stints: List[Dict[str, Any]],
     caution_windows: Optional[List[Dict[str, Any]]] = None,
     track_condition: str = "DRY",
+    monte_carlo_runs: int = 0,
+    _precomputed_actual_rollout: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     t0 = time.perf_counter()
     bundle, laps_df, metrics = _ensure_artifacts_loaded()
@@ -628,7 +783,7 @@ def simulate_counterfactual(
                 gp_clean = k
                 break
         else:
-            gp_clean = "Mexico City"
+            raise ValueError(f"Unknown Grand Prix circuit: '{grand_prix}'.")
 
     total_laps = int(CIRCUIT_SPECS[gp_clean]["total_laps"])
     effective_actual_stints = (
@@ -641,15 +796,19 @@ def simulate_counterfactual(
     cf_norm = _normalize_stints(counterfactual_stints, total_laps)
     is_baseline_parity = _is_exact_baseline_strategy(actual_norm, cf_norm, caution_windows)
 
-    actual_rollout = _rollout_stints(
-        bundle=bundle,
-        laps_df=laps_df,
-        year=year,
-        grand_prix=gp_clean,
-        driver=driver,
-        stints=effective_actual_stints,
-        check_traffic=False,
-        track_condition=track_cond,
+    actual_rollout = (
+        _precomputed_actual_rollout
+        if _precomputed_actual_rollout is not None
+        else _rollout_stints(
+            bundle=bundle,
+            laps_df=laps_df,
+            year=year,
+            grand_prix=gp_clean,
+            driver=driver,
+            stints=effective_actual_stints,
+            check_traffic=False,
+            track_condition=track_cond,
+        )
     )
     cf_rollout = _rollout_stints(
         bundle=bundle,
@@ -718,10 +877,34 @@ def simulate_counterfactual(
         race_slug, metrics.get("aggregate_held_out_metrics", {})
     )
 
+    reg_compliant, reg_warnings = _validate_fia_compounds(cf_norm, track_cond)
+    baseline_source = _resolve_driver_baseline_source(laps_df, year, gp_clean, driver)
+    monte_carlo_result: Optional[Dict[str, Any]] = None
+    if monte_carlo_runs and int(monte_carlo_runs) > 0:
+        rival_idx = get_race_rival_index(year, gp_clean)
+        final_lap = max(rival_idx.keys()) if rival_idx else total_laps
+        drv_u = driver.upper()
+        rival_times = np.array(
+            [rv["cumulative_race_time_s"] for rv in rival_idx.get(final_lap, []) if rv["driver"] != drv_u],
+            dtype=np.float64,
+        )
+        monte_carlo_result = _run_monte_carlo_variance(
+            p50_total_s=cf_total,
+            p10_total_s=float(cf_rollout["total_p10_s"]),
+            p90_total_s=float(cf_rollout["total_p90_s"]),
+            rival_final_times=rival_times,
+            num_stops=max(0, len(cf_norm) - 1),
+            runs=min(200, int(monte_carlo_runs)),
+        )
+
     return {
         "year": year,
         "grand_prix": gp_clean,
         "driver": driver.upper(),
+        "driver_baseline_source": baseline_source,
+        "regulation_compliant": reg_compliant,
+        "regulation_warnings": reg_warnings,
+        "monte_carlo": monte_carlo_result,
         "total_laps": total_laps,
         "actual_total_time_s": actual_total,
         "counterfactual_total_time_s": cf_total,
@@ -862,7 +1045,7 @@ def optimize_strategy(
                 gp_clean = k
                 break
         else:
-            gp_clean = "Mexico City"
+            raise ValueError(f"Unknown Grand Prix circuit: '{grand_prix}'.")
 
     spec = CIRCUIT_SPECS[gp_clean]
     total_laps = int(spec["total_laps"])
@@ -922,16 +1105,24 @@ def optimize_strategy(
                 feat_key = (comp_id, stint_no, lap, tyre_life)
                 if feat_key not in unique_keys:
                     unique_keys[feat_key] = len(unique_rows)
+                    drv_team = str(DRIVER_PROFILES.get(driver.upper(), {}).get("team", "")).strip().lower()
+                    team_idx = int((bundle.get("team_to_idx") or {}).get(drv_team, -1))
+                    deg_mult = float((bundle.get("deg_multiplier") or {}).get(gp_clean, 1.0))
                     unique_rows.append(
                         {
                             "tyre_life": tyre_life,
                             "compound_id": comp_id,
                             "circuit_idx": circuit_idx,
+                            "team_idx": team_idx,
+                            "year": int(year),
                             "lap_fraction": round(lap / total_laps, 4),
                             "track_temp": track_temp,
                             "driver_pace_offset": driver_offset,
+                            "circuit_deg_multiplier": deg_mult,
+                            "gap_ahead_s": 5.0,
                             "stint_number": stint_no,
                             "traffic_flag": 0,
+                            "fuel_correction_s": GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap),
                         }
                     )
                 plan_refs.append(
@@ -947,8 +1138,8 @@ def optimize_strategy(
                 )
         cand_key_indices.append(plan_refs)
 
-    feat_df = pd.DataFrame(unique_rows)
-    raw_p50 = bundle["models"]["p50"].predict(feat_df[FEATURE_COLS])
+    X_unique = _build_feature_matrix(unique_rows)
+    raw_p50 = _predict_single_booster(bundle["models"]["p50"], X_unique)
 
     scored_indices: List[tuple[float, int]] = []
     for c_idx, refs in enumerate(cand_key_indices):
@@ -995,6 +1186,18 @@ def optimize_strategy(
         if len(finalists) >= 6:
             break
 
+    # Compute actual baseline rollout ONCE and reuse across all finalists
+    actual_rollout = _rollout_stints(
+        bundle=bundle,
+        laps_df=laps_df,
+        year=year,
+        grand_prix=gp_clean,
+        driver=driver,
+        stints=effective_actual,
+        check_traffic=False,
+        track_condition=track_cond,
+    )
+
     top_results: List[Dict[str, Any]] = []
     for plan in finalists:
         sim = simulate_counterfactual(
@@ -1005,6 +1208,7 @@ def optimize_strategy(
             counterfactual_stints=plan,
             caution_windows=caution_windows,
             track_condition=track_cond,
+            _precomputed_actual_rollout=actual_rollout,
         )
         pit_laps = [int(st["end_lap"]) for st in plan[:-1]]
         label = " -> ".join(st["compound"][0] for st in plan)

@@ -1166,7 +1166,17 @@ def build_all(data_dir: Path | None = None) -> Tuple[Path, Path]:
     catalog_path.write_text(json.dumps(catalog_payload, indent=2), encoding="utf-8")
 
     tel_df = generate_spatial_telemetry_cache()
-    tel_df.to_parquet(telemetry_path, index=False)
+    sort_cols = [c for c in ("year", "grand_prix", "driver", "Distance") if c in tel_df.columns]
+    tel_df = tel_df.sort_values(sort_cols, kind="mergesort").reset_index(drop=True)
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    pq.write_table(
+        pa.Table.from_pandas(tel_df, preserve_index=False),
+        telemetry_path,
+        row_group_size=10000,
+        compression="zstd",
+        write_statistics=True,
+    )
 
     print(
         f"[build_dataset] Saved {len(laps_df):,} clean green-flag laps -> {laps_path}"

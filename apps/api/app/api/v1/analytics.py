@@ -15,9 +15,25 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request, Response
+from app.core.rate_limit import rate_limit
 
-from app.core.data_store import get_laps_mtime, get_laps_partition, get_session_catalog
+from app.core.data_store import (
+    get_catalog_json_bytes,
+    get_catalog_summary_bytes,
+    get_laps_mtime,
+    get_laps_partition,
+    get_latest_catalog_year,
+    get_latest_race,
+    get_session_catalog,
+)
+from app.core.http_cache import (
+    CachePolicy,
+    apply_cache_headers,
+    json_cached_response,
+    make_etag,
+    serialize_json_compact,
+)
 from app.models.schemas import (
     DegradationCurvePoint,
     DriverPaceItem,
@@ -50,24 +66,50 @@ def _resolve_slice_data_source(df: pd.DataFrame) -> str:
 
 
 @router.get("/catalog")
-def get_session_catalog_endpoint() -> Dict[str, Any]:
+def get_session_catalog_endpoint(request: Request) -> Response:
     """
     Return ground-truth session participation catalog across 2023-2026:
     latest completed race, per-season race calendar (completed vs upcoming),
     participating drivers and teams per race, and actual driver stint strategies.
     """
-    return _get_session_catalog()
+    content, etag = get_catalog_json_bytes()
+    return json_cached_response(
+        request=request,
+        content=content,
+        cache_control=CachePolicy.ACTIVE,
+        etag=etag,
+    )
+
+
+@router.get("/catalog/summary")
+def get_catalog_summary_endpoint(request: Request) -> Response:
+    """
+    Return compact session catalog summary (~2 KB) for fast Home page ISR rendering.
+    """
+    content, etag = get_catalog_summary_bytes()
+    return json_cached_response(
+        request=request,
+        content=content,
+        cache_control=CachePolicy.ACTIVE,
+        etag=etag,
+    )
 
 
 @router.get("/standings", response_model=StandingsResponse)
 async def get_season_standings(
-    year: int = Query(default=2026, ge=2018, le=2026, description="Championship season year")
-) -> StandingsResponse:
+    request: Request,
+    response: Response,
+    year: int = Query(default=2026, ge=2018, le=2026, description="Championship season year"),
+) -> Any:
     """
     Fetch driver & constructor championship standings synced with Jolpica F1 API
     across 2023, 2024, 2025, and 2026 seasons.
     """
-    return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
+    data = await fetch_jolpica_standings(year=year)
+    payload_bytes = serialize_json_compact(data)
+    etag = make_etag(payload_bytes)
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control, etag=etag)
 
 
 @lru_cache(maxsize=256)
@@ -165,7 +207,7 @@ def _compute_stints_cached(
     fastest_lap = round(float(filtered["lap_time_s"].min()), 3)
     if "cumulative_race_time_s" in filtered.columns:
         total_race_time = round(
-            float(filtered.groupby(["session_key", "driver"], sort=False)["cumulative_race_time_s"].max().mean()),
+            float(filtered.groupby(["session_key", "driver"], observed=True, sort=False)["cumulative_race_time_s"].max().mean()),
             2,
         )
     else:
@@ -186,7 +228,7 @@ def _compute_stints_cached(
     deg_sub = deg_df[deg_df["tyre_life"] <= 42]
     if not deg_sub.empty:
         agg_deg = (
-            deg_sub.groupby(["compound", "tyre_life"], sort=True)
+            deg_sub.groupby(["compound", "tyre_life"], observed=True, sort=True)
             .agg(
                 mean_lap_time=("lap_time_s", "mean"),
                 mean_residual_s=(target_col, "mean"),
@@ -212,7 +254,7 @@ def _compute_stints_cached(
 
     # 2. Build Driver & Team Pace Consistency Summary
     driver_pace_summary: List[DriverPaceItem] = []
-    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"], sort=False):
+    for (drv_code, drv_team), d_grp in filtered.groupby(["driver", "team"], observed=True, sort=False):
         laps_arr = d_grp["lap_time_s"].to_numpy(dtype=np.float64)
         if len(laps_arr) == 0:
             continue
@@ -239,38 +281,92 @@ def _compute_stints_cached(
         )
     driver_pace_summary.sort(key=lambda item: item.median_lap_time)
 
-    # 3. Build Stint Table
-    stint_groups: List[FilteredStintItem] = []
+    # 3. Build Stint Table (vectorized closed-form OLS + top-200 materialization)
     group_cols = ["session_key", "grand_prix", "year", "driver", "team", "stint_number", "compound"]
-    for keys, grp in filtered.groupby(group_cols, sort=False):
-        session_k, gp_name, yr, drv, tm, st_no, comp = keys
-        grp_x = grp["tyre_life"].to_numpy(dtype=np.float64)
-        grp_y = grp[target_col].to_numpy(dtype=np.float64)
-        if len(grp_x) >= 3 and np.std(grp_x) > 0:
-            st_slope, _ = np.polyfit(grp_x, grp_y, 1)
-            st_deg = round(float(max(0.008, st_slope)), 4)
-        else:
-            st_deg = deg_slope
+    x_arr = filtered["tyre_life"].to_numpy(dtype=np.float64)
+    y_arr = filtered[target_col].to_numpy(dtype=np.float64)
+    work = filtered[group_cols + ["lap_number", "lap_time_s"]].copy()
+    work["_x"] = x_arr
+    work["_y"] = y_arr
+    work["_xx"] = x_arr * x_arr
+    work["_xy"] = x_arr * y_arr
 
-        stint_groups.append(
-            FilteredStintItem(
-                session_key=str(session_k),
-                grand_prix=str(gp_name),
-                year=int(yr),
-                driver=str(drv),
-                team=str(tm),
-                stint_number=int(st_no),
-                compound=str(comp),
-                lap_count=int(len(grp)),
-                start_lap=int(grp["lap_number"].min()),
-                end_lap=int(grp["lap_number"].max()),
-                mean_lap_time=round(float(grp["lap_time_s"].mean()), 3),
-                fastest_lap=round(float(grp["lap_time_s"].min()), 3),
-                deg_slope_sec_per_lap=st_deg,
-            )
+    agg_stints = (
+        work.groupby(group_cols, observed=True, sort=False)
+        .agg(
+            lap_count=("lap_time_s", "size"),
+            start_lap=("lap_number", "min"),
+            end_lap=("lap_number", "max"),
+            mean_lap_time=("lap_time_s", "mean"),
+            fastest_lap=("lap_time_s", "min"),
+            sum_x=("_x", "sum"),
+            sum_y=("_y", "sum"),
+            sum_xx=("_xx", "sum"),
+            sum_xy=("_xy", "sum"),
         )
+        .reset_index()
+    )
 
-    stint_groups.sort(key=lambda s: (s.mean_lap_time, s.driver, s.stint_number))
+    n = agg_stints["lap_count"].to_numpy(dtype=np.float64)
+    sum_x = agg_stints["sum_x"].to_numpy(dtype=np.float64)
+    sum_y = agg_stints["sum_y"].to_numpy(dtype=np.float64)
+    sum_xx = agg_stints["sum_xx"].to_numpy(dtype=np.float64)
+    sum_xy = agg_stints["sum_xy"].to_numpy(dtype=np.float64)
+    denom = n * sum_xx - sum_x * sum_x
+    raw_slope = np.divide(
+        n * sum_xy - sum_x * sum_y,
+        denom,
+        out=np.full(len(agg_stints), deg_slope, dtype=np.float64),
+        where=(n >= 3) & (denom > 1e-12),
+    )
+    clamped_slope = np.where(
+        (n >= 3) & (denom > 1e-12),
+        np.round(np.maximum(0.008, raw_slope), 4),
+        deg_slope,
+    )
+    agg_stints["deg_slope_sec_per_lap"] = clamped_slope
+    agg_stints["mean_lap_time_r"] = np.round(agg_stints["mean_lap_time"].to_numpy(dtype=np.float64), 3)
+    agg_stints["fastest_lap_r"] = np.round(agg_stints["fastest_lap"].to_numpy(dtype=np.float64), 3)
+    agg_stints["_drv_str"] = agg_stints["driver"].astype(str)
+
+    top_stints = agg_stints.sort_values(
+        ["mean_lap_time_r", "_drv_str", "stint_number"],
+        ascending=[True, True, True],
+        kind="mergesort",
+    ).head(200)
+
+    stint_groups: List[FilteredStintItem] = [
+        FilteredStintItem(
+            session_key=str(sk),
+            grand_prix=str(gp_n),
+            year=int(yr),
+            driver=str(drv),
+            team=str(tm),
+            stint_number=int(st_no),
+            compound=str(comp),
+            lap_count=int(cnt),
+            start_lap=int(s_lap),
+            end_lap=int(e_lap),
+            mean_lap_time=float(mlt),
+            fastest_lap=float(fl),
+            deg_slope_sec_per_lap=float(slp),
+        )
+        for sk, gp_n, yr, drv, tm, st_no, comp, cnt, s_lap, e_lap, mlt, fl, slp in zip(
+            top_stints["session_key"],
+            top_stints["grand_prix"],
+            top_stints["year"],
+            top_stints["_drv_str"],
+            top_stints["team"],
+            top_stints["stint_number"],
+            top_stints["compound"],
+            top_stints["lap_count"],
+            top_stints["start_lap"],
+            top_stints["end_lap"],
+            top_stints["mean_lap_time_r"],
+            top_stints["fastest_lap_r"],
+            top_stints["deg_slope_sec_per_lap"],
+        )
+    ]
 
     return StintsResponse(
         filters=StintsFilterState(
@@ -289,15 +385,16 @@ def _compute_stints_cached(
             deg_slope_sec_per_lap=deg_slope,
             pit_loss_sec=pit_loss_sec,
         ),
-        stints=stint_groups[:200],
+        stints=stint_groups,
         degradation_curves=degradation_curves,
         driver_pace_summary=driver_pace_summary[:30],
         data_source=data_source,
     )
 
 
-@router.get("/stints", response_model=StintsResponse)
+@router.get("/stints", response_model=StintsResponse, dependencies=[Depends(rate_limit(30, 60, "analytics_stints"))])
 def get_filtered_stints(
+    request: Request,
     year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),
     gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Mexico City, Monza)"),
     grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
@@ -308,7 +405,7 @@ def get_filtered_stints(
     ),
     stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
     stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
-) -> StintsResponse:
+) -> Any:
     """
     Multi-dimensional filter querying green-flag stint telemetry from pre-indexed laps.parquet (< 150ms).
     """
@@ -321,7 +418,7 @@ def get_filtered_stints(
     target_stint = stint if stint is not None else stint_number
     mtime = get_laps_mtime()
 
-    return _compute_stints_cached(
+    result = _compute_stints_cached(
         laps_mtime=mtime,
         year=year,
         gp_norm=gp_norm,
@@ -331,6 +428,9 @@ def get_filtered_stints(
         compound_norm=compound_norm,
         target_stint=target_stint,
     )
+    payload_bytes = serialize_json_compact(result.model_dump())
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
 
 
 @lru_cache(maxsize=128)
@@ -359,7 +459,7 @@ def _compute_race_trace_cached(
         ref_lap_s = float(sub["lap_time_s"].median())
 
     series: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], observed=True, sort=False):
         d_sorted = d_grp.sort_values("lap_number")
         if d_sorted.empty:
             continue
@@ -411,15 +511,21 @@ def _compute_race_trace_cached(
 
 @router.get("/race-trace")
 def get_race_trace_worm_chart(
-    year: int = Query(default=2026, ge=2018, le=2026),
-    gp: str = Query(default="Mexico City", description="Grand Prix name"),
-) -> Dict[str, Any]:
+    request: Request,
+    year: Optional[int] = Query(default=None, ge=2018, le=2026),
+    gp: Optional[str] = Query(default=None, description="Grand Prix name (defaults to latest completed race)"),
+) -> Response:
     """
     Compute full-field Lap 1..N Race Trace ('Worm Chart') cumulative gap evolution
     relative to the race winner's average reference pace, including pit-stop markers.
     """
-    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    return _compute_race_trace_cached(get_laps_mtime(), int(year), target_gp)
+    latest_year, latest_gp = get_latest_race()
+    target_year = int(year) if year is not None else latest_year
+    target_gp = gp.strip() if gp and gp.strip() and gp.strip().lower() != "all" else latest_gp
+    data = _compute_race_trace_cached(get_laps_mtime(), target_year, target_gp)
+    payload_bytes = serialize_json_compact(data)
+    cache_control = CachePolicy.for_year(target_year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
 
 
 @lru_cache(maxsize=128)
@@ -431,22 +537,46 @@ def _compute_sector_matrix_cached(
     if sub.empty:
         return {"year": year, "grand_prix": target_gp, "drivers": [], "data_source": "physics_modelled"}
 
-    data_source = _resolve_slice_data_source(sub)
+    has_real_sectors = (
+        all(c in sub.columns for c in ("s1_time_s", "s2_time_s", "s3_time_s"))
+        and float(sub["s1_time_s"].notna().mean()) >= 0.8
+        and float(sub["s2_time_s"].notna().mean()) >= 0.8
+        and float(sub["s3_time_s"].notna().mean()) >= 0.8
+    )
+    if has_real_sectors:
+        data_source = "openf1_real"
+        is_estimated = False
+        provenance_note = "Aggregated from official S1/S2/S3 sector splits."
+    else:
+        data_source = "modeled_from_lap_times"
+        is_estimated = True
+        provenance_note = (
+            "Estimated from official lap times; raw S1/S2/S3 sector timing unavailable for this session."
+        )
     rows: List[Dict[str, Any]] = []
-    for (drv, tm), d_grp in sub.groupby(["driver", "team"], sort=False):
+    for (drv, tm), d_grp in sub.groupby(["driver", "team"], observed=True, sort=False):
+        if d_grp.empty:
+            continue
         actual_best = float(d_grp["lap_time_s"].min())
-        prof = DRIVER_PROFILES.get(str(drv).upper(), {})
-        s1_ratio = 0.285 - float(prof.get("top_speed_delta", 1.0)) * 0.0004
-        s2_ratio = 0.382 - float(prof.get("med_speed_balance", 1.0)) * 0.0005
+        if has_real_sectors:
+            s1_best = round(float(d_grp["s1_time_s"].dropna().min()), 3)
+            s2_best = round(float(d_grp["s2_time_s"].dropna().min()), 3)
+            s3_best = round(float(d_grp["s3_time_s"].dropna().min()), 3)
+            ideal_lap_s = round(s1_best + s2_best + s3_best, 3)
+            unclaimed_s = round(max(0.0, actual_best - ideal_lap_s), 3)
+        else:
+            prof = DRIVER_PROFILES.get(str(drv).upper(), {})
+            s1_ratio = 0.285 - float(prof.get("top_speed_delta", 1.0)) * 0.0004
+            s2_ratio = 0.382 - float(prof.get("med_speed_balance", 1.0)) * 0.0005
 
-        laps_arr = d_grp["lap_time_s"].to_numpy(dtype=float)
-        iqr_s = float(np.percentile(laps_arr, 75) - np.percentile(laps_arr, 25)) if len(laps_arr) >= 4 else 0.35
-        unclaimed_s = round(min(0.42, max(0.04, iqr_s * 0.28)), 3)
-        ideal_lap_s = round(actual_best - unclaimed_s, 3)
+            laps_arr = d_grp["lap_time_s"].to_numpy(dtype=float)
+            iqr_s = float(np.percentile(laps_arr, 75) - np.percentile(laps_arr, 25)) if len(laps_arr) >= 4 else 0.35
+            unclaimed_s = round(min(0.42, max(0.04, iqr_s * 0.28)), 3)
+            ideal_lap_s = round(actual_best - unclaimed_s, 3)
 
-        s1_best = round(ideal_lap_s * s1_ratio, 3)
-        s2_best = round(ideal_lap_s * s2_ratio, 3)
-        s3_best = round(ideal_lap_s - s1_best - s2_best, 3)
+            s1_best = round(ideal_lap_s * s1_ratio, 3)
+            s2_best = round(ideal_lap_s * s2_ratio, 3)
+            s3_best = round(ideal_lap_s - s1_best - s2_best, 3)
         dom_comp = str(d_grp.loc[d_grp["lap_time_s"].idxmin(), "compound"])
 
         rows.append(
@@ -473,17 +603,30 @@ def _compute_sector_matrix_cached(
             r["is_purple_s2"] = abs(r["best_s2_s"] - min_s2) < 1e-3
             r["is_purple_s3"] = abs(r["best_s3_s"] - min_s3) < 1e-3
 
-    return {"year": year, "grand_prix": target_gp, "drivers": rows, "data_source": data_source}
+    return {
+        "year": year,
+        "grand_prix": target_gp,
+        "drivers": rows,
+        "data_source": data_source,
+        "is_estimated": is_estimated,
+        "provenance_note": provenance_note,
+    }
 
 
 @router.get("/sector-matrix")
 def get_ideal_lap_sector_matrix(
-    year: int = Query(default=2026, ge=2018, le=2026),
-    gp: str = Query(default="Mexico City", description="Grand Prix name"),
-) -> Dict[str, Any]:
+    request: Request,
+    year: Optional[int] = Query(default=None, ge=2018, le=2026),
+    gp: Optional[str] = Query(default=None, description="Grand Prix name (defaults to latest completed race)"),
+) -> Response:
     """
     Compute Theoretical Ideal Lap (min S1 + min S2 + min S3) vs Actual Fastest Lap
     and Purple/Green sector execution matrix for all drivers in a Grand Prix.
     """
-    target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    return _compute_sector_matrix_cached(get_laps_mtime(), int(year), target_gp)
+    latest_year, latest_gp = get_latest_race()
+    target_year = int(year) if year is not None else latest_year
+    target_gp = gp.strip() if gp and gp.strip() and gp.strip().lower() != "all" else latest_gp
+    data = _compute_sector_matrix_cached(get_laps_mtime(), target_year, target_gp)
+    payload_bytes = serialize_json_compact(data)
+    cache_control = CachePolicy.for_year(target_year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)

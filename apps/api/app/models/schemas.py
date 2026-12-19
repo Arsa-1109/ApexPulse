@@ -3,7 +3,8 @@ from typing import Optional, List, Dict, Any
 from uuid import UUID, uuid4
 from enum import Enum
 import json
-from pydantic import BaseModel, Field as PydanticField
+from pydantic import BaseModel, Field as PydanticField, field_validator
+from sqlalchemy import Index
 from sqlmodel import SQLModel, Field, Relationship
 
 
@@ -67,6 +68,10 @@ class RaceStrategyBase(SQLModel):
 
 
 class RaceStrategy(RaceStrategyBase, table=True):
+    __table_args__ = (
+        Index("ix_racestrategy_user_year_gp", "user_id", "year", "grand_prix"),
+        Index("ix_racestrategy_created_at", "created_at"),
+    )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=_utc_now)
@@ -95,12 +100,23 @@ class RaceStrategyUpdate(SQLModel):
     name: Optional[str] = None
     driver: Optional[str] = None
     grand_prix: Optional[str] = None
-    year: Optional[int] = None
+    year: Optional[int] = PydanticField(default=None, ge=2020, le=2030)
     planned_stops: Optional[int] = None
     stints_config: Optional[str] = None
+    stints: Optional[List[Dict[str, Any]]] = None
+    pit_laps: Optional[List[int]] = None
     predicted_race_time: Optional[float] = None
     projected_delta_s: Optional[float] = None
+    uncertainty_p10_p90: Optional[List[float]] = None
     tyre_deg_notes: Optional[str] = None
+    notes: Optional[str] = None
+
+    @field_validator("pit_laps")
+    @classmethod
+    def validate_pit_laps_ascending(cls, v: Optional[List[int]]) -> Optional[List[int]]:
+        if v is not None and any(b <= a for a, b in zip(v, v[1:])):
+            raise ValueError("pit_laps must be strictly ascending")
+        return v
 
 
 class RaceStrategyRead(RaceStrategyBase):
@@ -111,6 +127,7 @@ class RaceStrategyRead(RaceStrategyBase):
     stints: Optional[List[Dict[str, Any]]] = None
     pit_laps: Optional[List[int]] = None
     notes: Optional[str] = None
+    uncertainty_p10_p90: Optional[List[float]] = None
 
 
 # ==========================================
@@ -125,6 +142,9 @@ class TelemetryBookmarkBase(SQLModel):
 
 
 class TelemetryBookmark(TelemetryBookmarkBase, table=True):
+    __table_args__ = (
+        Index("ix_telemetrybookmark_user_session", "user_id", "session_id"),
+    )
     id: UUID = Field(default_factory=uuid4, primary_key=True)
     user_id: UUID = Field(foreign_key="user.id", index=True)
     created_at: datetime = Field(default_factory=_utc_now)
@@ -247,9 +267,28 @@ class AiActionItem(BaseModel):
     kind: str = "navigate"
 
 
+class AiChatTurn(BaseModel):
+    role: str = PydanticField(pattern="^(user|assistant)$")
+    content: str = PydanticField(min_length=1, max_length=4000)
+
+
+class CitedMetric(BaseModel):
+    key: str
+    value: Any
+    source: str = "server_verified"
+
+
 class AiDiagnoseRequest(BaseModel):
-    query: str = PydanticField(description="User question or prompt chip")
+    query: str = PydanticField(min_length=1, max_length=2000, description="User question or prompt chip")
     context: Dict[str, Any] = PydanticField(default_factory=dict, description="Active route grounding state")
+    history: List[AiChatTurn] = PydanticField(default_factory=list, max_length=10)
+
+    @field_validator("context")
+    @classmethod
+    def validate_context_size(cls, v: Dict[str, Any]) -> Dict[str, Any]:
+        if len(json.dumps(v, default=str).encode("utf-8")) > 16 * 1024:
+            raise ValueError("context payload exceeds 16 KB limit")
+        return v
 
 
 class AiDiagnoseResponse(BaseModel):

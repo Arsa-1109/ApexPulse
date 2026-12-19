@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo } from "react";
-import { CircuitMetadata } from "@/lib/circuits";
+import { CircuitMetadata } from "@/lib/circuit-meta";
 
 export type CircuitMapMode = "sectors" | "dominance" | "speed";
 
@@ -184,7 +184,32 @@ function placeNonOverlapping(
   return best;
 }
 
-export function F1CircuitMap({
+interface ComputedCircuitGeo {
+  center: Point2D;
+  s1Len: number;
+  s2Len: number;
+  s3Len: number;
+  s1Mid: Point2D;
+  s2Mid: Point2D;
+  s3Mid: Point2D;
+  s1Anchor: Point2D;
+  s2Anchor: Point2D;
+  s3Anchor: Point2D;
+  drsSubPaths: string[];
+  drsDetPt: Point2D;
+  drsPillPos: Point2D;
+  speedTrapPt: Point2D;
+  speedTrapPillPos: Point2D;
+  sfTangentAngle: number;
+  sfLabelPos: Point2D;
+  cornerBadges: Point2D[];
+  microPaths: string[];
+}
+
+// Module-level geometry + collision-label cache keyed by circuit geoId + svg length
+const GEO_LAYOUT_CACHE = new Map<string, ComputedCircuitGeo>();
+
+export const F1CircuitMap = React.memo(function F1CircuitMap({
   circuit,
   activeCornerIdx = 0,
   onSelectCorner,
@@ -199,7 +224,10 @@ export function F1CircuitMap({
   driver1Code,
   driver2Code,
 }: F1CircuitMapProps) {
-  const geo = useMemo(() => {
+  const geo: ComputedCircuitGeo = useMemo(() => {
+    const cacheKey = `${circuit.geoId || circuit.name}:${circuit.svgPath.length}`;
+    const hit = circuit.svgPath.length > 0 ? GEO_LAYOUT_CACHE.get(cacheKey) : undefined;
+    if (hit) return hit;
     const rawPts = parseSvgPoints(circuit.svgPath);
     if (rawPts.length < 10) {
       return {
@@ -564,7 +592,7 @@ export function F1CircuitMap({
       samples
     );
 
-    return {
+    const computed = {
       center: { x: cx, y: cy },
       s1Len,
       s2Len,
@@ -585,6 +613,10 @@ export function F1CircuitMap({
       cornerBadges,
       microPaths,
     };
+    if (circuit.svgPath.length > 0) {
+      GEO_LAYOUT_CACHE.set(cacheKey, computed);
+    }
+    return computed;
   }, [circuit]);
 
   return (
@@ -648,11 +680,11 @@ export function F1CircuitMap({
         {mapMode === "dominance" ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#FF1E00]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#FF1E00]" />
               {driver1Code || "DRIVER 1"} DOMINANCE
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#38BDF8]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#38BDF8]" />
               {driver2Code || "DRIVER 2"} DOMINANCE
             </span>
             <span className="text-muted">(25 micro-sectors evaluated)</span>
@@ -660,30 +692,30 @@ export function F1CircuitMap({
         ) : mapMode === "speed" ? (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#F59E0B]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#F59E0B]" />
               &lt; 150 km/h (Slow Corner)
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#10B981]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#10B981]" />
               150–280 km/h (Medium)
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#EC4899]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#EC4899]" />
               280+ km/h (Straight)
             </span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#E10600]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#E10600]" />
               SECTOR 1
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#00C3FF]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#00C3FF]" />
               SECTOR 2
             </span>
             <span className="inline-flex items-center gap-1.5 font-bold text-ink">
-              <span className="h-2.5 w-4 rounded-xs bg-[#F5C400]" />
+              <span className="h-2.5 w-4 rounded-sm bg-[#F5C400]" />
               SECTOR 3
             </span>
             <span className="inline-flex items-center gap-1.5 font-semibold text-ink">
@@ -706,7 +738,7 @@ export function F1CircuitMap({
       {/* Main Broadcast SVG Stage */}
       <div
         className={`relative flex w-full items-center justify-center overflow-hidden rounded-2xl border border-hairline bg-[#0B0B10] ${
-          compact ? "h-64 sm:h-72" : "h-72 sm:h-88"
+          compact ? "h-64 sm:h-72" : "h-72 sm:h-[22rem]"
         }`}
       >
         <svg
@@ -1128,7 +1160,11 @@ export function F1CircuitMap({
                     onSelectCorner(idx);
                   }
                 }}
-                className={onSelectCorner ? "cursor-pointer focus:outline-none" : ""}
+                className={
+                  onSelectCorner
+                    ? "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                    : ""
+                }
               >
                 {/* Leader pin from apex to badge */}
                 <line
@@ -1204,4 +1240,4 @@ export function F1CircuitMap({
       </div>
     </div>
   );
-}
+});

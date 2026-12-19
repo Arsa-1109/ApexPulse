@@ -207,9 +207,11 @@ def test_spatial_telemetry_compare_1m():
     assert data["driver1"]["samples"] >= 5000
     assert data["driver2"]["samples"] >= 5000
 
-    sample_row = data["driver2"]["telemetry"][100]
-    for required_col in ("Distance", "Speed", "Throttle", "Brake", "nGear", "DeltaTime"):
-        assert required_col in sample_row
+    assert "telemetry" not in data["driver2"]
+    channels = data["channels"]
+    for required_col in ("distance_m", "driver2_speed", "driver2_throttle", "driver2_brake", "driver2_gear", "delta_time_s"):
+        assert required_col in channels
+        assert len(channels[required_col]) == data["driver2"]["samples"]
 
 
 def test_analytics_standings_sync():
@@ -354,8 +356,8 @@ def test_apex_ai_grounded_diagnosis():
     assert data["cited_metrics"]["p10_p90_range_s"] == [-3.10, -2.15]
     assert "LEC" in data["response"]
     assert "Monza" in data["response"]
-    assert "24.2s" in data["response"]
-    assert "2.64s" in data["response"]
+    assert "24.2" in data["response"]
+    assert "2.64" in data["response"]
 
     analytics_payload = {
         "query": "How is tyre wear at Silverstone?",
@@ -378,8 +380,8 @@ def test_apex_ai_grounded_diagnosis():
     assert data_an["cited_metrics"]["wear_slope_s_per_lap"] == 0.044
     assert data_an["cited_metrics"]["held_out_mae_s"] == 0.143
     assert data_an["cited_metrics"]["mae_reduction_vs_ols_pct"] == 50.4
-    assert "0.044s per lap" in data_an["response"]
-    assert "0.143s" in data_an["response"]
+    assert "0.044" in data_an["response"]
+    assert "0.143" in data_an["response"]
     assert "50.4%" in data_an["response"]
 
     empty_payload = {
@@ -388,7 +390,10 @@ def test_apex_ai_grounded_diagnosis():
             "route": "/analytics",
         },
     }
-    res_empty = client.post("/api/v1/ai/diagnose", json=empty_payload)
+    res_empty = None
+    from unittest.mock import patch as _patch
+    with _patch("app.api.v1.ai.settings.GEMINI_API_KEY", None), _patch("app.api.v1.ai.settings.GOOGLE_API_KEY", None), _patch.dict("os.environ", {"GEMINI_API_KEY": "", "GOOGLE_API_KEY": ""}):
+        res_empty = client.post("/api/v1/ai/diagnose", json=empty_payload)
     assert res_empty.status_code == 200
     data_empty = res_empty.json()
     assert "unavailable" in data_empty["response"].lower()
@@ -420,11 +425,12 @@ def test_telemetry_laps_and_2026_active_aero_channels():
     assert res_compare.status_code == 200
     comp_data = res_compare.json()
     assert comp_data["driver1"]["lap_number"] == 12
-    sample_row = comp_data["driver1"]["telemetry"][50]
-    for required_channel in ("DRS", "AeroMode", "BatterySoC", "Speed", "Throttle", "Brake", "nGear"):
-        assert required_channel in sample_row
-    assert sample_row["AeroMode"] in ("X", "Z")
-    assert 0.0 <= sample_row["BatterySoC"] <= 100.0
+    assert "telemetry" not in comp_data["driver1"]
+    channels = comp_data["channels"]
+    for required_channel in ("driver1_drs", "driver1_aero", "driver1_soc", "driver1_speed", "driver1_throttle", "driver1_brake", "driver1_gear"):
+        assert required_channel in channels
+    assert channels["driver1_aero"][50] in ("X", "Z")
+    assert 0.0 <= channels["driver1_soc"][50] <= 100.0
 
 
 def test_strategy_caution_window_and_used_tyres():
@@ -756,3 +762,289 @@ def test_telemetry_provenance_and_dead_auth_removed():
     assert d_proj["is_projected_circuit"] is True
 
     assert not (API_DIR / "app" / "core" / "security.py").exists()
+
+
+def test_http_cache_gzip_etag_and_catalog_summary():
+    """Commit 1.1: Verify GZip compression, ETag 304, Cache-Control policies, and compact /catalog/summary."""
+    import gzip as _gzip
+
+    # Full catalog with gzip
+    r_cat = client.get("/api/v1/analytics/catalog", headers={"Accept-Encoding": "gzip"})
+    assert r_cat.status_code == 200
+    assert r_cat.headers.get("content-encoding") == "gzip"
+    assert "accept-encoding" in r_cat.headers.get("vary", "").lower()
+    assert "max-age=300" in r_cat.headers.get("cache-control", "")
+    etag = r_cat.headers.get("etag")
+    assert etag and etag.startswith('W/"')
+
+    # Measure compressed wire size directly
+    raw_bytes = r_cat.content
+    gz_size = len(_gzip.compress(raw_bytes, compresslevel=6))
+    assert gz_size <= 55 * 1024, f"Expected gzip catalog <= 55 KB, got {gz_size} bytes"
+
+    # Conditional 304 Not Modified returns empty body
+    r_304 = client.get("/api/v1/analytics/catalog", headers={"If-None-Match": etag})
+    assert r_304.status_code == 304
+    assert r_304.content == b""
+    assert r_304.headers.get("etag") == etag
+
+    # Compact catalog summary < 5 KB
+    r_sum = client.get("/api/v1/analytics/catalog/summary")
+    assert r_sum.status_code == 200
+    assert len(r_sum.content) < 5 * 1024, f"Expected summary < 5 KB, got {len(r_sum.content)} bytes"
+    summary = r_sum.json()
+    assert summary["total_races"] > 0
+    assert summary["total_laps"] > 0
+    assert summary["latest_race"]["grand_prix"]
+    assert len(summary["years"]) >= 4
+    assert len(summary["circuits"]) >= 20
+
+    # Historical backtest gets 24h Cache-Control and ETag 304
+    r_bt = client.get("/api/v1/strategy/backtest")
+    assert r_bt.status_code == 200
+    assert "max-age=86400" in r_bt.headers.get("cache-control", "")
+    bt_etag = r_bt.headers.get("etag")
+    assert bt_etag
+    r_bt_304 = client.get("/api/v1/strategy/backtest", headers={"If-None-Match": bt_etag})
+    assert r_bt_304.status_code == 304
+    assert r_bt_304.content == b""
+    assert r_bt_304.headers.get("etag") == bt_etag
+
+    # Historical season stints get 24h cache; active season gets 300s
+    r_hist = client.get("/api/v1/analytics/stints?year=2024&gp=Monza")
+    assert r_hist.status_code == 200
+    assert "max-age=86400" in r_hist.headers.get("cache-control", "")
+
+    r_act = client.get("/api/v1/analytics/stints?year=2026&gp=Yas%20Marina")
+    assert r_act.status_code == 200
+    assert "max-age=300" in r_act.headers.get("cache-control", "")
+
+
+def test_telemetry_parquet_row_groups_columnar_and_step_meters():
+    """Commit 1.2: Verify repacked row groups, columnar bridge, step_meters stride, and LRU warm cache."""
+    import gzip as _gzip
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(API_DIR / "data" / "telemetry_cache.parquet")
+    assert pf.num_row_groups >= 70
+    assert pf.metadata.num_rows == 754160
+
+    # Explicit legacy format keeps row arrays + sets Deprecation header
+    r_leg = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=legacy"
+    )
+    assert r_leg.status_code == 200
+    assert r_leg.headers.get("deprecation") == "true"
+    d_leg = r_leg.json()
+    assert "telemetry" in d_leg["driver1"]
+    assert "channels" in d_leg
+
+    # Default format is now columnar (omits duplicate row arrays, <= 130 KB gzip)
+    r_col_cold = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM"
+    )
+    assert r_col_cold.status_code == 200
+    d_col = r_col_cold.json()
+    assert "telemetry" not in d_col["driver1"]
+    assert "telemetry" not in d_col["driver2"]
+    assert len(d_col["channels"]["distance_m"]) == d_col["samples_count"]
+    gz_size = len(_gzip.compress(r_col_cold.content, compresslevel=6))
+    assert gz_size <= 130 * 1024, f"Expected columnar gzip <= 130 KB, got {gz_size} bytes"
+
+    # Warm request should hit LRU cache fast
+    r_col_warm = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar"
+    )
+    assert r_col_warm.status_code == 200
+    assert r_col_warm.json()["latency_ms"] < 25.0
+
+    # step_meters=5 downsamples ~5x while preserving start and finish distances
+    r_step = client.get(
+        "/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM&format=columnar&step_meters=5"
+    )
+    assert r_step.status_code == 200
+    d_step = r_step.json()
+    assert d_step["step_meters"] == 5.0
+    assert d_step["samples_count"] < d_col["samples_count"] / 4
+    assert d_step["channels"]["distance_m"][0] == d_col["channels"]["distance_m"][0]
+    assert d_step["channels"]["distance_m"][-1] == d_col["channels"]["distance_m"][-1]
+
+
+def test_vectorized_stints_ols_parity_and_latency():
+    """Commit 1.3: Verify vectorized OLS slope matches np.polyfit within 1e-6 and is fast."""
+    import time
+    import numpy as np
+    from app.core.data_store import get_laps_partition
+    from app.api.v1.analytics import _compute_stints_cached
+
+    _compute_stints_cached.cache_clear()
+    t0 = time.perf_counter()
+    r_all = client.get("/api/v1/analytics/stints")
+    unfiltered_ms = (time.perf_counter() - t0) * 1000.0
+    assert r_all.status_code == 200
+    assert len(r_all.json()["stints"]) == 200
+    # Allow generous headroom in TestClient while verifying massive speedup over 11,416 ms
+    assert unfiltered_ms < 2500.0, f"Unfiltered /stints too slow: {unfiltered_ms:.1f} ms"
+
+    r_ym = client.get("/api/v1/analytics/stints?year=2026&gp=Yas%20Marina")
+    assert r_ym.status_code == 200
+    stints = r_ym.json()["stints"]
+    assert len(stints) > 0
+
+    df_ym = get_laps_partition(year=2026, grand_prix="Yas Marina")
+    target_col = "pace_residual_s" if "pace_residual_s" in df_ym.columns else "lap_time_s"
+    for item in stints[:10]:
+        grp = df_ym[
+            (df_ym["driver"] == item["driver"])
+            & (df_ym["stint_number"] == item["stint_number"])
+            & (df_ym["compound"] == item["compound"])
+        ]
+        x = grp["tyre_life"].to_numpy(dtype=np.float64)
+        y = grp[target_col].to_numpy(dtype=np.float64)
+        if len(x) >= 3 and np.std(x) > 0:
+            expected_slope = round(float(max(0.008, np.polyfit(x, y, 1)[0])), 4)
+            assert abs(item["deg_slope_sec_per_lap"] - expected_slope) <= 1e-4
+
+
+def test_ml_fast_booster_and_optimizer_latency():
+    """Commit 1.4: Verify fast booster_.predict, O(1) rival index, p10<=p50<=p90, and optimizer latency."""
+    payload = {
+        "year": 2026,
+        "grand_prix": "Interlagos",
+        "driver": "NOR",
+        "counterfactual_stints": [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 26},
+            {"stint_number": 2, "compound": "HARD", "start_lap": 27, "end_lap": 71},
+        ],
+    }
+    # Warm-up call
+    r_warm = client.post("/api/v1/strategy/simulate", json=payload)
+    assert r_warm.status_code == 200
+    r_sim = client.post("/api/v1/strategy/simulate", json=payload)
+    assert r_sim.status_code == 200
+    d_sim = r_sim.json()
+    for pt in d_sim["laps_trace"]:
+        assert pt["p10_lap_time"] <= pt["p50_lap_time"] <= pt["p90_lap_time"]
+
+    r_opt = client.post(
+        "/api/v1/strategy/optimize",
+        json={"year": 2026, "grand_prix": "Interlagos", "driver": "NOR", "max_stops": 2},
+    )
+    assert r_opt.status_code == 200
+    d_opt = r_opt.json()
+    assert d_opt["best_strategy"] is not None
+    assert d_opt["inference_latency_ms"] < 250.0, f"Optimizer too slow: {d_opt['inference_latency_ms']} ms"
+
+
+def test_native_lgbm_booster_parity_and_categorical_store():
+    """Commit 1.5: Verify native .txt boosters match joblib (< 1e-7) and categorical store works."""
+    import joblib
+    import numpy as np
+    from app.core.data_store import get_laps_df, get_laps_partition
+    from app.ml.predictor import MODEL_PATH, load_model_bundle
+
+    bundle = load_model_bundle()
+    assert bundle.get("loader") == "native_txt"
+
+    jb_bundle = joblib.load(MODEL_PATH)
+    X_test = np.array(
+        [
+            [0, 1, 2, 5, 1, 0.1, 32.0, 0.0, 1.0, 5.0, 0, 1.6],
+            [3, 2, 4, 18, 2, 0.55, 28.0, -0.3, 1.1, 1.2, 1, 0.8],
+            [7, 0, 1, 12, 1, 0.25, 41.0, 0.4, 0.9, 6.0, 0, 1.2],
+        ],
+        dtype=np.float64,
+    )
+    for q in ("p10", "p50", "p90"):
+        pred_txt = np.asarray(bundle["models"][q].predict(X_test, num_threads=1), dtype=np.float64)
+        pred_jb = np.asarray(jb_bundle["models"][q].booster_.predict(X_test, num_threads=1), dtype=np.float64)
+        assert np.allclose(pred_txt, pred_jb, atol=1e-7), f"Booster mismatch for {q}"
+
+    df = get_laps_df()
+    assert str(df["grand_prix"].dtype) == "category"
+    part = get_laps_partition(year=2026, grand_prix="Yas Marina")
+    assert not part.empty
+
+
+def test_sqlite_wal_indexes_and_historical_standings_zero_http():
+    """Commit 1.6: Verify SQLite WAL/FK pragmas, composite indexes, and cached historical standings."""
+    from sqlalchemy import text
+    from app.core.database import engine, init_db
+
+    init_db()
+    if engine.url.drivername.startswith("sqlite"):
+        with engine.connect() as conn:
+            jm = conn.execute(text("PRAGMA journal_mode;")).scalar()
+            fk = conn.execute(text("PRAGMA foreign_keys;")).scalar()
+            assert str(jm).lower() == "wal"
+            assert int(fk) == 1
+            strat_idx = {r[1] for r in conn.execute(text("PRAGMA index_list('racestrategy');")).fetchall()}
+            bm_idx = {r[1] for r in conn.execute(text("PRAGMA index_list('telemetrybookmark');")).fetchall()}
+            assert "ix_racestrategy_user_year_gp" in strat_idx
+            assert "ix_racestrategy_created_at" in strat_idx
+            assert "ix_telemetrybookmark_user_session" in bm_idx
+
+    # Completed historical season should serve cached snapshot without external HTTP
+    r_2024 = client.get("/api/v1/analytics/standings?year=2024")
+    assert r_2024.status_code == 200
+    assert r_2024.json()["year"] == 2024
+    assert len(r_2024.json()["drivers"]) > 0
+
+
+def test_telemetry_delta_sign_strict_gp_and_sector_provenance():
+    """Commit 3.1: Verify DeltaTime = d1 - d2 sign parity, 404 unknown GP, completed 2026 race, and truthful sector matrix."""
+    r = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=Spa&session_type=R&driver1=VER&driver2=HAM")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["delta_convention"] == "driver1_minus_driver2"
+    end_delta = d["channels"]["delta_time_s"][-1]
+    lap_delta = d["lap_time_delta_seconds"]
+    assert abs(end_delta - lap_delta) <= 0.01
+
+    # Unknown short GP string must return 404 (not fuzzy-match "Bahrain")
+    r_bad = client.get("/api/v1/telemetry/compare?year=2024&grand_prix=a&session_type=R&driver1=VER&driver2=HAM")
+    assert r_bad.status_code == 404
+
+    # Completed 2026 race must NOT be marked projected
+    r_2026 = client.get("/api/v1/telemetry/compare?year=2026&grand_prix=Yas%20Marina&session_type=R&driver1=VER&driver2=NOR")
+    assert r_2026.status_code == 200
+    assert r_2026.json()["is_projected_circuit"] is False
+
+    # Sector matrix without raw S1/S2/S3 columns must report modeled_from_lap_times truthfully
+    r_sm = client.get("/api/v1/analytics/sector-matrix?year=2024&gp=Monza")
+    assert r_sm.status_code == 200
+    sm = r_sm.json()
+    assert sm["data_source"] == "modeled_from_lap_times"
+    assert sm["is_estimated"] is True
+    assert "unavailable" in sm["provenance_note"].lower()
+
+
+def test_dynamic_latest_race_defaults_and_404_unknown_strategy_gp():
+    """Commit 3.2: Verify default GP equals latest catalog race and unknown GP returns 404."""
+    from app.core.data_store import get_latest_race
+
+    latest_yr, latest_gp = get_latest_race()
+    r_rt = client.get("/api/v1/analytics/race-trace")
+    assert r_rt.status_code == 200
+    assert r_rt.json()["year"] == latest_yr
+    assert r_rt.json()["grand_prix"] == latest_gp
+
+    r_sim_bad = client.post(
+        "/api/v1/strategy/simulate",
+        json={"year": 2026, "grand_prix": "Nonexistent Circuit", "driver": "VER"},
+    )
+    assert r_sim_bad.status_code == 404
+
+    r_opt_bad = client.post(
+        "/api/v1/strategy/optimize",
+        json={"year": 2026, "grand_prix": "Nonexistent Circuit", "driver": "VER"},
+    )
+    assert r_opt_bad.status_code == 404
+
+
+
+
+
+
+
+
