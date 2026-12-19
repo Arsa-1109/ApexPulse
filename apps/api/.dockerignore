@@ -10,7 +10,8 @@ venv/
 .gitignore
 .fastf1_cache/
 tests/
-scripts/
+scripts/*
+!scripts/build_dataset.py
 data/fastf1_laps/
 data/fastf1_telemetry/
 data/jolpica/
