@@ -540,102 +540,191 @@ export interface AiDiagnoseResponse {
   actions?: AiActionItem[];
 }
 
+export interface ApiRequestOptions {
+  signal?: AbortSignal;
+  bypassCache?: boolean;
+}
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") || "http://127.0.0.1:8000";
+
+const _GET_CACHE = new Map<string, { expiresAt: number; value: ApiResult<unknown> }>();
+const _IN_FLIGHT = new Map<string, Promise<ApiResult<unknown>>>();
+const _MAX_CACHE_ENTRIES = 128;
+
+function getTtlForPath(path: string): number {
+  if (path.startsWith("/api/v1/analytics/catalog")) return 10 * 60 * 1000;
+  if (path.startsWith("/api/v1/strategy/backtest")) return 5 * 60 * 1000;
+  if (path.includes("year=2023") || path.includes("year=2024") || path.includes("year=2025")) {
+    return 5 * 60 * 1000;
+  }
+  if (path.startsWith("/api/v1/analytics/")) return 60 * 1000;
+  if (path.startsWith("/api/v1/telemetry/")) return 2 * 60 * 1000;
+  return 0;
+}
+
+function normalizeCacheKey(path: string): string {
+  const [pathname, rawQuery] = path.split("?");
+  if (!rawQuery) return pathname;
+  const params = new URLSearchParams(rawQuery);
+  const sorted = new URLSearchParams();
+  Array.from(params.keys())
+    .sort()
+    .forEach((k) => {
+      params.getAll(k).forEach((v) => sorted.append(k, v));
+    });
+  const qs = sorted.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}
+
+function invalidateCachePrefix(prefix: string): void {
+  for (const key of Array.from(_GET_CACHE.keys())) {
+    if (key.startsWith(prefix)) _GET_CACHE.delete(key);
+  }
+}
+
+export function clearApiCache(): void {
+  _GET_CACHE.clear();
+  _IN_FLIGHT.clear();
+}
 
 async function requestJson<T>(
   path: string,
   options: RequestInit = {},
-  timeoutMs = 30000
+  timeoutMs = 30000,
+  reqOpts: ApiRequestOptions = {}
 ): Promise<ApiResult<T>> {
-  const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
-  const start = performance.now();
+  const method = (options.method || "GET").toUpperCase();
+  const isGet = method === "GET";
+  const ttlMs = isGet ? getTtlForPath(path) : 0;
+  const cacheKey = isGet ? normalizeCacheKey(path) : "";
+  const effectiveSignal = reqOpts.signal || options.signal || undefined;
 
-  try {
-    const res = await fetch(url, {
-      ...options,
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        ...options.headers,
-      },
-      signal: options.signal || AbortSignal.timeout(timeoutMs),
-    });
-
-    const elapsed = Math.round(performance.now() - start);
-
-    if (!res.ok) {
-      let errorDetail = `HTTP ${res.status}: ${res.statusText}`;
-      try {
-        const errJson = await res.json();
-        if (errJson && (errJson.detail || errJson.message || errJson.error)) {
-          errorDetail = errJson.detail || errJson.message || errJson.error;
-        }
-      } catch {
-        // Response wasn't JSON
-      }
-      return {
-        ok: false,
-        status: res.status,
-        data: null,
-        error: errorDetail,
-        measured_roundtrip_ms: elapsed,
-      };
+  if (isGet && ttlMs > 0 && !reqOpts.bypassCache) {
+    const cached = _GET_CACHE.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value as ApiResult<T>;
     }
+    if (!effectiveSignal) {
+      const pending = _IN_FLIGHT.get(cacheKey);
+      if (pending) {
+        return pending as Promise<ApiResult<T>>;
+      }
+    }
+  }
 
-    if (res.status === 204) {
-      return {
+  const exec = async (): Promise<ApiResult<T>> => {
+    const url = `${API_BASE_URL}${path.startsWith("/") ? path : `/${path}`}`;
+    const start = performance.now();
+
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          ...options.headers,
+        },
+        signal: effectiveSignal || AbortSignal.timeout(timeoutMs),
+      });
+
+      const elapsed = Math.round(performance.now() - start);
+
+      if (!res.ok) {
+        let errorDetail = `HTTP ${res.status}: ${res.statusText}`;
+        try {
+          const errJson = await res.json();
+          if (errJson && (errJson.detail || errJson.message || errJson.error)) {
+            errorDetail = errJson.detail || errJson.message || errJson.error;
+          }
+        } catch {
+          // Response wasn't JSON
+        }
+        return {
+          ok: false,
+          status: res.status,
+          data: null,
+          error: errorDetail,
+          measured_roundtrip_ms: elapsed,
+        };
+      }
+
+      if (res.status === 204) {
+        return {
+          ok: true,
+          status: res.status,
+          data: null,
+          error: null,
+          measured_roundtrip_ms: elapsed,
+        };
+      }
+
+      const data = (await res.json()) as T;
+      const result: ApiResult<T> = {
         ok: true,
         status: res.status,
-        data: null,
+        data,
         error: null,
         measured_roundtrip_ms: elapsed,
       };
+      if (isGet && ttlMs > 0) {
+        if (_GET_CACHE.size >= _MAX_CACHE_ENTRIES) {
+          const oldestKey = _GET_CACHE.keys().next().value;
+          if (oldestKey) _GET_CACHE.delete(oldestKey);
+        }
+        _GET_CACHE.set(cacheKey, { expiresAt: Date.now() + ttlMs, value: result });
+      }
+      if (!isGet && path.startsWith("/api/v1/strategies")) {
+        invalidateCachePrefix("/api/v1/strategies");
+      } else if (!isGet && path.startsWith("/api/v1/bookmarks")) {
+        invalidateCachePrefix("/api/v1/bookmarks");
+      }
+      return result;
+    } catch (err: unknown) {
+      const elapsed = Math.round(performance.now() - start);
+      let errorMessage = "Network failure: Unable to reach FastAPI backend";
+
+      if (err instanceof DOMException && err.name === "TimeoutError") {
+        errorMessage = `Gateway timeout: Backend took > ${Math.round(timeoutMs / 1000)}s to respond`;
+      } else if (err instanceof Error) {
+        errorMessage = err.message;
+      }
+
+      return {
+        ok: false,
+        status: 0,
+        data: null,
+        error: `${errorMessage} (Target: ${url})`,
+        measured_roundtrip_ms: elapsed,
+      };
     }
+  };
 
-    const data = (await res.json()) as T;
-    return {
-      ok: true,
-      status: res.status,
-      data,
-      error: null,
-      measured_roundtrip_ms: elapsed,
-    };
-  } catch (err: unknown) {
-    const elapsed = Math.round(performance.now() - start);
-    let errorMessage = "Network failure: Unable to reach FastAPI backend";
-
-    if (err instanceof DOMException && err.name === "TimeoutError") {
-      errorMessage = `Gateway timeout: Backend took > ${Math.round(timeoutMs / 1000)}s to respond`;
-    } else if (err instanceof Error) {
-      errorMessage = err.message;
-    }
-
-    return {
-      ok: false,
-      status: 0,
-      data: null,
-      error: `${errorMessage} (Target: ${url})`,
-      measured_roundtrip_ms: elapsed,
-    };
+  if (isGet && ttlMs > 0 && !reqOpts.bypassCache && !effectiveSignal) {
+    const promise = exec().finally(() => {
+      _IN_FLIGHT.delete(cacheKey);
+    });
+    _IN_FLIGHT.set(cacheKey, promise);
+    return promise;
   }
+
+  return exec();
 }
 
 export const apexApi = {
-  async checkHealth(): Promise<ApiResult<HealthResponse>> {
-    const primary = await requestJson<HealthResponse>("/api/v1/health", {}, 5000);
-    if (primary.ok) return primary;
-    const secondary = await requestJson<HealthResponse>("/health", {}, 5000);
-    if (secondary.ok) return secondary;
-    return primary;
+  async checkHealth(opts?: ApiRequestOptions): Promise<ApiResult<HealthResponse>> {
+    return requestJson<HealthResponse>("/api/v1/health", {}, 3500, {
+      ...opts,
+      bypassCache: true,
+    });
   },
 
-  async getSessionCatalog(): Promise<ApiResult<SessionCatalogResponse>> {
-    return requestJson<SessionCatalogResponse>("/api/v1/analytics/catalog");
+  async getSessionCatalog(opts?: ApiRequestOptions): Promise<ApiResult<SessionCatalogResponse>> {
+    return requestJson<SessionCatalogResponse>("/api/v1/analytics/catalog", {}, 30000, opts);
   },
 
-  async listStrategies(): Promise<ApiResult<RaceStrategyRead[]>> {
-    return requestJson<RaceStrategyRead[]>("/api/v1/strategies/");
+  async listStrategies(opts?: ApiRequestOptions): Promise<ApiResult<RaceStrategyRead[]>> {
+    return requestJson<RaceStrategyRead[]>("/api/v1/strategies/", {}, 30000, opts);
   },
 
   async createStrategy(
@@ -666,36 +755,53 @@ export const apexApi = {
   },
 
   async simulateStrategy(
-    payload: CounterfactualSimPayload
+    payload: CounterfactualSimPayload,
+    opts?: ApiRequestOptions
   ): Promise<ApiResult<CounterfactualSimResult>> {
-    return requestJson<CounterfactualSimResult>("/api/v1/strategy/simulate", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    return requestJson<CounterfactualSimResult>(
+      "/api/v1/strategy/simulate",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      30000,
+      opts
+    );
   },
 
   async optimizeStrategy(
-    payload: StrategyOptimizePayload
+    payload: StrategyOptimizePayload,
+    opts?: ApiRequestOptions
   ): Promise<ApiResult<StrategyOptimizeResponse>> {
-    return requestJson<StrategyOptimizeResponse>("/api/v1/strategy/optimize", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    return requestJson<StrategyOptimizeResponse>(
+      "/api/v1/strategy/optimize",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      30000,
+      opts
+    );
   },
 
-  async getBacktestMetrics(): Promise<ApiResult<BacktestMetricsResponse>> {
-    return requestJson<BacktestMetricsResponse>("/api/v1/strategy/backtest");
+  async getBacktestMetrics(opts?: ApiRequestOptions): Promise<ApiResult<BacktestMetricsResponse>> {
+    return requestJson<BacktestMetricsResponse>("/api/v1/strategy/backtest", {}, 30000, opts);
   },
 
-  async compareTelemetry(params: {
-    year?: number;
-    grand_prix: string;
-    session_type?: string;
-    driver1: string;
-    driver2: string;
-    driver1_lap?: number | null;
-    driver2_lap?: number | null;
-  }): Promise<ApiResult<TelemetryCompareResponse>> {
+  async compareTelemetry(
+    params: {
+      year?: number;
+      grand_prix: string;
+      session_type?: string;
+      driver1: string;
+      driver2: string;
+      driver1_lap?: number | null;
+      driver2_lap?: number | null;
+      step_meters?: number;
+      format?: "legacy" | "columnar";
+    },
+    opts?: ApiRequestOptions
+  ): Promise<ApiResult<TelemetryCompareResponse>> {
     const query = new URLSearchParams({
       year: String(params.year ?? 2026),
       grand_prix: params.grand_prix,
@@ -709,68 +815,98 @@ export const apexApi = {
     if (params.driver2_lap !== undefined && params.driver2_lap !== null) {
       query.set("driver2_lap", String(params.driver2_lap));
     }
-    return requestJson<TelemetryCompareResponse>(`/api/v1/telemetry/compare?${query.toString()}`);
+    if (params.step_meters !== undefined) {
+      query.set("step_meters", String(params.step_meters));
+    }
+    if (params.format) {
+      query.set("format", params.format);
+    }
+    return requestJson<TelemetryCompareResponse>(
+      `/api/v1/telemetry/compare?${query.toString()}`,
+      {},
+      30000,
+      opts
+    );
   },
 
-  async getTelemetryLaps(params: {
-    year: number;
-    grand_prix: string;
-    driver1: string;
-    driver2: string;
-  }): Promise<ApiResult<TelemetryLapsResponse>> {
+  async getTelemetryLaps(
+    params: {
+      year: number;
+      grand_prix: string;
+      driver1: string;
+      driver2: string;
+    },
+    opts?: ApiRequestOptions
+  ): Promise<ApiResult<TelemetryLapsResponse>> {
     const query = new URLSearchParams({
       year: String(params.year),
       grand_prix: params.grand_prix,
       driver1: params.driver1,
       driver2: params.driver2,
     }).toString();
-    return requestJson<TelemetryLapsResponse>(`/api/v1/telemetry/laps?${query}`);
+    return requestJson<TelemetryLapsResponse>(`/api/v1/telemetry/laps?${query}`, {}, 30000, opts);
   },
 
-  async getRaceTrace(params: {
-    year: number;
-    grand_prix: string;
-  }): Promise<ApiResult<RaceTraceResponse>> {
+  async getRaceTrace(
+    params: {
+      year: number;
+      grand_prix: string;
+    },
+    opts?: ApiRequestOptions
+  ): Promise<ApiResult<RaceTraceResponse>> {
     const query = new URLSearchParams({
       year: String(params.year),
       gp: params.grand_prix,
     }).toString();
-    return requestJson<RaceTraceResponse>(`/api/v1/analytics/race-trace?${query}`);
+    return requestJson<RaceTraceResponse>(`/api/v1/analytics/race-trace?${query}`, {}, 30000, opts);
   },
 
-  async getSectorMatrix(params: {
-    year: number;
-    grand_prix: string;
-  }): Promise<ApiResult<SectorMatrixResponse>> {
+  async getSectorMatrix(
+    params: {
+      year: number;
+      grand_prix: string;
+    },
+    opts?: ApiRequestOptions
+  ): Promise<ApiResult<SectorMatrixResponse>> {
     const query = new URLSearchParams({
       year: String(params.year),
       gp: params.grand_prix,
     }).toString();
-    return requestJson<SectorMatrixResponse>(`/api/v1/analytics/sector-matrix?${query}`);
+    return requestJson<SectorMatrixResponse>(`/api/v1/analytics/sector-matrix?${query}`, {}, 30000, opts);
   },
 
-  async diagnoseAI(payload: AiDiagnoseRequest): Promise<ApiResult<AiDiagnoseResponse>> {
+  async diagnoseAI(payload: AiDiagnoseRequest, opts?: ApiRequestOptions): Promise<ApiResult<AiDiagnoseResponse>> {
     return requestJson<AiDiagnoseResponse>(
       "/api/v1/ai/diagnose",
       {
         method: "POST",
         body: JSON.stringify(payload),
-      }
+      },
+      30000,
+      opts
     );
   },
 
-  async getStandings(year = 2026): Promise<ApiResult<StandingsResponse>> {
-    return requestJson<StandingsResponse>(`/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`);
+  async getStandings(year = 2026, opts?: ApiRequestOptions): Promise<ApiResult<StandingsResponse>> {
+    return requestJson<StandingsResponse>(
+      `/api/v1/analytics/standings?year=${encodeURIComponent(String(year))}`,
+      {},
+      30000,
+      opts
+    );
   },
 
-  async getStints(params: {
-    year?: number;
-    grand_prix?: string;
-    driver?: string;
-    team?: string;
-    compound?: string;
-    stint_number?: number;
-  }): Promise<ApiResult<StintsResponse>> {
+  async getStints(
+    params: {
+      year?: number;
+      grand_prix?: string;
+      driver?: string;
+      team?: string;
+      compound?: string;
+      stint_number?: number;
+    },
+    opts?: ApiRequestOptions
+  ): Promise<ApiResult<StintsResponse>> {
     const query = new URLSearchParams();
     if (params.year) query.set("year", String(params.year));
     if (params.grand_prix && params.grand_prix !== "All") query.set("gp", params.grand_prix);
@@ -778,12 +914,12 @@ export const apexApi = {
     if (params.team && params.team !== "All") query.set("team", params.team);
     if (params.compound && params.compound !== "All") query.set("compound", params.compound);
     if (params.stint_number) query.set("stint", String(params.stint_number));
-    return requestJson<StintsResponse>(`/api/v1/analytics/stints?${query.toString()}`);
+    return requestJson<StintsResponse>(`/api/v1/analytics/stints?${query.toString()}`, {}, 30000, opts);
   },
 
-  async listBookmarks(sessionId?: string): Promise<ApiResult<TelemetryBookmarkRead[]>> {
+  async listBookmarks(sessionId?: string, opts?: ApiRequestOptions): Promise<ApiResult<TelemetryBookmarkRead[]>> {
     const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
-    return requestJson<TelemetryBookmarkRead[]>(`/api/v1/bookmarks/${query}`);
+    return requestJson<TelemetryBookmarkRead[]>(`/api/v1/bookmarks/${query}`, {}, 30000, opts);
   },
 
   async createBookmark(

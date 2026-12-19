@@ -78,8 +78,17 @@ export function FluidIslandNav() {
 
   useEffect(() => {
     probeBackend();
-    const interval = setInterval(probeBackend, 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(() => {
+      if (!document.hidden) void probeBackend();
+    }, 30000);
+    const onVisibility = () => {
+      if (!document.hidden) void probeBackend();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [probeBackend]);
 
   useEffect(() => {

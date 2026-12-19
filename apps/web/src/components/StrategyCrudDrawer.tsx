@@ -129,11 +129,13 @@ export function StrategyCrudDrawer() {
   }, []);
 
   useEffect(() => {
-    if (crudOpen) {
+    if (!crudOpen) return;
+    if (activeTab === "strategies") {
       void loadStrategies();
+    } else if (activeTab === "bookmarks") {
       void loadBookmarks();
     }
-  }, [crudOpen, loadStrategies, loadBookmarks]);
+  }, [crudOpen, activeTab, loadStrategies, loadBookmarks]);
 
   // Prefill the form unconditionally when a page hands over a draft.
   useEffect(() => {
