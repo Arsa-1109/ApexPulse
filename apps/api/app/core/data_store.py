@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
+
+from app.core.http_cache import make_etag, serialize_json_compact
 
 API_ROOT = Path(__file__).resolve().parents[2]
 LAPS_PATH = API_ROOT / "data" / "laps.parquet"
@@ -27,6 +29,12 @@ _LAPS_BY_GP: Dict[str, pd.DataFrame] = {}
 
 _CATALOG_DATA: Optional[Dict[str, Any]] = None
 _CATALOG_MTIME: Optional[float] = None
+_CATALOG_BYTES: Optional[bytes] = None
+_CATALOG_ETAG: Optional[str] = None
+_CATALOG_SUMMARY: Optional[Dict[str, Any]] = None
+_CATALOG_SUMMARY_BYTES: Optional[bytes] = None
+_CATALOG_SUMMARY_ETAG: Optional[str] = None
+_LATEST_YEAR: int = 2026
 
 
 def _ensure_laps_loaded() -> None:
@@ -101,26 +109,127 @@ def get_laps_partition(year: Optional[int] = None, grand_prix: Optional[str] = N
     return _LAPS_DF
 
 
-def get_session_catalog() -> Dict[str, Any]:
-    """Return the shared cached session_catalog.json dict."""
-    global _CATALOG_DATA, _CATALOG_MTIME
+def _build_catalog_summary(catalog: Dict[str, Any]) -> Dict[str, Any]:
+    seasons = catalog.get("seasons") or {}
+    years = sorted(int(y) for y in seasons.keys() if str(y).isdigit())
+    total_races = 0
+    circuit_years: Dict[str, List[int]] = {}
+    for y in years:
+        season_obj = seasons.get(str(y)) or {}
+        races = season_obj.get("races") if isinstance(season_obj, dict) else []
+        for race in races or []:
+            if not isinstance(race, dict):
+                continue
+            gp = str(race.get("grand_prix") or "").strip()
+            if not gp:
+                continue
+            total_races += 1
+            yr_list = circuit_years.setdefault(gp, [])
+            if y not in yr_list:
+                yr_list.append(y)
+
+    latest_race = catalog.get("latest_race") or {}
+    laps_df = _LAPS_DF if _LAPS_DF is not None else None
+    total_laps = int(len(laps_df)) if laps_df is not None and not laps_df.empty else 0
+
+    circuits = [
+        {"grand_prix": gp, "years": sorted(yrs)}
+        for gp, yrs in sorted(circuit_years.items(), key=lambda kv: kv[0])
+    ]
+    return {
+        "latest_race": {
+            "year": int(latest_race.get("year") or (years[-1] if years else 2026)),
+            "grand_prix": str(latest_race.get("grand_prix") or ""),
+            "round": int(latest_race.get("round") or 0),
+        },
+        "years": years,
+        "total_races": total_races,
+        "total_laps": total_laps,
+        "circuits": circuits,
+    }
+
+
+def _ensure_catalog_loaded() -> None:
+    global _CATALOG_DATA, _CATALOG_MTIME, _CATALOG_BYTES, _CATALOG_ETAG
+    global _CATALOG_SUMMARY, _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG, _LATEST_YEAR
     if not CATALOG_PATH.exists():
-        return {
-            "latest_race": {
-                "year": 2026,
-                "grand_prix": "Lusail",
-                "round": 22,
-                "date": "2026-11-29",
-                "race_name": "Qatar Grand Prix",
-            },
-            "seasons": {},
-            "all_drivers": [],
-        }
+        if _CATALOG_DATA is None:
+            _CATALOG_DATA = {
+                "latest_race": {
+                    "year": 2026,
+                    "grand_prix": "Lusail",
+                    "round": 22,
+                    "date": "2026-11-29",
+                    "race_name": "Qatar Grand Prix",
+                },
+                "seasons": {},
+                "all_drivers": [],
+            }
+            _CATALOG_BYTES = serialize_json_compact(_CATALOG_DATA)
+            _CATALOG_ETAG = make_etag(_CATALOG_BYTES)
+            _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA)
+            _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
+            _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
+            _LATEST_YEAR = 2026
+        return
+
     mtime = CATALOG_PATH.stat().st_mtime
     if _CATALOG_DATA is None or _CATALOG_MTIME != mtime:
         try:
-            _CATALOG_DATA = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+            data = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
         except Exception:
-            _CATALOG_DATA = {}
+            data = {}
+        _CATALOG_DATA = data if isinstance(data, dict) else {}
         _CATALOG_MTIME = mtime
+        _CATALOG_BYTES = serialize_json_compact(_CATALOG_DATA)
+        _CATALOG_ETAG = make_etag(_CATALOG_BYTES)
+
+        seasons = _CATALOG_DATA.get("seasons") or {}
+        years = [int(y) for y in seasons.keys() if str(y).isdigit()]
+        latest_race = _CATALOG_DATA.get("latest_race") or {}
+        _LATEST_YEAR = int(latest_race.get("year") or (max(years) if years else 2026))
+
+        _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA)
+        _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
+        _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
+
+
+def get_session_catalog() -> Dict[str, Any]:
+    """Return the shared cached session_catalog.json dict."""
+    _ensure_catalog_loaded()
     return _CATALOG_DATA or {}
+
+
+def get_latest_catalog_year() -> int:
+    """Return the latest season year present in the session catalog."""
+    _ensure_catalog_loaded()
+    return _LATEST_YEAR
+
+
+def get_catalog_json_bytes() -> Tuple[bytes, str]:
+    """Return pre-serialized minified session catalog UTF-8 bytes and weak ETag."""
+    _ensure_catalog_loaded()
+    assert _CATALOG_BYTES is not None and _CATALOG_ETAG is not None
+    return _CATALOG_BYTES, _CATALOG_ETAG
+
+
+def get_catalog_summary() -> Dict[str, Any]:
+    """Return compact catalog summary dict (~2 KB) for Home ISR."""
+    _ensure_catalog_loaded()
+    _ensure_laps_loaded()
+    if _CATALOG_SUMMARY is not None and _CATALOG_SUMMARY.get("total_laps", 0) == 0 and _LAPS_DF is not None and not _LAPS_DF.empty:
+        return _build_catalog_summary(_CATALOG_DATA or {})
+    return _CATALOG_SUMMARY or {}
+
+
+def get_catalog_summary_bytes() -> Tuple[bytes, str]:
+    """Return pre-serialized compact catalog summary bytes and weak ETag."""
+    global _CATALOG_SUMMARY, _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG
+    _ensure_catalog_loaded()
+    _ensure_laps_loaded()
+    if _CATALOG_SUMMARY is not None and _CATALOG_SUMMARY.get("total_laps", 0) == 0 and _LAPS_DF is not None and not _LAPS_DF.empty:
+        _CATALOG_SUMMARY = _build_catalog_summary(_CATALOG_DATA or {})
+        _CATALOG_SUMMARY_BYTES = serialize_json_compact(_CATALOG_SUMMARY)
+        _CATALOG_SUMMARY_ETAG = make_etag(_CATALOG_SUMMARY_BYTES)
+    assert _CATALOG_SUMMARY_BYTES is not None and _CATALOG_SUMMARY_ETAG is not None
+    return _CATALOG_SUMMARY_BYTES, _CATALOG_SUMMARY_ETAG

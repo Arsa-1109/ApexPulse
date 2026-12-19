@@ -15,9 +15,23 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional
 import numpy as np
 import pandas as pd
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request, Response
 
-from app.core.data_store import get_laps_mtime, get_laps_partition, get_session_catalog
+from app.core.data_store import (
+    get_catalog_json_bytes,
+    get_catalog_summary_bytes,
+    get_laps_mtime,
+    get_laps_partition,
+    get_latest_catalog_year,
+    get_session_catalog,
+)
+from app.core.http_cache import (
+    CachePolicy,
+    apply_cache_headers,
+    json_cached_response,
+    make_etag,
+    serialize_json_compact,
+)
 from app.models.schemas import (
     DegradationCurvePoint,
     DriverPaceItem,
@@ -50,24 +64,50 @@ def _resolve_slice_data_source(df: pd.DataFrame) -> str:
 
 
 @router.get("/catalog")
-def get_session_catalog_endpoint() -> Dict[str, Any]:
+def get_session_catalog_endpoint(request: Request) -> Response:
     """
     Return ground-truth session participation catalog across 2023-2026:
     latest completed race, per-season race calendar (completed vs upcoming),
     participating drivers and teams per race, and actual driver stint strategies.
     """
-    return _get_session_catalog()
+    content, etag = get_catalog_json_bytes()
+    return json_cached_response(
+        request=request,
+        content=content,
+        cache_control=CachePolicy.ACTIVE,
+        etag=etag,
+    )
+
+
+@router.get("/catalog/summary")
+def get_catalog_summary_endpoint(request: Request) -> Response:
+    """
+    Return compact session catalog summary (~2 KB) for fast Home page ISR rendering.
+    """
+    content, etag = get_catalog_summary_bytes()
+    return json_cached_response(
+        request=request,
+        content=content,
+        cache_control=CachePolicy.ACTIVE,
+        etag=etag,
+    )
 
 
 @router.get("/standings", response_model=StandingsResponse)
 async def get_season_standings(
-    year: int = Query(default=2026, ge=2018, le=2026, description="Championship season year")
-) -> StandingsResponse:
+    request: Request,
+    response: Response,
+    year: int = Query(default=2026, ge=2018, le=2026, description="Championship season year"),
+) -> Any:
     """
     Fetch driver & constructor championship standings synced with Jolpica F1 API
     across 2023, 2024, 2025, and 2026 seasons.
     """
-    return StandingsResponse(**(await fetch_jolpica_standings(year=year)))
+    data = await fetch_jolpica_standings(year=year)
+    payload_bytes = serialize_json_compact(data)
+    etag = make_etag(payload_bytes)
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control, etag=etag)
 
 
 @lru_cache(maxsize=256)
@@ -298,6 +338,7 @@ def _compute_stints_cached(
 
 @router.get("/stints", response_model=StintsResponse)
 def get_filtered_stints(
+    request: Request,
     year: Optional[int] = Query(default=None, description="Season year (e.g. 2026)"),
     gp: Optional[str] = Query(default=None, description="Grand Prix name (e.g. Mexico City, Monza)"),
     grand_prix: Optional[str] = Query(default=None, description="Alternative alias for Grand Prix name"),
@@ -308,7 +349,7 @@ def get_filtered_stints(
     ),
     stint: Optional[int] = Query(default=None, description="Stint index (1, 2, 3...)"),
     stint_number: Optional[int] = Query(default=None, description="Alternative alias for stint number"),
-) -> StintsResponse:
+) -> Any:
     """
     Multi-dimensional filter querying green-flag stint telemetry from pre-indexed laps.parquet (< 150ms).
     """
@@ -321,7 +362,7 @@ def get_filtered_stints(
     target_stint = stint if stint is not None else stint_number
     mtime = get_laps_mtime()
 
-    return _compute_stints_cached(
+    result = _compute_stints_cached(
         laps_mtime=mtime,
         year=year,
         gp_norm=gp_norm,
@@ -331,6 +372,9 @@ def get_filtered_stints(
         compound_norm=compound_norm,
         target_stint=target_stint,
     )
+    payload_bytes = serialize_json_compact(result.model_dump())
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
 
 
 @lru_cache(maxsize=128)
@@ -411,15 +455,19 @@ def _compute_race_trace_cached(
 
 @router.get("/race-trace")
 def get_race_trace_worm_chart(
+    request: Request,
     year: int = Query(default=2026, ge=2018, le=2026),
     gp: str = Query(default="Mexico City", description="Grand Prix name"),
-) -> Dict[str, Any]:
+) -> Response:
     """
     Compute full-field Lap 1..N Race Trace ('Worm Chart') cumulative gap evolution
     relative to the race winner's average reference pace, including pit-stop markers.
     """
     target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    return _compute_race_trace_cached(get_laps_mtime(), int(year), target_gp)
+    data = _compute_race_trace_cached(get_laps_mtime(), int(year), target_gp)
+    payload_bytes = serialize_json_compact(data)
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)
 
 
 @lru_cache(maxsize=128)
@@ -478,12 +526,16 @@ def _compute_sector_matrix_cached(
 
 @router.get("/sector-matrix")
 def get_ideal_lap_sector_matrix(
+    request: Request,
     year: int = Query(default=2026, ge=2018, le=2026),
     gp: str = Query(default="Mexico City", description="Grand Prix name"),
-) -> Dict[str, Any]:
+) -> Response:
     """
     Compute Theoretical Ideal Lap (min S1 + min S2 + min S3) vs Actual Fastest Lap
     and Purple/Green sector execution matrix for all drivers in a Grand Prix.
     """
     target_gp = gp.strip() if gp and gp != "All" else "Mexico City"
-    return _compute_sector_matrix_cached(get_laps_mtime(), int(year), target_gp)
+    data = _compute_sector_matrix_cached(get_laps_mtime(), int(year), target_gp)
+    payload_bytes = serialize_json_compact(data)
+    cache_control = CachePolicy.for_year(year, get_latest_catalog_year())
+    return json_cached_response(request=request, content=payload_bytes, cache_control=cache_control)

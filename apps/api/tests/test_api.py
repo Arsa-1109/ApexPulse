@@ -756,3 +756,60 @@ def test_telemetry_provenance_and_dead_auth_removed():
     assert d_proj["is_projected_circuit"] is True
 
     assert not (API_DIR / "app" / "core" / "security.py").exists()
+
+
+def test_http_cache_gzip_etag_and_catalog_summary():
+    """Commit 1.1: Verify GZip compression, ETag 304, Cache-Control policies, and compact /catalog/summary."""
+    import gzip as _gzip
+
+    # Full catalog with gzip
+    r_cat = client.get("/api/v1/analytics/catalog", headers={"Accept-Encoding": "gzip"})
+    assert r_cat.status_code == 200
+    assert r_cat.headers.get("content-encoding") == "gzip"
+    assert "accept-encoding" in r_cat.headers.get("vary", "").lower()
+    assert "max-age=300" in r_cat.headers.get("cache-control", "")
+    etag = r_cat.headers.get("etag")
+    assert etag and etag.startswith('W/"')
+
+    # Measure compressed wire size directly
+    raw_bytes = r_cat.content
+    gz_size = len(_gzip.compress(raw_bytes, compresslevel=6))
+    assert gz_size <= 55 * 1024, f"Expected gzip catalog <= 55 KB, got {gz_size} bytes"
+
+    # Conditional 304 Not Modified returns empty body
+    r_304 = client.get("/api/v1/analytics/catalog", headers={"If-None-Match": etag})
+    assert r_304.status_code == 304
+    assert r_304.content == b""
+    assert r_304.headers.get("etag") == etag
+
+    # Compact catalog summary < 5 KB
+    r_sum = client.get("/api/v1/analytics/catalog/summary")
+    assert r_sum.status_code == 200
+    assert len(r_sum.content) < 5 * 1024, f"Expected summary < 5 KB, got {len(r_sum.content)} bytes"
+    summary = r_sum.json()
+    assert summary["total_races"] > 0
+    assert summary["total_laps"] > 0
+    assert summary["latest_race"]["grand_prix"]
+    assert len(summary["years"]) >= 4
+    assert len(summary["circuits"]) >= 20
+
+    # Historical backtest gets 24h Cache-Control and ETag 304
+    r_bt = client.get("/api/v1/strategy/backtest")
+    assert r_bt.status_code == 200
+    assert "max-age=86400" in r_bt.headers.get("cache-control", "")
+    bt_etag = r_bt.headers.get("etag")
+    assert bt_etag
+    r_bt_304 = client.get("/api/v1/strategy/backtest", headers={"If-None-Match": bt_etag})
+    assert r_bt_304.status_code == 304
+    assert r_bt_304.content == b""
+    assert r_bt_304.headers.get("etag") == bt_etag
+
+    # Historical season stints get 24h cache; active season gets 300s
+    r_hist = client.get("/api/v1/analytics/stints?year=2024&gp=Monza")
+    assert r_hist.status_code == 200
+    assert "max-age=86400" in r_hist.headers.get("cache-control", "")
+
+    r_act = client.get("/api/v1/analytics/stints?year=2026&gp=Yas%20Marina")
+    assert r_act.status_code == 200
+    assert "max-age=300" in r_act.headers.get("cache-control", "")
+

@@ -3,9 +3,10 @@ ApexPulse Counterfactual Strategy Simulation Router
 """
 
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
+from app.core.http_cache import CachePolicy, json_cached_response, serialize_json_compact
 from app.ml.predictor import get_backtest_metrics, optimize_strategy, simulate_counterfactual
 
 router = APIRouter(prefix="/strategy", tags=["Counterfactual Strategy Simulator"])
@@ -117,9 +118,15 @@ def optimize_strategy_endpoint(
 
 
 @router.get("/backtest")
-def get_model_backtest_diagnostics() -> Dict[str, Any]:
+def get_model_backtest_diagnostics(request: Request) -> Response:
     """
     Return held-out by-race group holdout backtest metrics (Single-Lap MAE, RMSE,
     Cumulative Stint Error, and 80% Quantile Calibration Coverage vs Naive & OLS).
     """
-    return get_backtest_metrics()
+    data = get_backtest_metrics()
+    payload_bytes = serialize_json_compact(data)
+    return json_cached_response(
+        request=request,
+        content=payload_bytes,
+        cache_control=CachePolicy.HISTORICAL,
+    )

@@ -1,5 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from app.core.config import settings
 from app.core.database import init_db
 from app.api.v1.strategies import router as strategies_router
@@ -24,6 +25,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# Register GZipMiddleware after CORSMiddleware so CORS headers wrap compressed responses cleanly
+app.add_middleware(GZipMiddleware, minimum_size=500, compresslevel=6)
 
 
 @app.on_event("startup")
