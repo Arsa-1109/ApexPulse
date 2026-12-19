@@ -20,7 +20,7 @@ function getCompoundMeta(compound: string) {
 }
 
 /** Pirelli-style stint bar: Lap 1 ─── [PIT] ─── Lap N with optional caution overlay. */
-export function TyreTimeline({
+export const TyreTimeline = React.memo(function TyreTimeline({
   label,
   stints,
   totalLaps,
@@ -130,4 +130,4 @@ export function TyreTimeline({
       </div>
     </figure>
   );
-}
+});

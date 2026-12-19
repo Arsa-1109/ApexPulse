@@ -169,34 +169,41 @@ export function AnalyticsWorkbench() {
     };
   }, [seasonYear, gp, team, driver, compound, stintNum]);
 
-  // 2. Query full-field Race Trace & Sector Matrix only when (seasonYear, gp) changes
+  // 2. Lazy-query full-field Race Trace only when "racetrace" tab is active
   useEffect(() => {
-    let cancelled = false;
+    if (activeTab !== "racetrace") return;
+    const ac = new AbortController();
     const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
     setRaceTraceLoading(true);
-    setSectorLoading(true);
-    Promise.all([
-      apexApi.getRaceTrace({ year: seasonYear, grand_prix: targetGp }),
-      apexApi.getSectorMatrix({ year: seasonYear, grand_prix: targetGp }),
-    ]).then(([rt, sm]) => {
-      if (cancelled) return;
-      setRaceTraceLoading(false);
-      setSectorLoading(false);
-      if (rt.ok && rt.data) {
-        setRaceTraceData(rt.data);
-      } else {
-        setRaceTraceData(null);
-      }
-      if (sm.ok && sm.data) {
-        setSectorMatrixData(sm.data);
-      } else {
-        setSectorMatrixData(null);
-      }
-    });
+    apexApi
+      .getRaceTrace({ year: seasonYear, grand_prix: targetGp }, { signal: ac.signal })
+      .then((rt) => {
+        if (ac.signal.aborted) return;
+        setRaceTraceLoading(false);
+        setRaceTraceData(rt.ok && rt.data ? rt.data : null);
+      });
     return () => {
-      cancelled = true;
+      ac.abort();
     };
-  }, [seasonYear, gp]);
+  }, [activeTab, seasonYear, gp]);
+
+  // 3. Lazy-query Sector Matrix only when "sectors" tab is active
+  useEffect(() => {
+    if (activeTab !== "sectors") return;
+    const ac = new AbortController();
+    const targetGp = gp === "All" ? LATEST_RACE.grandPrix : gp;
+    setSectorLoading(true);
+    apexApi
+      .getSectorMatrix({ year: seasonYear, grand_prix: targetGp }, { signal: ac.signal })
+      .then((sm) => {
+        if (ac.signal.aborted) return;
+        setSectorLoading(false);
+        setSectorMatrixData(sm.ok && sm.data ? sm.data : null);
+      });
+    return () => {
+      ac.abort();
+    };
+  }, [activeTab, seasonYear, gp]);
 
   // Build CustomSelect options for Season, Grand Prix, Constructor (Team), and Driver
   const seasonOptions: SelectOption[] = useMemo(() => {

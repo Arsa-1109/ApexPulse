@@ -5,7 +5,7 @@ import { PitRejoinStop } from "@/lib/api";
 import { DRIVER_LIST, getTeamColor } from "@/lib/racing";
 import { TyreRing } from "@/components/visual/TyreRing";
 
-export function TrafficStrip({
+export const TrafficStrip = React.memo(function TrafficStrip({
   totalLaps,
   trafficLaps,
   pitLaps,
@@ -348,24 +348,28 @@ export function TrafficStrip({
               : "100% Clean Air"}
           </span>
         </div>
-        <div className="flex h-3.5 gap-px rounded-lg bg-well p-0.5" aria-hidden="true">
-          {Array.from({ length: totalLaps }, (_, i) => i + 1).map((lap) => {
-            const isPit = pitSet.has(lap);
-            const isDirty = trafficSet.has(lap);
-            return (
-              <span
-                key={lap}
-                title={`Lap ${lap}${isPit ? " · PIT STOP" : isDirty ? " · Dirty Air (<1.5s)" : " · Clean Air"}`}
-                className={`flex-1 rounded-[2px] transition-colors ${
-                  isPit
-                    ? "bg-ink"
-                    : isDirty
-                      ? "bg-warn"
-                      : "bg-gain/45"
-                }`}
-              />
-            );
-          })}
+        <div className="h-3.5 rounded-lg bg-well p-0.5" aria-hidden="true">
+          <svg
+            viewBox={`0 0 ${Math.max(1, totalLaps)} 10`}
+            preserveAspectRatio="none"
+            className="block h-full w-full rounded-[2px]"
+          >
+            {Array.from({ length: totalLaps }, (_, i) => {
+              const lap = i + 1;
+              const isPit = pitSet.has(lap);
+              const isDirty = trafficSet.has(lap);
+              const fill = isPit
+                ? "rgb(var(--c-ink))"
+                : isDirty
+                  ? "rgb(var(--c-warn))"
+                  : "rgb(var(--c-gain) / 0.45)";
+              return (
+                <rect key={lap} x={i} y={0} width={0.86} height={10} rx={0.18} fill={fill}>
+                  <title>{`Lap ${lap}${isPit ? " · PIT STOP" : isDirty ? " · Dirty Air (<1.5s)" : " · Clean Air"}`}</title>
+                </rect>
+              );
+            })}
+          </svg>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-2">
           <span>
@@ -388,4 +392,4 @@ export function TrafficStrip({
       </div>
     </figure>
   );
-}
+});
