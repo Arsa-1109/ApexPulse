@@ -279,38 +279,92 @@ def _compute_stints_cached(
         )
     driver_pace_summary.sort(key=lambda item: item.median_lap_time)
 
-    # 3. Build Stint Table
-    stint_groups: List[FilteredStintItem] = []
+    # 3. Build Stint Table (vectorized closed-form OLS + top-200 materialization)
     group_cols = ["session_key", "grand_prix", "year", "driver", "team", "stint_number", "compound"]
-    for keys, grp in filtered.groupby(group_cols, sort=False):
-        session_k, gp_name, yr, drv, tm, st_no, comp = keys
-        grp_x = grp["tyre_life"].to_numpy(dtype=np.float64)
-        grp_y = grp[target_col].to_numpy(dtype=np.float64)
-        if len(grp_x) >= 3 and np.std(grp_x) > 0:
-            st_slope, _ = np.polyfit(grp_x, grp_y, 1)
-            st_deg = round(float(max(0.008, st_slope)), 4)
-        else:
-            st_deg = deg_slope
+    x_arr = filtered["tyre_life"].to_numpy(dtype=np.float64)
+    y_arr = filtered[target_col].to_numpy(dtype=np.float64)
+    work = filtered[group_cols + ["lap_number", "lap_time_s"]].copy()
+    work["_x"] = x_arr
+    work["_y"] = y_arr
+    work["_xx"] = x_arr * x_arr
+    work["_xy"] = x_arr * y_arr
 
-        stint_groups.append(
-            FilteredStintItem(
-                session_key=str(session_k),
-                grand_prix=str(gp_name),
-                year=int(yr),
-                driver=str(drv),
-                team=str(tm),
-                stint_number=int(st_no),
-                compound=str(comp),
-                lap_count=int(len(grp)),
-                start_lap=int(grp["lap_number"].min()),
-                end_lap=int(grp["lap_number"].max()),
-                mean_lap_time=round(float(grp["lap_time_s"].mean()), 3),
-                fastest_lap=round(float(grp["lap_time_s"].min()), 3),
-                deg_slope_sec_per_lap=st_deg,
-            )
+    agg_stints = (
+        work.groupby(group_cols, observed=True, sort=False)
+        .agg(
+            lap_count=("lap_time_s", "size"),
+            start_lap=("lap_number", "min"),
+            end_lap=("lap_number", "max"),
+            mean_lap_time=("lap_time_s", "mean"),
+            fastest_lap=("lap_time_s", "min"),
+            sum_x=("_x", "sum"),
+            sum_y=("_y", "sum"),
+            sum_xx=("_xx", "sum"),
+            sum_xy=("_xy", "sum"),
         )
+        .reset_index()
+    )
 
-    stint_groups.sort(key=lambda s: (s.mean_lap_time, s.driver, s.stint_number))
+    n = agg_stints["lap_count"].to_numpy(dtype=np.float64)
+    sum_x = agg_stints["sum_x"].to_numpy(dtype=np.float64)
+    sum_y = agg_stints["sum_y"].to_numpy(dtype=np.float64)
+    sum_xx = agg_stints["sum_xx"].to_numpy(dtype=np.float64)
+    sum_xy = agg_stints["sum_xy"].to_numpy(dtype=np.float64)
+    denom = n * sum_xx - sum_x * sum_x
+    raw_slope = np.divide(
+        n * sum_xy - sum_x * sum_y,
+        denom,
+        out=np.full(len(agg_stints), deg_slope, dtype=np.float64),
+        where=(n >= 3) & (denom > 1e-12),
+    )
+    clamped_slope = np.where(
+        (n >= 3) & (denom > 1e-12),
+        np.round(np.maximum(0.008, raw_slope), 4),
+        deg_slope,
+    )
+    agg_stints["deg_slope_sec_per_lap"] = clamped_slope
+    agg_stints["mean_lap_time_r"] = np.round(agg_stints["mean_lap_time"].to_numpy(dtype=np.float64), 3)
+    agg_stints["fastest_lap_r"] = np.round(agg_stints["fastest_lap"].to_numpy(dtype=np.float64), 3)
+    agg_stints["_drv_str"] = agg_stints["driver"].astype(str)
+
+    top_stints = agg_stints.sort_values(
+        ["mean_lap_time_r", "_drv_str", "stint_number"],
+        ascending=[True, True, True],
+        kind="mergesort",
+    ).head(200)
+
+    stint_groups: List[FilteredStintItem] = [
+        FilteredStintItem(
+            session_key=str(sk),
+            grand_prix=str(gp_n),
+            year=int(yr),
+            driver=str(drv),
+            team=str(tm),
+            stint_number=int(st_no),
+            compound=str(comp),
+            lap_count=int(cnt),
+            start_lap=int(s_lap),
+            end_lap=int(e_lap),
+            mean_lap_time=float(mlt),
+            fastest_lap=float(fl),
+            deg_slope_sec_per_lap=float(slp),
+        )
+        for sk, gp_n, yr, drv, tm, st_no, comp, cnt, s_lap, e_lap, mlt, fl, slp in zip(
+            top_stints["session_key"],
+            top_stints["grand_prix"],
+            top_stints["year"],
+            top_stints["_drv_str"],
+            top_stints["team"],
+            top_stints["stint_number"],
+            top_stints["compound"],
+            top_stints["lap_count"],
+            top_stints["start_lap"],
+            top_stints["end_lap"],
+            top_stints["mean_lap_time_r"],
+            top_stints["fastest_lap_r"],
+            top_stints["deg_slope_sec_per_lap"],
+        )
+    ]
 
     return StintsResponse(
         filters=StintsFilterState(
@@ -329,7 +383,7 @@ def _compute_stints_cached(
             deg_slope_sec_per_lap=deg_slope,
             pit_loss_sec=pit_loss_sec,
         ),
-        stints=stint_groups[:200],
+        stints=stint_groups,
         degradation_curves=degradation_curves,
         driver_pace_summary=driver_pace_summary[:30],
         data_source=data_source,

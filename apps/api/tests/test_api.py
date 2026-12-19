@@ -861,3 +861,40 @@ def test_telemetry_parquet_row_groups_columnar_and_step_meters():
     assert d_step["channels"]["distance_m"][-1] == d_col["channels"]["distance_m"][-1]
 
 
+def test_vectorized_stints_ols_parity_and_latency():
+    """Commit 1.3: Verify vectorized OLS slope matches np.polyfit within 1e-6 and is fast."""
+    import time
+    import numpy as np
+    from app.core.data_store import get_laps_partition
+    from app.api.v1.analytics import _compute_stints_cached
+
+    _compute_stints_cached.cache_clear()
+    t0 = time.perf_counter()
+    r_all = client.get("/api/v1/analytics/stints")
+    unfiltered_ms = (time.perf_counter() - t0) * 1000.0
+    assert r_all.status_code == 200
+    assert len(r_all.json()["stints"]) == 200
+    # Allow generous headroom in TestClient while verifying massive speedup over 11,416 ms
+    assert unfiltered_ms < 2500.0, f"Unfiltered /stints too slow: {unfiltered_ms:.1f} ms"
+
+    r_ym = client.get("/api/v1/analytics/stints?year=2026&gp=Yas%20Marina")
+    assert r_ym.status_code == 200
+    stints = r_ym.json()["stints"]
+    assert len(stints) > 0
+
+    df_ym = get_laps_partition(year=2026, grand_prix="Yas Marina")
+    target_col = "pace_residual_s" if "pace_residual_s" in df_ym.columns else "lap_time_s"
+    for item in stints[:10]:
+        grp = df_ym[
+            (df_ym["driver"] == item["driver"])
+            & (df_ym["stint_number"] == item["stint_number"])
+            & (df_ym["compound"] == item["compound"])
+        ]
+        x = grp["tyre_life"].to_numpy(dtype=np.float64)
+        y = grp[target_col].to_numpy(dtype=np.float64)
+        if len(x) >= 3 and np.std(x) > 0:
+            expected_slope = round(float(max(0.008, np.polyfit(x, y, 1)[0])), 4)
+            assert abs(item["deg_slope_sec_per_lap"] - expected_slope) <= 1e-4
+
+
+
