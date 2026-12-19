@@ -454,8 +454,8 @@ export function StrategyCrudDrawer() {
 
               {loading && items.length === 0 && (
                 <div className="flex flex-col gap-2" aria-label="Loading saved strategies">
-                  <span className="h-16 rounded-2xl bg-well" />
-                  <span className="h-16 rounded-2xl bg-well" />
+                  <span className="h-16 rounded-2xl bg-well motion-safe:animate-pulse" />
+                  <span className="h-16 rounded-2xl bg-well motion-safe:animate-pulse" />
                 </div>
               )}
 
@@ -686,8 +686,8 @@ export function StrategyCrudDrawer() {
 
               {bmLoading && bookmarks.length === 0 && (
                 <div className="flex flex-col gap-2">
-                  <span className="h-16 rounded-2xl bg-well" />
-                  <span className="h-16 rounded-2xl bg-well" />
+                  <span className="h-16 rounded-2xl bg-well motion-safe:animate-pulse" />
+                  <span className="h-16 rounded-2xl bg-well motion-safe:animate-pulse" />
                 </div>
               )}
 

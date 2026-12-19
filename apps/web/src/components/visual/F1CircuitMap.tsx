@@ -1160,7 +1160,11 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     onSelectCorner(idx);
                   }
                 }}
-                className={onSelectCorner ? "cursor-pointer focus:outline-none" : ""}
+                className={
+                  onSelectCorner
+                    ? "cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                    : ""
+                }
               >
                 {/* Leader pin from apex to badge */}
                 <line
