@@ -45,6 +45,7 @@ const CANVAS_PALETTE = {
     delta: "#10B981",
     zero: "rgba(255,255,255,0.3)",
     crosshair: "#FFFFFF",
+    aeroRibbon: "rgba(0, 240, 255, 0.75)",
   },
   light: {
     bg: "#F8FAFC",
@@ -56,6 +57,7 @@ const CANVAS_PALETTE = {
     delta: "#047857",
     zero: "rgba(15,23,42,0.45)",
     crosshair: "#0F172A",
+    aeroRibbon: "rgba(2, 132, 199, 0.55)",
   },
 } as const;
 
@@ -661,7 +663,7 @@ export function TelemetryCanvas() {
         if (pt1 && (pt1.AeroMode === "X" || pt1.DRS === 1)) {
           const x = padL + ((i - zoomStart) / viewSpan) * plotW;
           const rw = Math.max(2, (sampleStep / viewSpan) * plotW);
-          ctx.fillStyle = "rgba(0, 240, 255, 0.75)";
+          ctx.fillStyle = pal.aeroRibbon;
           ctx.fillRect(x, tAero.top + HEADER_H + 1, rw, 4);
         }
       }

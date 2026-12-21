@@ -1065,8 +1065,8 @@ export function AnalyticsWorkbench() {
 
                 {/* Thermal Cliff Vertical Reference Markers */}
                 {[
-                  { age: 14, label: "Soft Cliff ~14L", color: "#E10600" },
-                  { age: 22, label: "Med Cliff ~22L", color: "#F5B800" },
+                  { age: 14, label: "Soft Cliff ~14L", color: "rgb(var(--c-accent))" },
+                  { age: 22, label: "Med Cliff ~22L", color: "rgb(var(--c-warn))" },
                 ]
                   .filter((c) => c.age <= degChart.maxAge)
                   .map((cliff) => {
@@ -1120,7 +1120,7 @@ export function AnalyticsWorkbench() {
                   <path
                     d={degChart.paths.HARD}
                     fill="none"
-                    stroke="#E2E8F0"
+                    stroke="var(--tyre-hard)"
                     strokeWidth="2.4"
                     strokeLinejoin="round"
                   />
@@ -1174,7 +1174,11 @@ export function AnalyticsWorkbench() {
                   <span className="h-1 w-4 rounded-full bg-[#F5B800]" /> Medium
                 </li>
                 <li className="flex items-center gap-1.5">
-                  <span className="h-1 w-4 rounded-full bg-[#E2E8F0]" /> Hard
+                  <span
+                    className="h-1 w-4 rounded-full"
+                    style={{ backgroundColor: "var(--tyre-hard)" }}
+                  />{" "}
+                  Hard
                 </li>
                 <li className="flex items-center gap-1.5">
                   <span className="h-1 w-4 rounded-full bg-[#10B981]" /> Inter
@@ -1465,7 +1469,7 @@ export function AnalyticsWorkbench() {
               }
 
               return (
-                <div className="overflow-hidden rounded-2xl border border-hairline bg-[#09090E] p-2">
+                <div className="overflow-hidden rounded-2xl border border-hairline bg-[var(--chart-surface)] p-2">
                   <svg
                     viewBox="0 0 680 280"
                     className="h-auto w-full select-none"
@@ -1482,16 +1486,15 @@ export function AnalyticsWorkbench() {
                             x2={680 - padR}
                             y1={y}
                             y2={y}
-                            stroke="rgba(255,255,255,0.08)"
+                            stroke="var(--chart-grid)"
                             strokeDasharray="2 3"
                           />
                           <text
                             x={padL - 8}
                             y={y + 3}
                             textAnchor="end"
-                            fill="#94A3B8"
                             fontSize="8.5"
-                            className="font-mono tabular-nums"
+                            className="fill-muted font-mono tabular-nums"
                           >
                             {g > 0 ? "+" : ""}{g}s
                           </text>
@@ -1509,15 +1512,15 @@ export function AnalyticsWorkbench() {
                             x2={x}
                             y1={padT}
                             y2={padB}
-                            stroke="rgba(255,255,255,0.06)"
+                            stroke="var(--chart-grid)"
+                            strokeOpacity="0.7"
                           />
                           <text
                             x={x}
                             y={padB + 14}
                             textAnchor="middle"
-                            fill="#94A3B8"
                             fontSize="8.5"
-                            className="font-mono tabular-nums"
+                            className="fill-muted font-mono tabular-nums"
                           >
                             L{l}
                           </text>
@@ -1533,17 +1536,16 @@ export function AnalyticsWorkbench() {
                           x2={680 - padR}
                           y1={zeroY}
                           y2={zeroY}
-                          stroke="#10B981"
+                          className="stroke-gain"
                           strokeWidth="1.5"
                           strokeDasharray="4 4"
-                          strokeOpacity="0.8"
+                          strokeOpacity="0.85"
                         />
                         <text
                           x={padL + 6}
                           y={zeroY - 5}
-                          fill="#10B981"
                           fontSize="8.5"
-                          className="font-mono font-bold"
+                          className="fill-gain font-mono font-bold"
                         >
                           Winner Reference Pace (0.0s)
                         </text>
@@ -1574,8 +1576,8 @@ export function AnalyticsWorkbench() {
                               cx={toX(pt.lap)}
                               cy={toY(pt.gap_to_ref_s)}
                               r="3.5"
-                              fill={pt.compound === "SOFT" ? "#E10600" : pt.compound === "MEDIUM" ? "#F5B800" : "#E2E8F0"}
-                              stroke="#09090E"
+                              fill={pt.compound === "SOFT" ? "#E10600" : pt.compound === "MEDIUM" ? "#F5B800" : "var(--tyre-hard)"}
+                              stroke="var(--chart-surface)"
                               strokeWidth="1.5"
                             />
                           ))}
@@ -1635,7 +1637,11 @@ export function AnalyticsWorkbench() {
                   <span className="size-2 rounded-full bg-[#F5B800]" /> Medium Pit
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="size-2 rounded-full bg-[#E2E8F0]" /> Hard Pit
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ backgroundColor: "var(--tyre-hard)" }}
+                  />{" "}
+                  Hard Pit
                 </span>
               </div>
               <span className="text-muted">Pit circles denote in/out lap compound changeover</span>

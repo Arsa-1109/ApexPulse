@@ -737,7 +737,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
 
       {/* Main Broadcast SVG Stage */}
       <div
-        className={`relative flex w-full items-center justify-center overflow-hidden rounded-2xl border border-hairline bg-[#0B0B10] ${
+        className={`relative flex w-full items-center justify-center overflow-hidden rounded-2xl border border-hairline bg-[var(--map-bg)] ${
           compact ? "h-64 sm:h-72" : "h-72 sm:h-[22rem]"
         }`}
       >
@@ -751,7 +751,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="#3C3C4E"
+            stroke="var(--map-kerb-outer)"
             strokeWidth="21"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -759,17 +759,17 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="#242430"
+            stroke="var(--map-kerb-inner)"
             strokeWidth="18.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           />
 
-          {/* 2. Thick Dark Asphalt Track Bed (#14141D) */}
+          {/* 2. Thick Asphalt Track Bed */}
           <path
             d={circuit.svgPath}
             fill="none"
-            stroke="#14141D"
+            stroke="var(--map-asphalt)"
             strokeWidth="14.5"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -781,7 +781,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
               key={`drs-zone-${idx}`}
               d={subPath}
               fill="none"
-              stroke="#18C93E"
+              stroke="var(--map-drs-line)"
               strokeWidth="3.2"
               strokeDasharray="4 3.5"
               strokeLinecap="butt"
@@ -871,8 +871,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 cx={sec.x}
                 cy={sec.y}
                 r="4.5"
-                fill="#0B0B10"
-                stroke="#FFFFFF"
+                fill="var(--map-pill-bg)"
+                stroke="var(--map-stroke)"
                 strokeWidth="2"
               />
             </g>
@@ -888,7 +888,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   x2={geo.s1Mid.x}
                   y2={geo.s1Mid.y}
                   stroke="#E10600"
-                  strokeOpacity="0.45"
+                  strokeOpacity="0.55"
                   strokeWidth="1"
                 />
                 <g transform={`translate(${geo.s1Mid.x.toFixed(1)}, ${geo.s1Mid.y.toFixed(1)})`}>
@@ -898,7 +898,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     width="52"
                     height="14"
                     rx="4"
-                    fill="#111119"
+                    fill="var(--map-pill-bg)"
                     stroke="#E10600"
                     strokeWidth="1.2"
                   />
@@ -908,7 +908,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     textAnchor="middle"
                     fontSize="7.2"
                     fontWeight="800"
-                    fill="#FF5A54"
+                    fill="var(--map-s1-text)"
                     className="font-mono"
                   >
                     SECTOR 1
@@ -921,8 +921,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   y1={geo.s2Anchor.y}
                   x2={geo.s2Mid.x}
                   y2={geo.s2Mid.y}
-                  stroke="#00C3FF"
-                  strokeOpacity="0.45"
+                  stroke="var(--map-s2-border)"
+                  strokeOpacity="0.55"
                   strokeWidth="1"
                 />
                 <g transform={`translate(${geo.s2Mid.x.toFixed(1)}, ${geo.s2Mid.y.toFixed(1)})`}>
@@ -932,8 +932,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     width="52"
                     height="14"
                     rx="4"
-                    fill="#111119"
-                    stroke="#00C3FF"
+                    fill="var(--map-pill-bg)"
+                    stroke="var(--map-s2-border)"
                     strokeWidth="1.2"
                   />
                   <text
@@ -942,7 +942,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     textAnchor="middle"
                     fontSize="7.2"
                     fontWeight="800"
-                    fill="#38BDF8"
+                    fill="var(--map-s2-text)"
                     className="font-mono"
                   >
                     SECTOR 2
@@ -955,8 +955,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   y1={geo.s3Anchor.y}
                   x2={geo.s3Mid.x}
                   y2={geo.s3Mid.y}
-                  stroke="#F5C400"
-                  strokeOpacity="0.45"
+                  stroke="var(--map-s3-border)"
+                  strokeOpacity="0.55"
                   strokeWidth="1"
                 />
                 <g transform={`translate(${geo.s3Mid.x.toFixed(1)}, ${geo.s3Mid.y.toFixed(1)})`}>
@@ -966,8 +966,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     width="52"
                     height="14"
                     rx="4"
-                    fill="#111119"
-                    stroke="#F5C400"
+                    fill="var(--map-pill-bg)"
+                    stroke="var(--map-s3-border)"
                     strokeWidth="1.2"
                   />
                   <text
@@ -976,7 +976,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                     textAnchor="middle"
                     fontSize="7.2"
                     fontWeight="800"
-                    fill="#FACC15"
+                    fill="var(--map-s3-text)"
                     className="font-mono"
                   >
                     SECTOR 3
@@ -994,8 +994,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 y1={geo.drsDetPt.y}
                 x2={geo.drsPillPos.x}
                 y2={geo.drsPillPos.y}
-                stroke="#18C93E"
-                strokeOpacity="0.55"
+                stroke="var(--map-drs-line)"
+                strokeOpacity="0.6"
                 strokeWidth="1.1"
               />
             )}
@@ -1003,8 +1003,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
               cx={geo.drsDetPt.x}
               cy={geo.drsDetPt.y}
               r="5.2"
-              fill="#18C93E"
-              stroke="#0B0B10"
+              fill="var(--map-drs-line)"
+              stroke="var(--map-bg)"
               strokeWidth="1.8"
             />
             {!compact && (
@@ -1017,8 +1017,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   width="94"
                   height="16"
                   rx="4"
-                  fill="#111119"
-                  stroke="#18C93E"
+                  fill="var(--map-pill-bg)"
+                  stroke="var(--map-drs-line)"
                   strokeWidth="1.25"
                 />
                 <text
@@ -1027,7 +1027,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   textAnchor="middle"
                   fontSize="6.6"
                   fontWeight="800"
-                  fill="#4ADE80"
+                  fill="var(--map-drs-text)"
                   className="font-mono"
                 >
                   STRAIGHT MODE / DRS
@@ -1044,8 +1044,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 y1={geo.speedTrapPt.y}
                 x2={geo.speedTrapPillPos.x}
                 y2={geo.speedTrapPillPos.y}
-                stroke="#FF00D4"
-                strokeOpacity="0.55"
+                stroke="var(--map-trap-border)"
+                strokeOpacity="0.6"
                 strokeWidth="1.1"
               />
             )}
@@ -1053,8 +1053,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
               cx={geo.speedTrapPt.x}
               cy={geo.speedTrapPt.y}
               r="5.2"
-              fill="#FF00D4"
-              stroke="#0B0B10"
+              fill="var(--map-trap-border)"
+              stroke="var(--map-bg)"
               strokeWidth="1.8"
             />
             {!compact && (
@@ -1067,8 +1067,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   width="66"
                   height="16"
                   rx="4"
-                  fill="#111119"
-                  stroke="#FF00D4"
+                  fill="var(--map-pill-bg)"
+                  stroke="var(--map-trap-border)"
                   strokeWidth="1.25"
                 />
                 <text
@@ -1077,7 +1077,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   textAnchor="middle"
                   fontSize="6.8"
                   fontWeight="800"
-                  fill="#F472B6"
+                  fill="var(--map-trap-text)"
                   className="font-mono"
                 >
                   SPEED TRAP
@@ -1093,8 +1093,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
               y1={circuit.startFinish.y}
               x2={geo.sfLabelPos.x}
               y2={geo.sfLabelPos.y}
-              stroke="#E2E8F0"
-              strokeOpacity="0.5"
+              stroke="var(--map-sf-border)"
+              strokeOpacity="0.55"
               strokeWidth="1"
             />
             <g
@@ -1107,7 +1107,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 height="17"
                 rx="1.2"
                 fill="#FFFFFF"
-                stroke="#0B0B10"
+                stroke="var(--map-asphalt)"
                 strokeWidth="1.2"
               />
               <rect x="-3.5" y="-8.5" width="3.5" height="4.25" fill="#14141D" />
@@ -1122,8 +1122,8 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 width="26"
                 height="13"
                 rx="3.5"
-                fill="#111119"
-                stroke="#E2E8F0"
+                fill="var(--map-pill-bg)"
+                stroke="var(--map-sf-border)"
                 strokeWidth="1.1"
               />
               <text
@@ -1132,7 +1132,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                 textAnchor="middle"
                 fontSize="7.2"
                 fontWeight="800"
-                fill="#FFFFFF"
+                fill="var(--map-sf-text)"
                 className="font-mono"
               >
                 S/F
@@ -1140,7 +1140,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
             </g>
           </g>
 
-          {/* 10. Zero-Padded Dark Circular Corner Badges Offset From Apexes */}
+          {/* 10. Zero-Padded Circular Corner Badges Offset From Apexes */}
           {circuit.corners.map((c, idx) => {
             const isSelected = idx === activeCornerIdx;
             const rawNum = c.short.replace(/[^0-9]/g, "") || String(idx + 1);
@@ -1172,7 +1172,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   y1={c.y}
                   x2={badgePos.x}
                   y2={badgePos.y}
-                  stroke={isSelected ? "#E10600" : "#5A5A70"}
+                  stroke={isSelected ? "#E10600" : "var(--map-badge-stroke)"}
                   strokeWidth="1.2"
                 />
                 {/* Small apex dot on track */}
@@ -1182,13 +1182,13 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   r="2.8"
                   fill={isSelected ? "#E10600" : "#FFFFFF"}
                 />
-                {/* Dark circular badge */}
+                {/* Circular corner badge */}
                 <circle
                   cx={badgePos.x}
                   cy={badgePos.y}
                   r={isSelected ? "11" : "9.5"}
-                  fill={isSelected ? "#D00500" : "#14141E"}
-                  stroke={isSelected ? "#FFFFFF" : "#5A5A70"}
+                  fill={isSelected ? "#D00500" : "var(--map-badge-bg)"}
+                  stroke={isSelected ? "#FFFFFF" : "var(--map-badge-stroke)"}
                   strokeWidth={isSelected ? "2" : "1.5"}
                 />
                 <text
@@ -1197,7 +1197,7 @@ export const F1CircuitMap = React.memo(function F1CircuitMap({
                   textAnchor="middle"
                   fontSize="8.2"
                   fontWeight="800"
-                  fill="#FFFFFF"
+                  fill={isSelected ? "#FFFFFF" : "var(--map-badge-text)"}
                   className="font-mono tabular-nums"
                 >
                   {paddedNum}

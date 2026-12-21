@@ -1773,13 +1773,14 @@ export function CounterfactualSimulator() {
 
                   {/* Clipped Uncertainty Fan & Strategy Traces */}
                   <g clipPath="url(#sim-chart-clip)">
-                    <path d={chart.fan} className="fill-accent/18" />
+                    <path d={chart.fan} className="fill-accent" fillOpacity={0.2} />
 
                     {chart.secondaryPath && (
                       <path
                         d={chart.secondaryPath}
                         fill="none"
-                        stroke="#94A3B8"
+                        className="stroke-ink-2"
+                        strokeOpacity={0.75}
                         strokeWidth="1.6"
                         strokeDasharray="3 3"
                       />
@@ -1916,7 +1917,7 @@ export function CounterfactualSimulator() {
                   </li>
                   {chartMode === "pace" && (
                     <li className="flex items-center gap-1.5">
-                      <span className="h-0.5 w-4 border-t border-dashed border-slate-400" /> Actual
+                      <span className="h-0.5 w-4 border-t border-dashed border-ink-2" /> Actual
                       Lap Pace
                     </li>
                   )}
