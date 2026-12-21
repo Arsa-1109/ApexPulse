@@ -39,7 +39,9 @@ export const TrafficStrip = React.memo(function TrafficStrip({
   const isCleanAir = activeRejoin ? activeRejoin.rejoin_status === "CLEAN_AIR" : !dirty;
   const posBefore = activeRejoin?.position_before ?? Math.max(1, actualFinishPosition - 1);
   const posAfter = activeRejoin?.position_after ?? Math.min(20, actualFinishPosition + 3);
-  const rivalsAhead = activeRejoin?.nearby_rivals?.filter((r) => r.is_ahead) ?? [];
+  const rivalsAhead = [...(activeRejoin?.nearby_rivals?.filter((r) => r.is_ahead) ?? [])].sort(
+    (a, b) => a.gap_s - b.gap_s
+  );
   const rivalsBehind = activeRejoin?.nearby_rivals?.filter((r) => !r.is_ahead) ?? [];
   const carAhead = activeRejoin?.dirty_air_rival ?? rivalsAhead[0]?.driver ?? "Rival";
   const gapAhead = activeRejoin?.dirty_air_gap_s ?? rivalsAhead[0]?.gap_s ?? 2.1;

@@ -32,8 +32,11 @@ from scripts.build_dataset import (
 )
 from app.core.data_store import (
     get_catalog_race_driver_index,
+    get_driver_race_clock_curve,
     get_laps_df,
+    get_race_finish_standings,
     get_race_rival_index,
+    get_race_strategy_context,
 )
 from app.ml.train_and_backtest import FEATURE_COLS, run_training_and_backtest
 
@@ -127,7 +130,15 @@ def _lookup_actual_stints(year: int, grand_prix: str, driver: str, total_laps: i
     if d_meta:
         stints = d_meta.get("actual_stints", [])
         if stints:
-            return stints
+            max_end = max(int(s.get("end_lap") or 0) for s in stints)
+            # If the driver retired early (< total_laps - 3), stretching a 3-lap stint across
+            # the full race causes synthetic +300s OOD penalties. Use the race's representative
+            # full-distance baseline instead.
+            if max_end >= total_laps - 3:
+                return stints
+            strategy_ctx = get_race_strategy_context(year, grand_prix)
+            if strategy_ctx.get("typical_full_stints"):
+                return strategy_ctx["typical_full_stints"]
     pit_lap = max(2, int(total_laps * 0.34))
     return [
         {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": pit_lap},
@@ -208,9 +219,13 @@ def _normalize_stints(
     normalized: List[Dict[str, Any]] = []
     current_lap = 1
     for idx, s in enumerate(stints, start=1):
+        if current_lap > total_laps:
+            break
         comp = _canonical_compound(s.get("compound", "HARD"))
         if "start_lap" in s and "end_lap" in s:
-            start_l = max(current_lap, int(s["start_lap"]))
+            start_l = 1 if not normalized else current_lap
+            if start_l > total_laps:
+                break
             end_l = max(start_l, min(total_laps, int(s["end_lap"])))
         else:
             laps_count = int(s.get("laps", max(1, total_laps // len(stints))))
@@ -219,13 +234,19 @@ def _normalize_stints(
         current_lap = end_l + 1
         normalized.append(
             {
-                "stint_number": int(s.get("stint_number", idx)),
+                "stint_number": len(normalized) + 1,
                 "compound": comp,
                 "start_lap": start_l,
                 "end_lap": end_l,
                 "initial_tyre_age": max(0, int(s.get("initial_tyre_age", 0))),
             }
         )
+    if not normalized:
+        pit_lap = max(2, int(total_laps * 0.32))
+        return [
+            {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": pit_lap, "initial_tyre_age": 0},
+            {"stint_number": 2, "compound": "HARD", "start_lap": pit_lap + 1, "end_lap": total_laps, "initial_tyre_age": 0},
+        ]
     if normalized[-1]["end_lap"] < total_laps:
         normalized[-1]["end_lap"] = total_laps
     return normalized
@@ -318,6 +339,9 @@ def _rollout_stints(
     support_map = bundle.get("support_horizon", {}).get(
         grand_prix, DEFAULT_COMPOUND_SUPPORT
     )
+    strategy_ctx = get_race_strategy_context(year, grand_prix)
+    red_flag_laps: set[int] = strategy_ctx.get("red_flag_laps") or set()
+    observed_max_stint: Dict[str, int] = strategy_ctx.get("observed_max_stint_len") or {}
 
     sc_laps: set[int] = set()
     vsc_laps: set[int] = set()
@@ -331,8 +355,26 @@ def _rollout_stints(
                 target_set.add(l)
 
     stints_norm = _normalize_stints(stints, total_laps)
-    pit_in_laps = {s["end_lap"] for s in stints_norm[:-1]}
-    pit_out_laps = {s["start_lap"] for s in stints_norm[1:]}
+    pit_in_laps: set[int] = set()
+    pit_out_laps: set[int] = set()
+    free_pit_in_laps: set[int] = set()
+    free_pit_out_laps: set[int] = set()
+    for s_idx, s_before in enumerate(stints_norm[:-1]):
+        s_after = stints_norm[s_idx + 1]
+        p_in = int(s_before["end_lap"])
+        p_out = int(s_after["start_lap"])
+        pit_in_laps.add(p_in)
+        pit_out_laps.add(p_out)
+        len_before = int(s_before["end_lap"]) - int(s_before["start_lap"]) + 1
+        len_after = int(s_after["end_lap"]) - int(s_after["start_lap"]) + 1
+        is_free_transition = (
+            p_in in red_flag_laps
+            or len_before <= 1
+            or (len_after <= 1 and (int(s_after["end_lap"]) >= total_laps or int(s_after["end_lap"]) in red_flag_laps or (int(s_after["end_lap"]) + 1) in red_flag_laps))
+        )
+        if is_free_transition:
+            free_pit_in_laps.add(p_in)
+            free_pit_out_laps.add(p_out)
 
     lap_rows: List[Dict[str, Any]] = []
     max_ood_tyre_life = 0
@@ -344,6 +386,7 @@ def _rollout_stints(
         comp = stint["compound"]
         comp_id = COMPOUND_MAP[comp]
         max_hist_life = int(support_map.get(comp, DEFAULT_COMPOUND_SUPPORT.get(comp, 35)))
+        effective_tail_life = max(max_hist_life, int(observed_max_stint.get(comp, 0)))
         initial_age = int(stint.get("initial_tyre_age", 0))
 
         for lap in range(stint["start_lap"], stint["end_lap"] + 1):
@@ -351,7 +394,7 @@ def _rollout_stints(
                 break
             tyre_life = (lap - stint["start_lap"] + 1) + initial_age
             max_ood_tyre_life = max(max_ood_tyre_life, tyre_life)
-            is_lap_ood = tyre_life > max_hist_life or (comp == "SOFT" and tyre_life > 24)
+            is_lap_ood = tyre_life > effective_tail_life or (comp == "SOFT" and tyre_life > max(24, int(observed_max_stint.get("SOFT", 0))))
             if is_lap_ood:
                 ood_triggered = True
 
@@ -366,7 +409,7 @@ def _rollout_stints(
                     "compound": comp,
                     "compound_id": comp_id,
                     "tyre_life": tyre_life,
-                    "max_hist_life": max_hist_life,
+                    "max_hist_life": effective_tail_life,
                     "is_ood": is_lap_ood,
                     "circuit_idx": circuit_idx,
                     "team_idx": team_idx,
@@ -380,12 +423,14 @@ def _rollout_stints(
                     "fuel_correction_s": GAMMA_FUEL_SEC_PER_LAP * (total_laps - lap),
                     "is_pit_in": lap in pit_in_laps,
                     "is_pit_out": lap in pit_out_laps,
+                    "is_free_pit_in": lap in free_pit_in_laps,
+                    "is_free_pit_out": lap in free_pit_out_laps,
                 }
             )
         stint_len = stint["end_lap"] - stint["start_lap"] + 1
-        if stint_len > max_hist_life or (comp == "SOFT" and stint_len > 24):
+        if stint_len > effective_tail_life or (comp == "SOFT" and stint_len > max(24, int(observed_max_stint.get("SOFT", 0)))):
             ood_details.append(
-                f"Stint {stint_no} ({comp}: {stint_len} laps) exceeds historical support horizon ({max_hist_life} laps)."
+                f"Stint {stint_no} ({comp}: {stint_len} laps) exceeds historical support horizon ({effective_tail_life} laps)."
             )
 
     models = bundle["models"]
@@ -400,6 +445,18 @@ def _rollout_stints(
         l_num: [rv for rv in rvs if rv["driver"] != drv_upper]
         for l_num, rvs in rival_index.items()
     }
+    driver_clock = get_driver_race_clock_curve(
+        year=year,
+        grand_prix=grand_prix,
+        driver=drv_upper,
+        total_laps=total_laps,
+        driver_pace_offset_s=driver_offset,
+    )
+    baseline_cum_by_lap: Optional[Dict[int, float]] = (
+        {int(t["lap"]): float(t["cum_p50_s"]) for t in baseline_traces}
+        if baseline_traces is not None
+        else None
+    )
 
     cum_p50 = 0.0
     cum_p10 = 0.0
@@ -421,9 +478,9 @@ def _rollout_stints(
 
         caution_pit_factor = 0.42 if (lap in sc_laps) else (0.52 if (lap in vsc_laps) else 1.0)
         pit_adder = 0.0
-        if r["is_pit_in"]:
+        if r["is_pit_in"] and not r["is_free_pit_in"]:
             pit_adder += (pit_loss_s * caution_pit_factor) * 0.35
-        if r["is_pit_out"]:
+        if r["is_pit_out"] and not r["is_free_pit_out"]:
             prev_lap_sc = (lap - 1) in sc_laps
             prev_lap_vsc = (lap - 1) in vsc_laps
             out_factor = (
@@ -488,8 +545,14 @@ def _rollout_stints(
         rival_ahead_code: Optional[str] = None
         if check_traffic and has_diverged and lap > 2 and not r["is_pit_in"]:
             rivals = rival_rows_by_lap.get(lap, [])
+            base_l = baseline_cum_by_lap.get(lap) if baseline_cum_by_lap is not None else None
+            provisional_race_clock = (
+                driver_clock.get(lap, provisional_cum) + (provisional_cum - base_l)
+                if base_l is not None
+                else driver_clock.get(lap, provisional_cum)
+            )
             for r_info in rivals:
-                gap = provisional_cum - float(r_info["cumulative_race_time_s"])
+                gap = provisional_race_clock - float(r_info["cumulative_race_time_s"])
                 if 0.0 < gap < 1.50:
                     in_traffic = True
                     rival_ahead_code = str(r_info["driver"])
@@ -523,6 +586,12 @@ def _rollout_stints(
         cum_p50 += p50_lap
         cum_p10 = cum_p50 - band_lo
         cum_p90 = cum_p50 + band_hi
+        base_l_final = baseline_cum_by_lap.get(lap) if baseline_cum_by_lap is not None else None
+        race_clock_cum = (
+            driver_clock.get(lap, cum_p50) + (cum_p50 - base_l_final)
+            if base_l_final is not None
+            else driver_clock.get(lap, cum_p50)
+        )
 
         lap_traces.append(
             {
@@ -538,6 +607,7 @@ def _rollout_stints(
                 "cum_p10_s": round(cum_p10, 3),
                 "cum_p50_s": round(cum_p50, 3),
                 "cum_p90_s": round(cum_p90, 3),
+                "race_clock_cum_s": round(race_clock_cum, 3),
                 "traffic_flag": 1 if in_traffic else 0,
                 "rival_ahead": rival_ahead_code,
                 "out_of_support": bool(r["is_ood"]),
@@ -559,8 +629,10 @@ def _rollout_stints(
         pre_rivals = rival_rows_by_lap.get(pre_lap) or rival_rows_by_lap.get(pre_lap - 1, [])
         post_rivals = rival_rows_by_lap.get(post_lap) or rival_rows_by_lap.get(post_lap - 1, [])
 
-        my_pre_cum = float(trace_by_lap.get(pre_lap, trace_by_lap[pit_lap])["cum_p50_s"])
-        my_post_cum = float(trace_by_lap.get(post_lap, trace_by_lap[out_lap])["cum_p50_s"])
+        pre_trace = trace_by_lap.get(pre_lap) or trace_by_lap.get(pit_lap) or lap_traces[-1]
+        post_trace = trace_by_lap.get(post_lap) or trace_by_lap.get(out_lap) or lap_traces[-1]
+        my_pre_cum = float(pre_trace["race_clock_cum_s"])
+        my_post_cum = float(post_trace["race_clock_cum_s"])
 
         pos_before = 1 + sum(1 for rv in pre_rivals if float(rv["cumulative_race_time_s"]) < my_pre_cum)
         pos_after = 1 + sum(1 for rv in post_rivals if float(rv["cumulative_race_time_s"]) < my_post_cum)
@@ -626,13 +698,21 @@ def _rollout_stints(
             }
         )
 
-    # Compute projected finish position at final green-flag lap
-    final_lap = max(rival_rows_by_lap.keys()) if rival_rows_by_lap else total_laps
-    final_rivals = rival_rows_by_lap.get(final_lap, [])
-    my_final_cum = float(trace_by_lap.get(final_lap, lap_traces[-1])["cum_p50_s"])
-    projected_finish_pos = 1 + sum(
-        1 for rv in final_rivals if float(rv["cumulative_race_time_s"]) < my_final_cum
-    )
+    # Compute projected finish position against full-field official race standings
+    standings = get_race_finish_standings(year, grand_prix)
+    rival_finishers = [f for f in (standings.get("finishers") or []) if f["driver"] != drv_upper]
+    my_final_race_clock = float(lap_traces[-1]["race_clock_cum_s"])
+    if rival_finishers:
+        projected_finish_pos = 1 + sum(
+            1 for rv in rival_finishers if float(rv["effective_finish_s"]) < my_final_race_clock
+        )
+    else:
+        final_lap = max(rival_rows_by_lap.keys()) if rival_rows_by_lap else total_laps
+        final_rivals = rival_rows_by_lap.get(final_lap, [])
+        my_final_cum = float(trace_by_lap.get(final_lap, lap_traces[-1])["race_clock_cum_s"])
+        projected_finish_pos = 1 + sum(
+            1 for rv in final_rivals if float(rv["cumulative_race_time_s"]) < my_final_cum
+        )
 
     # Stint-by-stint summary for this rollout
     stint_summaries: List[Dict[str, Any]] = []
@@ -881,17 +961,26 @@ def simulate_counterfactual(
     baseline_source = _resolve_driver_baseline_source(laps_df, year, gp_clean, driver)
     monte_carlo_result: Optional[Dict[str, Any]] = None
     if monte_carlo_runs and int(monte_carlo_runs) > 0:
-        rival_idx = get_race_rival_index(year, gp_clean)
-        final_lap = max(rival_idx.keys()) if rival_idx else total_laps
+        standings = get_race_finish_standings(year, gp_clean)
         drv_u = driver.upper()
-        rival_times = np.array(
-            [rv["cumulative_race_time_s"] for rv in rival_idx.get(final_lap, []) if rv["driver"] != drv_u],
-            dtype=np.float64,
-        )
+        rival_finishers = [f for f in (standings.get("finishers") or []) if f["driver"] != drv_u]
+        if rival_finishers:
+            rival_times = np.array(
+                [float(rv["effective_finish_s"]) for rv in rival_finishers],
+                dtype=np.float64,
+            )
+        else:
+            rival_idx = get_race_rival_index(year, gp_clean)
+            final_lap = max(rival_idx.keys()) if rival_idx else total_laps
+            rival_times = np.array(
+                [rv["cumulative_race_time_s"] for rv in rival_idx.get(final_lap, []) if rv["driver"] != drv_u],
+                dtype=np.float64,
+            )
+        my_actual_race_clock = float(actual_rollout["lap_traces"][-1]["race_clock_cum_s"])
         monte_carlo_result = _run_monte_carlo_variance(
-            p50_total_s=cf_total,
-            p10_total_s=float(cf_rollout["total_p10_s"]),
-            p90_total_s=float(cf_rollout["total_p90_s"]),
+            p50_total_s=my_actual_race_clock + net_delta_s,
+            p10_total_s=my_actual_race_clock + p10_delta_s,
+            p90_total_s=my_actual_race_clock + p90_delta_s,
             rival_final_times=rival_times,
             num_stops=max(0, len(cf_norm) - 1),
             runs=min(200, int(monte_carlo_runs)),

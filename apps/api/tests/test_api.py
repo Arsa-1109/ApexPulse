@@ -1042,6 +1042,149 @@ def test_dynamic_latest_race_defaults_and_404_unknown_strategy_gp():
     assert r_opt_bad.status_code == 404
 
 
+def test_simulator_finish_positions_differentiated_across_grid():
+    """Regression: Drivers must not all finish P1; positions and pit rejoins must reflect the real race field."""
+    # 1. 2026 Mexico City (Red Flag race, default simulator race): VER P1, NOR P5, COL P15, GAS P17
+    cf_mex = [
+        {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 24},
+        {"stint_number": 2, "compound": "HARD", "start_lap": 25, "end_lap": 71},
+    ]
+    mex_results = {}
+    for code, expected_act_pos in (("VER", 1), ("NOR", 5), ("COL", 15), ("GAS", 17)):
+        r = client.post(
+            "/api/v1/strategy/simulate",
+            json={
+                "year": 2026,
+                "grand_prix": "Mexico City",
+                "driver": code,
+                "actual_stints": [],
+                "counterfactual_stints": cf_mex,
+            },
+        )
+        assert r.status_code == 200
+        body = r.json()
+        mex_results[code] = body
+        assert body["actual_finish_position"] == expected_act_pos, (
+            f"2026 Mexico City {code}: expected actual P{expected_act_pos}, got P{body['actual_finish_position']}"
+        )
+
+    assert mex_results["COL"]["projected_finish_position"] > 1
+    assert mex_results["GAS"]["projected_finish_position"] > 5
+    # Pit-exit rejoins must not all collapse to P1 -> P1 across the grid
+    assert mex_results["COL"]["pit_rejoins"][0]["position_after"] > 1
+    assert mex_results["GAS"]["pit_rejoins"][0]["position_before"] > 1
+
+    # Retired driver (STR, P21 retired Lap 3) must not get a -300s cliff artifact or finish P1
+    r_str = client.post(
+        "/api/v1/strategy/simulate",
+        json={
+            "year": 2026,
+            "grand_prix": "Mexico City",
+            "driver": "STR",
+            "actual_stints": [],
+            "counterfactual_stints": cf_mex,
+        },
+    )
+    assert r_str.status_code == 200
+    d_str = r_str.json()
+    assert d_str["projected_finish_position"] > 1
+    assert d_str["net_delta_s"] > -45.0
+
+    # 2. 2024 Bahrain (dry race with lapped backmarkers): VER P1, NOR P6, BOT P19, SAR P20
+    cf_bah = [
+        {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 22},
+        {"stint_number": 2, "compound": "HARD", "start_lap": 23, "end_lap": 57},
+    ]
+    for code, expected_act_pos, min_proj_pos in (
+        ("VER", 1, 1),
+        ("NOR", 6, 3),
+        ("BOT", 19, 15),
+        ("SAR", 20, 16),
+    ):
+        r = client.post(
+            "/api/v1/strategy/simulate",
+            json={
+                "year": 2024,
+                "grand_prix": "Bahrain",
+                "driver": code,
+                "actual_stints": [],
+                "counterfactual_stints": cf_bah,
+            },
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["actual_finish_position"] == expected_act_pos
+        assert body["projected_finish_position"] >= min_proj_pos, (
+            f"2024 Bahrain {code}: projected P{body['projected_finish_position']} < P{min_proj_pos}"
+        )
+
+    # 3. 2024 Monaco (Lap 1 Red Flag, 78-lap 0-stop HARD): LEC P1, HAM P7, TSU P8
+    cf_mon = [
+        {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 28},
+        {"stint_number": 2, "compound": "HARD", "start_lap": 29, "end_lap": 78},
+    ]
+    for code, expected_act_pos in (("LEC", 1), ("HAM", 7), ("TSU", 8)):
+        r = client.post(
+            "/api/v1/strategy/simulate",
+            json={
+                "year": 2024,
+                "grand_prix": "Monaco",
+                "driver": code,
+                "actual_stints": [],
+                "counterfactual_stints": cf_mon,
+            },
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["actual_finish_position"] == expected_act_pos
+        if code == "TSU":
+            assert body["projected_finish_position"] > 1
+
+    # 4. 2026 Interlagos (sparse final lap in parquet): NOR P1, PIA P6, LEC P8
+    for code, expected_act_pos in (("NOR", 1), ("PIA", 6), ("LEC", 8)):
+        r = client.post(
+            "/api/v1/strategy/simulate",
+            json={
+                "year": 2026,
+                "grand_prix": "Interlagos",
+                "driver": code,
+                "actual_stints": [],
+                "counterfactual_stints": [
+                    {"stint_number": 1, "compound": "INTERMEDIATE", "start_lap": 1, "end_lap": 20},
+                    {"stint_number": 2, "compound": "SOFT", "start_lap": 21, "end_lap": 55},
+                    {"stint_number": 3, "compound": "INTERMEDIATE", "start_lap": 56, "end_lap": 71},
+                ],
+            },
+        )
+        assert r.status_code == 200
+        assert r.json()["actual_finish_position"] == expected_act_pos
+
+    # 5. 2023 Bahrain NOR (trailing duplicate final-lap stints in catalog) must not crash
+    r_nor23 = client.post(
+        "/api/v1/strategy/simulate",
+        json={
+            "year": 2023,
+            "grand_prix": "Bahrain",
+            "driver": "NOR",
+            "actual_stints": [],
+            "counterfactual_stints": cf_bah,
+        },
+    )
+    assert r_nor23.status_code == 200
+    assert r_nor23.json()["actual_finish_position"] > 1
+
+    # 6. Strategy optimizer for a backmarker must not project P1
+    r_opt_sar = client.post(
+        "/api/v1/strategy/optimize",
+        json={"year": 2024, "grand_prix": "Bahrain", "driver": "SAR", "max_stops": 2},
+    )
+    assert r_opt_sar.status_code == 200
+    best_sar = r_opt_sar.json()["best_strategy"]
+    assert best_sar is not None
+    assert best_sar["projected_finish_position"] >= 14
+
+
+
 
 
 

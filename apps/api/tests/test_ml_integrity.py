@@ -79,3 +79,31 @@ def test_fia_two_compound_rule_and_monte_carlo():
     assert 0.0 <= mc["win_probability"] <= mc["podium_probability"] <= mc["points_probability"] <= 1.0
     assert 1.0 <= mc["expected_finish_position"] <= 20.0
 
+
+def test_monte_carlo_backmarker_not_p1():
+    """Regression: Monte Carlo probabilities must reflect real field gap, not 100% P1 for backmarkers."""
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    c = TestClient(app)
+    r_sar = c.post(
+        "/api/v1/strategy/simulate",
+        json={
+            "year": 2024,
+            "grand_prix": "Bahrain",
+            "driver": "SAR",
+            "track_condition": "DRY",
+            "counterfactual_stints": [
+                {"stint_number": 1, "compound": "MEDIUM", "start_lap": 1, "end_lap": 22},
+                {"stint_number": 2, "compound": "HARD", "start_lap": 23, "end_lap": 57},
+            ],
+            "monte_carlo_runs": 100,
+        },
+    )
+    assert r_sar.status_code == 200
+    mc_sar = r_sar.json()["monte_carlo"]
+    assert mc_sar is not None
+    assert mc_sar["win_probability"] == 0.0
+    assert mc_sar["expected_finish_position"] >= 15.0
+
+
