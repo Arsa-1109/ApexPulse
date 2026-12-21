@@ -18,7 +18,7 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
     ]
     # Project-scoped regex permitting ApexPulse Vercel production and preview deployments only
-    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https:\/\/apexpulse(-[a-z0-9-]+)?\.vercel\.app$"
+    BACKEND_CORS_ORIGIN_REGEX: Optional[str] = r"^https:\/\/apex-?pulse(-[a-z0-9-]+)?\.vercel\.app$"
     
     # FastF1 Cache Directory
     FASTF1_CACHE_DIR: str = "./.fastf1_cache"

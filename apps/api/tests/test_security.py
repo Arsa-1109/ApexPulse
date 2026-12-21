@@ -10,14 +10,18 @@ client = TestClient(app)
 
 
 def test_cors_allows_apexpulse_vercel_and_blocks_evil_origin():
-    r_ok = client.options(
-        "/api/v1/health",
-        headers={
-            "Origin": "https://apexpulse-pr-42.vercel.app",
-            "Access-Control-Request-Method": "GET",
-        },
-    )
-    assert r_ok.headers.get("access-control-allow-origin") == "https://apexpulse-pr-42.vercel.app"
+    for origin in (
+        "https://apexpulse-pr-42.vercel.app",
+        "https://apex-pulse-f1.vercel.app",
+    ):
+        r_ok = client.options(
+            "/api/v1/health",
+            headers={
+                "Origin": origin,
+                "Access-Control-Request-Method": "GET",
+            },
+        )
+        assert r_ok.headers.get("access-control-allow-origin") == origin
 
     r_bad = client.options(
         "/api/v1/health",
